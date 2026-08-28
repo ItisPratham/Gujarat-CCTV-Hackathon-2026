@@ -4,6 +4,29 @@ Status: Draft for checkpoint C1
 
 This document defines provider-neutral contracts so people and agents can work independently without inventing incompatible schemas. Exact framework syntax will be generated after the stack decision.
 
+## Implemented Model 1 API (current)
+
+The sections below describe the target contract for the full system (ANPR, watchlists, alerts, journeys), which is not yet built. The Model 1 registry and onboarding pipeline described in [docs/model1-build-spec.md](model1-build-spec.md) is implemented in `backend/` and exposes a narrower, already-working surface at base path `/api` (not yet versioned):
+
+```
+GET  /api/cameras                 list + filter (department, anpr_viable, is_live)
+POST /api/cameras                 manual onboarding -- register a camera not in the sandbox catalogue
+GET  /api/cameras/:id             single camera
+PUT  /api/cameras/:id             operator field updates
+POST /api/cameras/bulk            CSV import
+POST /api/sync                    re-run catalogue sync (Stage 1)
+POST /api/probe                   re-run stream probe (Stage 2; all or one via ?camera_id=)
+POST /api/geocode                 re-run geocoding (Stage 4; all or one via ?camera_id=, ?force=)
+POST /api/survey/capture          re-run frame capture (Stage 3; all or one via ?camera_id=)
+GET  /api/survey/:id/frame        fetch the captured survey still for a camera
+GET  /api/gap-analysis            report data as JSON
+GET  /api/gap-analysis/export     HTML/PDF (?format=html|pdf)
+```
+
+This surface has no authentication yet (out of scope for this build, see spec §8) and diverges from the target contract's resource names and `/api/v1` base path; the target contract remains the design intent for later stages. A live, browsable OpenAPI spec is served by FastAPI at `/docs` and `/openapi.json` while `backend/` is running -- see `backend/README.md` for how to run it.
+
+**Manual onboarding (`POST /api/cameras`).** camera_id and camera_number are assigned server-side, never supplied by the caller: camera_id is `manual-<n>`, guaranteed disjoint from any catalogue-sourced id so a later `POST /api/sync` can never collide with or silently overwrite a manually-registered row (Stage 1's disappeared-camera check also explicitly excludes `manual-*` ids for the same reason). `rtsp_url`/`hls_url`/`webrtc_url` are nullable on this table specifically to allow metadata-only registration -- a camera can be onboarded before its stream is wired up, and Stage 2/3 already skip cameras with no URL safely.
+
 ## Contract rules
 
 - Base path: `/api/v1`.

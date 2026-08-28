@@ -1,0 +1,253 @@
+import csv
+import io
+
+from fastapi import APIRouter, Depends, HTTPException, UploadFile
+from geoalchemy2.elements import WKTElement
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.db import get_session
+from app.models.camera import Camera
+from app.schemas import (
+    BulkImportResult,
+    BulkImportRowResult,
+    CameraCreate,
+    CameraOperatorUpdate,
+    CameraOut,
+)
+
+
+def _apply_operator_update(camera: Camera, update: CameraOperatorUpdate) -> None:
+    fields = update.model_dump(exclude_unset=True)
+
+    # Manual lat/lng correction is an authoritative override: mark it
+    # exact unless the caller explicitly said otherwise.
+    if "latitude" in fields and "longitude" in fields and "geocode_confidence" not in fields:
+        fields["geocode_confidence"] = "exact"
+
+    for field, value in fields.items():
+        setattr(camera, field, value)
+
+    if "latitude" in fields or "longitude" in fields:
+        if camera.latitude is not None and camera.longitude is not None:
+            camera.geog = WKTElement(f"POINT({camera.longitude} {camera.latitude})", srid=4326)
+        else:
+            camera.geog = None
+
+router = APIRouter()
+
+_OPERATOR_CSV_COLUMNS = (
+    "camera_id",
+    "department",
+    "ownership",
+    "camera_type",
+    "connectivity",
+    "storage_location",
+    "retention_days",
+    "metadata_confidence",
+    "latitude",
+    "longitude",
+    "geocode_confidence",
+    "anpr_viable",
+    "anpr_notes",
+)
+
+
+@router.get("/cameras", response_model=list[CameraOut])
+async def list_cameras(
+    department: str | None = None,
+    anpr_viable: bool | None = None,
+    is_live: bool | None = None,
+    session: AsyncSession = Depends(get_session),
+):
+    stmt = select(Camera)
+    if department is not None:
+        stmt = stmt.where(Camera.department == department)
+    if anpr_viable is not None:
+        stmt = stmt.where(Camera.anpr_viable == anpr_viable)
+    if is_live is not None:
+        stmt = stmt.where(Camera.is_live == is_live)
+    stmt = stmt.order_by(Camera.camera_number)
+    result = await session.execute(stmt)
+    return result.scalars().all()
+
+
+@router.get("/cameras/{camera_id}", response_model=CameraOut)
+async def get_camera(camera_id: str, session: AsyncSession = Depends(get_session)):
+    camera = await session.get(Camera, camera_id)
+    if camera is None:
+        raise HTTPException(status_code=404, detail=f"Camera {camera_id!r} not found")
+    return camera
+
+
+async def _next_manual_camera_id(session: AsyncSession) -> str:
+    """manual-N, N = 1 past the highest existing manual id.
+
+    Namespaced so a manually-registered camera can never collide with a
+    camera_id assigned by a future catalogue sync (which always upserts by
+    the catalogue's own numeric-ish id).
+    """
+    existing = (await session.execute(select(Camera.camera_id).where(Camera.camera_id.like("manual-%")))).scalars().all()
+    nums = [int(cid.split("-", 1)[1]) for cid in existing if cid.split("-", 1)[1].isdigit()]
+    return f"manual-{(max(nums) + 1) if nums else 1}"
+
+
+@router.post("/cameras", response_model=CameraOut, status_code=201)
+async def create_camera(payload: CameraCreate, session: AsyncSession = Depends(get_session)):
+    """Manual onboarding: register a camera that isn't in the sandbox catalogue.
+
+    Metadata-only registration is allowed -- rtsp_url/hls_url/webrtc_url may
+    all be omitted. The stream-probe and frame-capture stages already skip
+    cameras with no URL, so an un-wired manual camera just stays unprobed
+    until a URL is added later via PUT.
+    """
+    errors = payload.validate_choices()
+    if errors:
+        raise HTTPException(status_code=422, detail=errors)
+
+    camera_id = await _next_manual_camera_id(session)
+    max_number = (await session.execute(select(func.max(Camera.camera_number)))).scalar() or 0
+
+    camera = Camera(
+        camera_id=camera_id,
+        camera_number=max_number + 1,
+        name=payload.name.strip(),
+        location_text=payload.location_text.strip(),
+        rtsp_url=payload.rtsp_url,
+        hls_url=payload.hls_url,
+        webrtc_url=payload.webrtc_url,
+        is_live=None,  # unknown for a manually-registered camera; no catalogue signal
+    )
+
+    # Reuse the same operator-field application (and manual-lat/lng ->
+    # 'exact' default) logic as PUT, only passing fields the caller actually
+    # provided so we don't accidentally default geocode_confidence to
+    # 'exact' when no coordinates were given at all.
+    provided = {
+        k: v
+        for k, v in {
+            "department": payload.department,
+            "ownership": payload.ownership,
+            "camera_type": payload.camera_type,
+            "connectivity": payload.connectivity,
+            "storage_location": payload.storage_location,
+            "retention_days": payload.retention_days,
+            "metadata_confidence": payload.metadata_confidence,
+            "latitude": payload.latitude,
+            "longitude": payload.longitude,
+            "geocode_confidence": payload.geocode_confidence,
+        }.items()
+        if v is not None
+    }
+    _apply_operator_update(camera, CameraOperatorUpdate(**provided))
+
+    session.add(camera)
+    await session.commit()
+    await session.refresh(camera)
+    return camera
+
+
+@router.put("/cameras/{camera_id}", response_model=CameraOut)
+async def update_camera(
+    camera_id: str, update: CameraOperatorUpdate, session: AsyncSession = Depends(get_session)
+):
+    errors = update.validate_choices()
+    if errors:
+        raise HTTPException(status_code=422, detail=errors)
+
+    camera = await session.get(Camera, camera_id)
+    if camera is None:
+        raise HTTPException(status_code=404, detail=f"Camera {camera_id!r} not found")
+
+    _apply_operator_update(camera, update)
+
+    await session.commit()
+    await session.refresh(camera)
+    return camera
+
+
+def _apply_operator_row(camera: Camera, row: dict) -> list[str]:
+    errors = []
+    update_kwargs = {}
+    for col in _OPERATOR_CSV_COLUMNS[1:]:
+        raw = row.get(col)
+        if raw is None or raw == "":
+            continue
+        if col == "retention_days":
+            try:
+                update_kwargs[col] = int(raw)
+            except ValueError:
+                errors.append(f"retention_days must be an integer, got {raw!r}")
+                continue
+        elif col in ("latitude", "longitude"):
+            try:
+                update_kwargs[col] = float(raw)
+            except ValueError:
+                errors.append(f"{col} must be a number, got {raw!r}")
+                continue
+        elif col == "anpr_viable":
+            lowered = raw.strip().lower()
+            if lowered in ("true", "yes", "1"):
+                update_kwargs[col] = True
+            elif lowered in ("false", "no", "0"):
+                update_kwargs[col] = False
+            else:
+                errors.append(f"anpr_viable must be true/false, got {raw!r}")
+                continue
+        else:
+            update_kwargs[col] = raw
+
+    try:
+        update = CameraOperatorUpdate(**update_kwargs)
+    except Exception as exc:  # pydantic validation error
+        errors.append(str(exc))
+        return errors
+
+    errors.extend(update.validate_choices())
+    if errors:
+        return errors
+
+    _apply_operator_update(camera, update)
+    return []
+
+
+@router.post("/cameras/bulk", response_model=BulkImportResult)
+async def bulk_import(file: UploadFile, session: AsyncSession = Depends(get_session)):
+    raw = (await file.read()).decode("utf-8-sig")
+    reader = csv.DictReader(io.StringIO(raw))
+
+    if reader.fieldnames is None or "camera_id" not in reader.fieldnames:
+        raise HTTPException(status_code=422, detail="CSV must have a camera_id column")
+
+    row_results: list[BulkImportRowResult] = []
+    updated = 0
+    failed = 0
+    total = 0
+
+    for row in reader:
+        total += 1
+        camera_id = (row.get("camera_id") or "").strip()
+        if not camera_id:
+            failed += 1
+            row_results.append(BulkImportRowResult(camera_id="", status="error", errors=["missing camera_id"]))
+            continue
+
+        camera = await session.get(Camera, camera_id)
+        if camera is None:
+            failed += 1
+            row_results.append(
+                BulkImportRowResult(camera_id=camera_id, status="error", errors=["camera_id not found in registry"])
+            )
+            continue
+
+        errors = _apply_operator_row(camera, row)
+        if errors:
+            failed += 1
+            row_results.append(BulkImportRowResult(camera_id=camera_id, status="error", errors=errors))
+        else:
+            updated += 1
+            row_results.append(BulkImportRowResult(camera_id=camera_id, status="updated"))
+
+    await session.commit()
+
+    return BulkImportResult(total_rows=total, updated=updated, failed=failed, results=row_results)

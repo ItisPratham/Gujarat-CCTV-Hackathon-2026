@@ -1,0 +1,65 @@
+import os
+
+from fastapi import APIRouter, Depends, HTTPException
+from fastapi.responses import FileResponse
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.config import get_settings
+from app.db import get_session
+from app.models.camera import Camera
+from app.pipeline.capture import capture_survey_frame
+from app.pipeline.geocode import run_geocoding
+from app.pipeline.probe import run_stream_probe
+from app.pipeline.sync import run_catalogue_sync
+from app.schemas import GeocodeRunResult, ProbeRunResult, SyncResult
+
+router = APIRouter()
+
+
+@router.post("/sync", response_model=SyncResult)
+async def sync_catalogue(session: AsyncSession = Depends(get_session)):
+    return await run_catalogue_sync(session)
+
+
+@router.post("/probe", response_model=ProbeRunResult)
+async def probe_streams(camera_id: str | None = None, session: AsyncSession = Depends(get_session)):
+    try:
+        return await run_stream_probe(session, camera_id=camera_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
+
+@router.post("/geocode", response_model=GeocodeRunResult)
+async def geocode_cameras(
+    camera_id: str | None = None, force: bool = False, session: AsyncSession = Depends(get_session)
+):
+    try:
+        return await run_geocoding(session, camera_id=camera_id, force=force)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
+
+@router.post("/survey/capture")
+async def capture_survey(camera_id: str | None = None, session: AsyncSession = Depends(get_session)):
+    stmt = select(Camera)
+    if camera_id is not None:
+        stmt = stmt.where(Camera.camera_id == camera_id)
+    cameras = (await session.execute(stmt)).scalars().all()
+    if camera_id is not None and not cameras:
+        raise HTTPException(status_code=404, detail=f"Camera {camera_id!r} not found")
+
+    captured = {}
+    for camera in cameras:
+        path = await capture_survey_frame(camera)
+        captured[camera.camera_id] = path is not None
+    return {"attempted": len(cameras), "captured": captured}
+
+
+@router.get("/survey/{camera_id}/frame")
+async def get_survey_frame(camera_id: str):
+    settings = get_settings()
+    path = os.path.join(settings.survey_dir, f"cam{camera_id}.jpg")
+    if not os.path.exists(path):
+        raise HTTPException(status_code=404, detail="No survey frame captured for this camera yet")
+    return FileResponse(path, media_type="image/jpeg")

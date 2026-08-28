@@ -1,0 +1,230 @@
+# Sentinel — Model 1 (Registry) + Onboarding: Build Spec
+
+Status: Accepted for implementation (2026-08-28)
+
+Gujarat Police CCTV Hackathon 2026. This spec covers **only** the Model 1 registry and camera onboarding. ANPR, sightings ingestion, watchlist matching and the unified viewer are separate later stages — this document deliberately stops before them, but the schema anticipates them.
+
+Target: working by **Aug 31**. Single Python process + PostgreSQL. No microservices, no message queue, no orchestration.
+
+---
+
+## 1. Context the implementer needs
+
+The sandbox exposes ~30 simulated-live cameras via a catalogue API. The catalogue is the contract — camera IDs and availability change, so never hardcode or reconstruct stream URLs.
+
+**Catalogue endpoint:**
+```
+https://live.corp8.cloud/api/ingest
+```
+Returns `{"cameras": [...]}`. Each entry:
+```json
+{
+  "id": "26", "number": 26, "name": "Camera 26",
+  "location": "35 TANKAL",
+  "codec": "hevc", "live": true,
+  "width": 2560, "height": 1440, "fps": 13.35,
+  "bitrate_kbps": 2411, "bits_per_pixel": 0.049,
+  "rtsp_url":  "rtsp://live.corp8.cloud:8554/stream/26",
+  "webrtc_url":"http://live.corp8.cloud:8889/stream/26/whep",
+  "hls_live_url": "/live/stream/26/index.m3u8"
+}
+```
+
+**Two known facts about this data:**
+
+1. Roughly two-thirds of cameras return `codec: ""`, `width: 0`, `height: 0`, `fps: 0.0` despite `live: true`. Stream properties are therefore **not reliably available from the API** and must be probed independently.
+2. `location` is a place-name string (`"01 Chiman bhai Bridge"`), not coordinates. GIS display requires forward geocoding.
+3. `hls_live_url` is a **path**, not a full URL. Prefix with `https://live.corp8.cloud`.
+
+**Network caveat:** RTSP port 8554 may be blocked on some networks; HLS works as a fallback. Probing must attempt RTSP first and fall back to HLS, recording which transport succeeded.
+
+---
+
+## 2. Database schema
+
+PostgreSQL + PostGIS. Two tables in scope now; `sightings` is included because the registry's foreign key must exist before the ingestion stage is built.
+
+### `cameras`
+
+Deliberately denormalised — `department`, `ownership`, `camera_type` are constrained text/enum rather than FK lookups. At 30 cameras this saves joins and migrations; production scale would normalise these into lookup tables (state this in the HLD).
+
+| Column | Type | Null | Source |
+|---|---|---|---|
+| `camera_id` | text PK | no | API `id` |
+| `camera_number` | int | no | API `number` |
+| `name` | text | no | API `name` |
+| `location_text` | text | no | API `location` — retained after geocoding as provenance |
+| `rtsp_url` | text | no | API — store verbatim, never reconstruct |
+| `hls_url` | text | no | API path + host prefix |
+| `webrtc_url` | text | no | API |
+| `codec` | text | yes | ffprobe |
+| `width` | int | yes | ffprobe |
+| `height` | int | yes | ffprobe |
+| `fps` | numeric | yes | ffprobe — reference only, never used for timing |
+| `bitrate_kbps` | int | yes | ffprobe / API |
+| `transport_ok` | text | yes | `rtsp` \| `hls` \| `none` — which transport actually connected |
+| `anpr_viable` | bool | yes | Manual survey verdict |
+| `anpr_notes` | text | yes | Why not viable: night / distance / angle / resolution |
+| `last_surveyed_at` | timestamptz | yes | Probe run time |
+| `latitude` | numeric(9,6) | yes | Geocoding |
+| `longitude` | numeric(9,6) | yes | Geocoding |
+| `geocode_confidence` | text | yes | `exact` \| `approximate` \| `failed` |
+| `department` | text | yes | Operator — one of: Health, Police, GSRTC, Panchayat, Municipal |
+| `ownership` | text | yes | Operator — `government` \| `private` |
+| `camera_type` | text | yes | Operator — `fixed` \| `ptz` \| `analog` \| `ip` |
+| `connectivity` | text | yes | Operator — unavailable in sandbox, present for HLD completeness |
+| `storage_location` | text | yes | Operator — where footage actually lives (proves Model 1+2, not Model 4) |
+| `retention_days` | int | yes | Operator — real range is 7 to 15+ |
+| `metadata_confidence` | text | yes | `confirmed` \| `inferred` — see §5 |
+| `is_live` | bool | yes | API `live` |
+| `last_successful_connect` | timestamptz | yes | Written by probe/pipeline — this **is** camera health |
+| `created_at` / `updated_at` | timestamptz | no | |
+
+Indexes: `camera_id` (PK), `department`, `anpr_viable`, and a PostGIS geography index on `(longitude, latitude)`.
+
+### `sightings` (schema only, not populated at this stage)
+
+| Column | Type | Notes |
+|---|---|---|
+| `id` | bigserial PK | |
+| `camera_id` | text FK → cameras | |
+| `seen_at` | timestamptz | Derived from PTS anchoring, never `datetime.now()` at processing time |
+| `plate` | text | Nullable — many detections yield no plate |
+| `vehicle_type` | text | Nullable |
+| `vehicle_colour` | text | Nullable |
+| `confidence` | numeric | ANPR confidence |
+| `frame_pts_ms` | bigint | Raw PTS for debugging |
+
+**One row per detection, not per frame.** Index on `plate` and on `(camera_id, seen_at)`. Route reconstruction is `SELECT ... WHERE plate = ? ORDER BY seen_at` — no graph traversal, no proximity search.
+
+---
+
+## 3. Onboarding pipeline
+
+Four stages, each independently re-runnable and idempotent on `camera_id`.
+
+### Stage 1 — Catalogue sync
+Fetch `/api/ingest`, upsert every camera. Populate the never-null columns plus `is_live`. Log cameras that disappeared from the catalogue rather than deleting rows.
+
+### Stage 2 — Stream probe
+For each camera, attempt in order:
+```bash
+# RTSP first, TCP forced
+ffprobe -v error -rtsp_transport tcp -select_streams v:0 \
+  -show_entries stream=codec_name,width,height,r_frame_rate,bit_rate \
+  -of json -timeout 10000000 "<rtsp_url>"
+
+# HLS fallback if RTSP fails
+ffprobe -v error -select_streams v:0 \
+  -show_entries stream=codec_name,width,height,r_frame_rate,bit_rate \
+  -of json "https://live.corp8.cloud<hls_live_url>"
+```
+Write `codec`, `width`, `height`, `fps`, `bitrate_kbps`, `transport_ok`, `last_surveyed_at`, `last_successful_connect`.
+
+Note: HLS is a re-packaged fallback, so properties read there may differ from the RTSP source. Record which transport produced the values.
+
+### Stage 3 — Frame capture for survey
+One still per camera, for human review:
+```bash
+ffmpeg -rtsp_transport tcp -i "<rtsp_url>" -frames:v 1 -y survey/cam<id>.jpg
+```
+Do **not** transcode a clip and probe that — it reports the local encoder's properties, not the camera's.
+
+Review the 30 stills by eye and set `anpr_viable` + `anpr_notes`. Known failure modes already observed in this sandbox: night IR with motion blur, PTZ wide-angle at distance, and well-lit intersections where plates are still too few pixels to resolve. This is a judgement call per camera and cannot be automated in the time available.
+
+### Stage 4 — Geocoding
+Forward-geocode `location_text` → lat/lng **once at onboarding**, store the result. Never geocode on map load.
+
+Use Nominatim (free, no key) with `format=json&countrycodes=in` and a bias toward Gujarat. Respect its 1 req/sec limit. Set `geocode_confidence` from the result quality; on failure set `failed` and leave lat/lng null so the map honestly shows the camera as unplaced.
+
+Strings like `"38 bilimora"` and `"35 TANKAL"` will geocode poorly. The onboarding UI must allow manual lat/lng correction, which sets `geocode_confidence = 'exact'`.
+
+---
+
+## 4. Onboarding UI
+
+Minimal. React or server-rendered — whichever is faster to build.
+
+- **Camera list** — all cameras, with live status, ANPR viability, and geocode status visible at a glance.
+- **Edit form** — the operator-supplied columns (`department`, `ownership`, `camera_type`, `connectivity`, `storage_location`, `retention_days`, `metadata_confidence`) plus manual lat/lng override. Department and ownership as fixed dropdowns, not free text.
+- **Bulk import** — CSV upload matching the operator columns, keyed on `camera_id`. §3 of the playbook requires bulk import, manual entry, and API-based onboarding; the catalogue sync covers API, this covers the other two.
+- **GIS map** — Leaflet, OpenStreetMap tiles, one marker per geocoded camera. Layers/filters by department, ANPR viability, and live status. Cameras with null coordinates listed separately as "unplaced," not silently dropped.
+
+---
+
+## 5. Provenance rule
+
+The system records what it knows **and how well it knows it**. It never lets an inference appear as a fact.
+
+`"17 Rajkot Bus Port CCTV"` is probably GSRTC and `"KHAPARIA GRAM PANCHAYAT..."` is probably Panchayat, but neither is stated in the data. Any operator-supplied value derived from a place-name guess is stored with `metadata_confidence = 'inferred'`. Values with a real source are `confirmed`.
+
+The UI must display this distinction — a badge, muted styling, anything visible. Same principle applies later to `geocode_confidence` and to candidate vehicle matches in the tracking stage.
+
+---
+
+## 6. Gap analysis report
+
+A Model 1 deliverable (playbook §3). Three sections; the second is the strongest and should lead.
+
+**Capability gaps (lead with this).** Cameras that exist but cannot read plates — `anpr_viable = false`. Output per camera: location, department, reason (night/angle/distance/resolution), and a flag for replacement priority. Framed as a procurement recommendation: *"these N junctions are covered by a camera but not by ANPR capability; prioritise upgrade here."*
+
+**Coverage gaps.** Cameras per district/region derived from geocoded coordinates. Identifies clustering (e.g. multiple cameras in Junagadh) against districts with none.
+
+**Health / ageing gaps.** Cameras where `is_live = false`, `last_successful_connect` is stale, or resolution/bitrate falls below a usable threshold. Include `transport_ok = 'none'`.
+
+Export as HTML and PDF. Runs on: `latitude`, `longitude`, `anpr_viable`, `width`/`height`/`fps`/`codec`, `is_live`, `last_successful_connect`, `department`. Requires nothing from `connectivity`, `storage_location`, or `retention_days` — those can stay sparse.
+
+---
+
+## 7. API surface
+
+```
+GET  /api/cameras                 list + filter (department, anpr_viable, is_live)
+GET  /api/cameras/:id             single camera
+PUT  /api/cameras/:id             operator field updates
+POST /api/cameras/bulk            CSV import
+POST /api/sync                    re-run catalogue sync
+POST /api/probe                   re-run stream probe (all or one)
+GET  /api/gap-analysis            report data as JSON
+GET  /api/gap-analysis/export     HTML/PDF
+```
+
+Documented API is itself a Model 1 deliverable — keep an OpenAPI spec or equivalent alongside.
+
+---
+
+## 8. Explicitly out of scope
+
+Do not build any of the following at this stage. They are either later stages or deliberately deferred to the HLD as design-only:
+
+- Kafka, RabbitMQ, Kubernetes, microservice split
+- Separate `departments` / `camera_types` lookup tables
+- Vehicle re-identification or appearance embeddings
+- Central video storage or recording (that is Model 4; this build is Model 1 + 2)
+- Any authentication beyond a single hardcoded operator login
+- Audit-log tables
+
+If a design decision here needs justifying at production scale, write it in the HLD rather than building it.
+
+---
+
+## 9a. Amendment (2026-08-29): manual onboarding + map picker
+
+The spec's schema table marks `rtsp_url`/`hls_url`/`webrtc_url` as never-null, sourced verbatim from the catalogue. That's still true for catalogue-synced cameras. A gap surfaced once §4's "manual entry" onboarding path was actually built: there was no way to register a camera that isn't in the sandbox catalogue at all (only bulk-CSV *update* of existing rows and catalogue sync existed). Fixing that required a small, deliberate deviation:
+
+- `POST /api/cameras` registers a camera that isn't in the catalogue. `camera_id`/`camera_number` are assigned server-side (`manual-<n>`) so a manual row can never collide with a future catalogue id.
+- `rtsp_url`/`hls_url`/`webrtc_url` are now nullable on the table, so a camera can be registered metadata-only (name, location, department, etc.) before its stream is wired up. This only relaxes the constraint -- catalogue-synced cameras still always get real values from the API, verbatim, as originally specified.
+- §4's edit form (and the new manual-entry form) got an interactive Leaflet map below the lat/lng fields: click or drag a pin to set coordinates instead of typing them, wired bidirectionally with the manual-override inputs. Setting both fields (by map or by hand) still marks `geocode_confidence = 'exact'`, unchanged from the original spec.
+
+See `docs/api.md` for the endpoint contract and `backend/migrations/versions/202608290104_nullable_stream_urls.py` for the schema change.
+
+## 9. Done criteria
+
+- [ ] All ~30 cameras synced from the catalogue, upsert is idempotent
+- [ ] Every camera probed; `transport_ok` recorded for each
+- [ ] One survey still captured per camera; `anpr_viable` set for all 30
+- [ ] Geocoding run; failures visibly null rather than silently wrong
+- [ ] Map renders every geocoded camera with department and ANPR filters
+- [ ] Bulk CSV import works on operator columns
+- [ ] Gap-analysis report exports with all three sections
+- [ ] `metadata_confidence` visible in the UI wherever a value was inferred

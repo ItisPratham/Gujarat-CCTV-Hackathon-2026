@@ -99,7 +99,7 @@ A permanent `develop` branch is intentionally not used.
 
 ## Setup and run commands
 
-Not defined yet. The first implementation PR must add reproducible setup, run, test, lint, and demo commands here. Commands must work from a clean clone and must not depend on a developer's absolute paths.
+The Model 1 registry and onboarding pipeline live in `backend/` (FastAPI + PostgreSQL/PostGIS) with a static frontend in `frontend/`, served by the same process. See [backend/README.md](backend/README.md) for full setup, run, and pipeline commands. ANPR, watchlists, alerts, and journeys (the rest of the target contract in `docs/api.md`) are not implemented yet.
 
 ## Source priority
 

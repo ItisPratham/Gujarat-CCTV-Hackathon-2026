@@ -38,6 +38,12 @@ artifacts/private/
 *.pth
 *.engine
 
+# Captured camera stills (Stage 3 survey) -- live footage frames may show
+# faces/plates; never commit, keep local-only per the sandbox access rules.
+backend/survey/*.jpg
+backend/survey/*.jpeg
+backend/survey/*.png
+
 # IDE and OS
 .DS_Store
 .idea/
