@@ -42,6 +42,7 @@ On 2026-08-28, a team terminal check retrieved a catalogue JSON response without
 - Observed camera fields are `id`, `number`, `name`, `location`, `codec`, `live`, `width`, `height`, `fps`, `bitrate_kbps`, `rtsp_url`, `webrtc_url`, and `hls_live_url`.
 - The first observed entry reported empty or zero codec, width, height, FPS, and bitrate values. Treat these as unknown and probe media properties only after a successful connection.
 - A TCP connection attempt to one returned RTSP endpoint timed out before RTSP negotiation or authentication. Feed reachability therefore remains unverified.
+- Camera 1's observed HLS field was a relative playlist path. The runbook documents resolution and verification, but no successful HLS manifest retrieval has yet been recorded.
 
 Do not commit per-camera endpoint values, copied responses, terminal history, or other connection material. The public HTTPS catalogue and dashboard base URLs are recorded in the [sandbox access runbook](sandbox-access.md); see the CameraSource mapping in [api.md](api.md#camerasource---internal-connector-contract) for the remaining handling rules.
 
