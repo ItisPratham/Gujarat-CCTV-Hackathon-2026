@@ -6,13 +6,20 @@ This is a redacted development runbook for the current sandbox. It records what 
 
 ## Security boundary
 
-Obtain endpoint values only through the approved team channel or participant portal. Never commit them, paste them into tickets, or store downloaded footage in the repository.
+The public HTTPS catalogue and dashboard base URLs below are approved for this runbook. Obtain per-camera endpoint values only through the approved team channel or participant portal. Never commit RTSP, WebRTC, HLS, token-bearing URLs, copied catalogue responses, or downloaded footage.
 
 Set local values without Markdown brackets or link syntax:
 
 ```bash
 export SENTINEL_CATALOGUE_URL='https://provided-outside-git/api/ingest'
 export SENTINEL_BROWSER_BASE_URL='https://provided-outside-git'
+```
+
+Current public values:
+
+```bash
+export SENTINEL_CATALOGUE_URL='https://live.corp8.cloud/api/ingest'
+export SENTINEL_BROWSER_BASE_URL='https://live.corp8.cloud'
 ```
 
 The literal syntax is `https://host/path`, not `[https://host/path](https://host/path)`.

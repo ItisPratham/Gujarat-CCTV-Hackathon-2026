@@ -43,7 +43,7 @@ On 2026-08-28, a team terminal check retrieved a catalogue JSON response without
 - The first observed entry reported empty or zero codec, width, height, FPS, and bitrate values. Treat these as unknown and probe media properties only after a successful connection.
 - A TCP connection attempt to one returned RTSP endpoint timed out before RTSP negotiation or authentication. Feed reachability therefore remains unverified.
 
-Do not commit the catalogue host, endpoint values, copied responses, terminal history, or other connection material. See the CameraSource mapping in [api.md](api.md#camerasource---internal-connector-contract) and the redacted [sandbox access runbook](sandbox-access.md).
+Do not commit per-camera endpoint values, copied responses, terminal history, or other connection material. The public HTTPS catalogue and dashboard base URLs are recorded in the [sandbox access runbook](sandbox-access.md); see the CameraSource mapping in [api.md](api.md#camerasource---internal-connector-contract) for the remaining handling rules.
 
 ## Supplied Sentinel Playbook
 
