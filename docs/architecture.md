@@ -1,0 +1,239 @@
+# Proposed Architecture
+
+Status: Proposed
+
+This architecture is optimised for a three-person Phase 1 team while preserving a credible evolution path to statewide deployment. It combines the mandatory Model 1 registry/GIS foundation with Model 2-style direct feed integration behind adapter contracts.
+
+## Principles
+
+- Build a modular monolith plus independent media workers before creating many network services.
+- Separate the control plane, media/analytics plane, and operator experience.
+- Keep source video close to the source where possible; centralise metadata, alerts, health, and selectively retained evidence.
+- Make every external integration replaceable behind a documented adapter.
+- Preserve source PTS and provenance through every derived event.
+- Design for degraded links, restarts, mixed codecs, and partial availability.
+- Use synthetic data by default and least-privilege access for official resources.
+
+## System context
+
+```mermaid
+flowchart LR
+    Dept[Department CCTV / VMS] -->|RTSP / ONVIF / SDK / API| Conn[Source connectors]
+    Cat[Sentinel catalogue] --> Conn
+    Private[Authorised private CCTV] -. optional .-> Conn
+    Conn --> Media[Media workers]
+    Media --> AI[ANPR and analytics]
+    AI --> Events[Observation and event pipeline]
+    Watch[Representative watchlists] --> Match[Matching service]
+    Events --> Match
+    Match --> Alerts[Alerts and workflow]
+    Registry[Camera registry + PostGIS] --> GIS[GIS and operator dashboard]
+    Events --> Journey[Vehicle journey service]
+    Registry --> Journey
+    Journey --> GIS
+    Alerts --> GIS
+    Govt[Authorised government databases] -. production adapters .-> Watch
+```
+
+## Logical components
+
+### 1. Camera registry and GIS control plane
+
+Responsibilities:
+
+- mandatory Model 1 metadata;
+- bulk/manual/API onboarding;
+- camera ownership, department, location, type, storage, and connectivity;
+- current health and maintenance status;
+- GIS layers, search, filters, exports, and gap reports;
+- access control and audit.
+
+Recommended Phase 1 implementation: PostgreSQL with PostGIS, a single backend API, and Leaflet/OpenLayers in the frontend.
+
+### 2. Catalogue and source connectors
+
+The connector boundary converts a source-specific catalogue/stream description into a canonical CameraSource. The first connector targets the Sentinel `/api/ingest` catalogue. Later connectors can target ONVIF, vendor SDKs, or federation middleware.
+
+Connector requirements:
+
+- read-only discovery and health;
+- no hard-coded camera IDs;
+- redacted diagnostics;
+- explicit supported protocols and credentials reference;
+- bounded connect/disconnect lifecycle; and
+- normalised errors without losing source detail.
+
+### 3. Media workers
+
+Responsibilities:
+
+- RTSP/TCP capture for inference;
+- optional HLS/WebRTC paths for viewing;
+- H.264/H.265 decode and resolution normalisation;
+- PTS extraction and discontinuity detection;
+- reconnect/backoff and load pacing;
+- frame sampling and backpressure; and
+- observation publication.
+
+Workers must be independently restartable. Phase 1 can run them as processes or containers coordinated by a simple job queue. Statewide design partitions workers by region/source and scales horizontally.
+
+### 4. Analytics
+
+The mandatory path is ANPR. The output is an Observation, not an alert. This separation allows models to be replaced and reprocessed without changing watchlist logic.
+
+An observation includes:
+
+- immutable ID;
+- camera and department;
+- source PTS and UTC event time;
+- analytic/model/version;
+- raw and normalised result;
+- confidence and quality flags;
+- bounding box/evidence reference when permitted; and
+- provenance and processing timestamps.
+
+Additional analytics must publish the same envelope and remain optional.
+
+### 5. Watchlist matching and alerts
+
+Matching normalises plates, applies configured confidence/policy thresholds, and emits a MatchDecision. Alert creation is idempotent and deduplicated over a defined camera/entity/time window.
+
+Keep these distinct:
+
+```text
+Observation -> MatchDecision -> Alert -> AlertAction/AuditEvent
+```
+
+This preserves explainability and prevents a UI acknowledgement from altering the original analytic result.
+
+### 6. Vehicle journey
+
+The first implementation reconstructs a journey from plate observations ordered by source time and enriched with registry coordinates. It should expose both map and tabular views.
+
+Quality controls:
+
+- plate normalisation and aliases;
+- confidence threshold and low-confidence flagging;
+- per-camera/time-window deduplication;
+- impossible-time/distance warning;
+- stable UTC ordering with source PTS retained; and
+- evidence link and model version per point.
+
+Advanced cross-camera re-identification is bonus work after the auditable plate-based journey is stable.
+
+### 7. Operator dashboard
+
+Minimum views:
+
+- camera registry and GIS layers;
+- camera health and active preview;
+- observations and searchable events;
+- live alert queue with acknowledge/resolve workflow;
+- vehicle search and route history;
+- operational health; and
+- export/report action.
+
+Every screen must show degraded/offline/unknown states rather than silently omitting failed data.
+
+## Proposed Phase 1 deployment
+
+```mermaid
+flowchart TB
+    Browser[Operator browser]
+    API[Backend API / modular monolith]
+    DB[(PostgreSQL + PostGIS)]
+    Queue[(Redis Streams or equivalent)]
+    Worker1[Media + ANPR worker]
+    WorkerN[Additional worker]
+    Sources[Sentinel camera grid]
+    Evidence[(Optional S3-compatible evidence store)]
+
+    Browser --> API
+    API --> DB
+    API --> Queue
+    Queue --> Worker1
+    Queue --> WorkerN
+    Worker1 --> Sources
+    WorkerN --> Sources
+    Worker1 --> DB
+    WorkerN --> DB
+    Worker1 -. permitted evidence .-> Evidence
+    API -. permitted evidence .-> Evidence
+```
+
+Recommended stack to decide in C1, not yet accepted:
+
+- Python/FastAPI backend and media workers;
+- OpenCV/FFmpeg or GStreamer for capture;
+- an open-source ANPR model exported to a portable runtime;
+- PostgreSQL/PostGIS;
+- Redis Streams for Phase 1 scheduling/events;
+- React with Leaflet;
+- Docker Compose for reproducible local deployment; and
+- MinIO/S3-compatible storage only if evidence retention is needed.
+
+Kafka/Kubernetes are scale-story technologies, not prerequisites for the local Phase 1 demo.
+
+## Statewide evolution
+
+```mermaid
+flowchart LR
+    subgraph RegionA[Regional / department edge]
+      CA[Connectors] --> WA[Inference workers]
+      WA --> BA[Local buffer]
+    end
+    subgraph RegionB[Regional / department edge]
+      CB[Connectors] --> WB[Inference workers]
+      WB --> BB[Local buffer]
+    end
+    BA --> Bus[Durable event bus]
+    BB --> Bus
+    Bus --> Central[Central metadata, alert, journey, and registry services]
+    Central --> Store[(PostGIS / search / tiered evidence)]
+    Central --> Command[Authorised command centres]
+```
+
+Scale assumptions must be quantified in the HLD:
+
+- active analytics percentage versus registered cameras;
+- average/peak bitrate and resolution distributions;
+- frames sampled per analytic;
+- streams per CPU/GPU worker;
+- metadata and evidence bytes per observation;
+- hot/warm/cold retention;
+- regional outage buffer duration;
+- replication and recovery objectives; and
+- operator/search concurrency.
+
+## Security and privacy boundaries
+
+- Credentials are referenced through environment/secret identifiers, never stored in registry rows or Git.
+- TLS protects service and external connections where supported.
+- Camera/media networks are isolated from public/operator networks.
+- Department and purpose constrain access to streams, observations, watchlists, and alerts.
+- Every sensitive access and state change is audited.
+- Development uses synthetic watchlists and approved footage only.
+- Evidence retention is selective, configurable, encrypted, and shorter than source video retention unless authorised.
+- Biometric or person-identification features require explicit legal/organiser approval and a documented privacy assessment.
+
+## Failure behaviour
+
+| Failure | Expected behaviour |
+|---|---|
+| Catalogue unavailable | Use last known non-secret metadata for display, stop new discovery, surface stale status. |
+| Feed unavailable | Bounded reconnect, health degradation, no busy loop. |
+| Decoder join warning | Continue until keyframe/deadline; record diagnostic. |
+| Scene discontinuity | Reset unsafe tracker state and retain a discontinuity event. |
+| Inference overloaded | Apply sampling/backpressure; never allow unbounded memory growth. |
+| Database unavailable | Buffer within a bounded policy or fail visibly; never silently discard alerts. |
+| Duplicate observation | Preserve observation as policy allows; deduplicate alert creation idempotently. |
+| Dashboard unavailable | Processing continues; operators see service health after recovery. |
+
+## Deliberate non-goals for the first vertical slice
+
+- replacing departmental VMS products;
+- recording every stream centrally;
+- implementing live production government database integrations;
+- production-grade facial recognition;
+- deploying Kubernetes locally; and
+- solving every analytics category before ANPR and journey evidence work.

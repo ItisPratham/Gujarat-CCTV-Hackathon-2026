@@ -1,0 +1,113 @@
+# Sentinel Gujarat CCTV Integration
+
+Working repository for the Gujarat Police Innovation Hackathon 2026 CCTV Integration Challenge.
+
+The goal is to deliver a functioning, open-source platform that:
+
+- maintains the mandatory central CCTV registry and GIS map;
+- consumes heterogeneous camera feeds without disrupting existing departmental systems;
+- performs ANPR and other video analytics;
+- continuously matches observations against representative watchlists;
+- generates real-time, auditable alerts;
+- reconstructs a vehicle's timestamped movement across cameras; and
+- presents a credible path from the approximately 50-camera sandbox to approximately 80,000 cameras statewide.
+
+The official challenge website is the authority. Repository documents translate the official material into implementation work and acceptance evidence; they do not replace the official rules.
+
+## Start here
+
+Read these files in order before starting work:
+
+1. [PROJECT_STATE.md](PROJECT_STATE.md) - current status, risks, and next decisions.
+2. [docs/requirements.md](docs/requirements.md) - authoritative requirement ledger and traceability matrix.
+3. [docs/approach.md](docs/approach.md) - recommended execution plan for a three-person team.
+4. [docs/architecture.md](docs/architecture.md) - proposed system shape and data flow.
+5. [docs/checkpoints.md](docs/checkpoints.md) - dated milestones and exit criteria.
+6. [docs/context-management.md](docs/context-management.md) - cross-machine and cross-LLM collaboration protocol.
+7. [AGENTS.md](AGENTS.md) - operating rules for coding agents.
+
+## Current state
+
+Documentation baseline only. No application stack has been accepted or implemented yet. See [PROJECT_STATE.md](PROJECT_STATE.md).
+
+## Proposed solution direction
+
+For a three-person hackathon team, the recommended starting point is:
+
+- mandatory Model 1 registry and GIS foundation;
+- Model 2-style direct feed integration for the Phase 1 sandbox;
+- a stable connector interface inspired by Model 3 so source-specific logic is replaceable;
+- metadata-first, edge-ready analytics so the scale story does not require centralising every video stream; and
+- a thin vertical slice first: one catalogue-driven stream -> ANPR observation -> watchlist match -> alert -> GIS journey.
+
+This is a proposal, not an official rule. The decision remains open in [ADR 0001](docs/decisions/0001-proposed-integration-shape.md).
+
+## Repository layout
+
+```text
+.
+|-- README.md
+|-- AGENTS.md
+|-- PROJECT_STATE.md
+|-- CONTRIBUTING.md
+|-- docs/
+|   |-- requirements.md
+|   |-- approach.md
+|   |-- architecture.md
+|   |-- checkpoints.md
+|   |-- context-management.md
+|   |-- api.md
+|   |-- source-register.md
+|   |-- task-template.md
+|   |-- decisions/
+|   `-- handoffs/
+`-- .github/
+    |-- pull_request_template.md
+    |-- ISSUE_TEMPLATE/
+    `-- copilot-instructions.md
+```
+
+Application directories will be added after the stack decision. Do not invent a directory layout independently in multiple branches.
+
+## Branch and review workflow
+
+`main` is the shared working source of truth. After this documentation baseline is accepted, all work should happen on short-lived branches and return through pull requests.
+
+Examples:
+
+```text
+feat/camera-ingestion
+feat/anpr-watchlist-alerts
+feat/gis-vehicle-tracking
+feat/dashboard
+docs/submission-package
+fix/alert-deduplication
+```
+
+Rules:
+
+1. Pull the latest `main` before creating a branch.
+2. Keep one branch focused on one independently reviewable outcome.
+3. Link every PR to requirement IDs and checkpoint acceptance criteria.
+4. Another teammate reviews the PR.
+5. Merge only when the shared demo still runs and the evidence is recorded.
+6. Delete the feature branch after merge.
+7. Tag stable checkpoints, for example `v0.1-camera-ingestion`, `v0.2-alerting`, and `v1.0-submission`.
+
+A permanent `develop` branch is intentionally not used.
+
+## Setup and run commands
+
+Not defined yet. The first implementation PR must add reproducible setup, run, test, lint, and demo commands here. Commands must work from a clean clone and must not depend on a developer's absolute paths.
+
+## Source priority
+
+When sources disagree, use this order:
+
+1. Current official Sentinel website and authenticated challenge resources.
+2. Official announcements or direct organiser clarification.
+3. Accepted repository decisions and merged contracts.
+4. The supplied Sentinel Playbook and other secondary summaries.
+5. Chat history, agent memory, or local notes.
+
+See [docs/source-register.md](docs/source-register.md) for verification status and known ambiguities.

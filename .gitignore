@@ -1,0 +1,44 @@
+# Secrets and local configuration
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.venv/
+
+# Node
+node_modules/
+.npm/
+.pnpm-store/
+
+# Builds, coverage, caches, and runtime data
+build/
+dist/
+coverage/
+.cache/
+tmp/
+data/
+artifacts/private/
+
+# Video and model artifacts
+*.mp4
+*.mkv
+*.avi
+*.mov
+*.onnx
+*.pt
+*.pth
+*.engine
+
+# IDE and OS
+.DS_Store
+.idea/
+.vscode/

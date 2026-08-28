@@ -1,0 +1,136 @@
+# Checkpoints and Acceptance Criteria
+
+Dates are aggressive because the official submission deadline is 2026-09-07. Adjust owners, not exit criteria, when work moves. A checkpoint is complete only when its evidence is on `main` and another teammate can reproduce it.
+
+## Checkpoint summary
+
+| ID | Target | Outcome | Suggested tag |
+|---|---:|---|---|
+| `C0` | 2026-08-28 | Documentation and source-of-truth baseline | - |
+| `C1` | 2026-08-29 | Architecture, stack, schemas, and team lanes frozen | `v0.1-contracts` |
+| `C2` | 2026-08-30 | Resilient catalogue-driven camera ingestion | `v0.2-camera-ingestion` |
+| `C3` | 2026-08-31 | Model 1 registry, GIS, health, and onboarding | `v0.3-registry-gis` |
+| `C4` | 2026-09-02 | ANPR, watchlist matching, and real-time alerts | `v0.4-alerting` |
+| `C5` | 2026-09-03 | Cross-camera vehicle journey and searchable evidence | `v0.5-vehicle-journey` |
+| `C6` | 2026-09-04 | Integrated government-feed rehearsal and reliability | `v0.6-integrated-demo` |
+| `C7` | 2026-09-05 | HLD, scale/cost plan, presentation, and reports | `v0.9-submission-candidate` |
+| `C8` | 2026-09-06 | Clean-machine dress rehearsal and submission audit | `v1.0-submission` |
+| `C9` | 2026-09-07 | Submission completed and receipt retained | - |
+
+## C0 - Documentation baseline
+
+- [x] `main` exists as the only long-lived branch.
+- [x] README, requirements, approach, architecture, checkpoints, API, context protocol, and agent instructions exist.
+- [x] Official sources and the secondary playbook are distinguished.
+- [x] No files are staged or committed until the human reviews the baseline.
+
+## C1 - Architecture and contract freeze
+
+- [ ] Eligibility category, registration owner, and sandbox-access status are confirmed.
+- [ ] ADR 0001 is accepted or replaced.
+- [ ] Stack and versions are chosen.
+- [ ] Camera, Observation, WatchlistEntry, Alert, and Journey contracts are agreed.
+- [ ] API v1 skeleton is agreed.
+- [ ] Local setup/start/test commands are defined for a clean clone.
+- [ ] Three work lanes have primary owners and separate reviewers.
+- [ ] One synthetic/protocol-compatible sample feed can be used without committing footage.
+
+## C2 - Resilient ingestion
+
+Linked requirements: `GOV-ING-001` through `GOV-ING-013`.
+
+- [ ] Cameras are discovered from a catalogue fixture and, when available, the official `/api/ingest` endpoint.
+- [ ] RTSP capture forces TCP; HLS fallback is documented.
+- [ ] H.264 and H.265 plus mixed resolutions are exercised.
+- [ ] PTS, not arrival time or reported FPS, drives timing.
+- [ ] Feed restart recovers with bounded exponential backoff.
+- [ ] Join warnings, gaps, and scene discontinuity do not crash the pipeline.
+- [ ] Worker concurrency is bounded and inactive captures close.
+- [ ] Health and redacted diagnostic output are available.
+
+## C3 - Registry and GIS
+
+Linked requirements: `GOV-M1-001` through `GOV-M1-008`.
+
+- [ ] Registry schema and migrations cover mandatory metadata.
+- [ ] Bulk, manual, and API onboarding work with validation.
+- [ ] Map renders cameras and filters by department, type, and status.
+- [ ] Camera health and last-seen state are visible.
+- [ ] Search and export work.
+- [ ] Audit events identify actor, action, target, and result.
+- [ ] A sample coverage/ageing gap report is generated.
+
+## C4 - ANPR, watchlist, and alerts
+
+Linked requirements: `GOV-FUN-003` through `GOV-FUN-007` and `GOV-NFR-001` through `GOV-NFR-006`.
+
+- [ ] ANPR emits normalised plate, raw text, confidence, camera, PTS, UTC time, and evidence reference.
+- [ ] Synthetic watchlist import/search works.
+- [ ] Match thresholds and normalisation have deterministic tests.
+- [ ] A live-simulated observation creates an automatic alert.
+- [ ] Duplicate observations do not create an alert storm.
+- [ ] Alert acknowledge/resolve actions are authorised and audited.
+- [ ] Measured latency and known accuracy limits are recorded.
+
+## C5 - Vehicle journey
+
+Linked requirements: `GOV-FUN-008` through `GOV-FUN-010`.
+
+- [ ] Evaluator-provided plate can be queried without redeployment.
+- [ ] Observations from multiple cameras produce an ordered journey.
+- [ ] Route map and table show camera/location, source time, confidence, and evidence.
+- [ ] Search by plate, time, camera, and department works.
+- [ ] Exported journey and UI agree.
+- [ ] Ambiguous/low-confidence observations are visibly distinguished.
+
+## C6 - Integrated rehearsal
+
+- [ ] Approximately 50 catalogue entries can be onboarded without hard-coded IDs.
+- [ ] Configured active-feed subset runs within measured CPU/GPU/network limits.
+- [ ] Official government feed onboarding/viewing/analytics path is recorded when access permits.
+- [ ] Feed interruption, database restart, and worker restart scenarios recover or degrade clearly.
+- [ ] Own-feed and government-feed demo scripts pass twice.
+- [ ] No credentials, personal data, or unauthorised footage appear in artifacts or logs.
+- [ ] All mandatory runtime requirements are `Done` or have an explicit owner and recovery plan.
+
+## C7 - Submission package
+
+- [ ] Presentation draft covers every item in `GOV-SUB-001`.
+- [ ] HLD covers every item in `GOV-SUB-002`.
+- [ ] Scale plan includes compute, GPU, bandwidth, storage, HA/DR, security, rollout, and cost.
+- [ ] Own-feed video is 2-3 minutes and shows functioning software.
+- [ ] Government-feed video and timestamped output report reconcile.
+- [ ] Demo narration distinguishes built, measured, simulated, and proposed capabilities.
+- [ ] Requirement ledger links every claim to evidence.
+
+## C8 - Dress rehearsal and audit
+
+- [ ] A teammate performs setup from a clean clone on a second machine.
+- [ ] Pinned dependencies and environment example are complete.
+- [ ] Demo runs without developer-only manual database edits.
+- [ ] Backup demo path and stable tag are available.
+- [ ] All links are tested in a signed-out/private session.
+- [ ] Credentials are least-privilege and shared outside Git.
+- [ ] Two-person submission-manifest review passes.
+- [ ] Official pages and portal announcements are rechecked for changes.
+
+## C9 - Submission
+
+- [ ] Human owner performs the external submission.
+- [ ] Submission receipt/time and final artifact checksums are retained outside Git.
+- [ ] `PROJECT_STATE.md` records completion without exposing private submission data.
+- [ ] Team preserves the exact submitted tag and artifacts.
+
+## Evidence packet convention
+
+Each checkpoint should have a small, non-sensitive evidence index:
+
+```text
+artifacts/public/checkpoint-cN/
+  README.md          # what was tested and requirement IDs
+  results.json       # machine-readable measurements
+  screenshots/       # redacted UI evidence
+  logs/              # redacted, bounded logs
+```
+
+Large videos, private feeds, model weights, and sensitive artifacts belong in approved external storage; the repository stores checksums and access instructions, not credentials.
