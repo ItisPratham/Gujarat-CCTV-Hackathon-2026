@@ -24,7 +24,8 @@ Read these files in order before starting work:
 4. [docs/architecture.md](docs/architecture.md) - proposed system shape and data flow.
 5. [docs/checkpoints.md](docs/checkpoints.md) - dated milestones and exit criteria.
 6. [docs/context-management.md](docs/context-management.md) - cross-machine and cross-LLM collaboration protocol.
-7. [AGENTS.md](AGENTS.md) - operating rules for coding agents.
+7. [docs/sandbox-access.md](docs/sandbox-access.md) - redacted local sandbox access checks, limits, and safe diagnostic commands.
+8. [AGENTS.md](AGENTS.md) - operating rules for coding agents.
 
 ## Current state
 
@@ -58,6 +59,7 @@ This is a proposal, not an official rule. The decision remains open in [ADR 0001
 |   |-- context-management.md
 |   |-- api.md
 |   |-- source-register.md
+|   |-- sandbox-access.md
 |   |-- task-template.md
 |   |-- decisions/
 |   `-- handoffs/
