@@ -34,6 +34,17 @@ The team supplied a plain-text dump of the public `RES` page on 2026-08-28. It i
 
 This snapshot is evidence of what was reviewed, not a replacement for a pre-submission check of the live page.
 
+## Local access observation
+
+On 2026-08-28, a team terminal check retrieved a catalogue JSON response without a bearer token. This is an operational observation for connector design only; it is not proof of participant-portal access, official entitlement, or a working media connection.
+
+- The response has a top-level `cameras` array containing 30 entries at the time checked.
+- Observed camera fields are `id`, `number`, `name`, `location`, `codec`, `live`, `width`, `height`, `fps`, `bitrate_kbps`, `rtsp_url`, `webrtc_url`, and `hls_live_url`.
+- The first observed entry reported empty or zero codec, width, height, FPS, and bitrate values. Treat these as unknown and probe media properties only after a successful connection.
+- A TCP connection attempt to one returned RTSP endpoint timed out before RTSP negotiation or authentication. Feed reachability therefore remains unverified.
+
+Do not commit the catalogue host, endpoint values, copied responses, terminal history, or other connection material. See the CameraSource mapping in [api.md](api.md#camerasource---internal-connector-contract).
+
 ## Supplied Sentinel Playbook
 
 The local `sentinel-playbook.pdf` supplied by a teammate is a highly relevant working reference. It accurately consolidates the official problem page, resource guide, FAQs, phase/prize information, and useful team kickoff notes.

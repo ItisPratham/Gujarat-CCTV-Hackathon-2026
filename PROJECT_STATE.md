@@ -30,7 +30,7 @@ Decision record: [docs/decisions/0001-proposed-integration-shape.md](docs/decisi
 | Confirm participant eligibility category and registration status | Team | 2026-08-28 | Open |
 | Accept or revise the proposed integration shape | Team | 2026-08-29 | Open |
 | Select implementation stack and lock versions | Team | 2026-08-29 | Open |
-| Confirm access to the authenticated sandbox catalogue and feeds | Team | 2026-08-29 | Open |
+| Confirm access to the authenticated sandbox catalogue and feeds | Team | 2026-08-29 | Partial: a direct catalogue request returned 30 entries without a bearer token; participant-portal access and RTSP connectivity remain unconfirmed. |
 | Select ANPR baseline and representative watchlist schema | Team | 2026-08-29 | Open |
 | Assign the three work lanes and reviewers | Team | 2026-08-29 | Open |
 | Select repository/source-code licence before publication | Team | 2026-08-30 | Open |

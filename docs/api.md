@@ -27,6 +27,8 @@ This document defines provider-neutral contracts so people and agents can work i
   "external_id": "source-owned-id",
   "source_system": "sentinel_sandbox",
   "catalogue_observed_at": "2026-08-28T10:00:00Z",
+  "source_name": "source-provided camera name",
+  "source_location_label": "source-provided human-readable location",
   "location": {"latitude": 23.2156, "longitude": 72.6369},
   "codec": "h264",
   "width": 1920,
@@ -46,9 +48,28 @@ Rules:
 
 - Refresh from the catalogue; do not construct URLs from a pattern.
 - Preserve all available protocols and current source properties.
+- Treat empty strings and zero-valued media properties as unknown until a successful stream probe supplies authoritative values.
+- Preserve a source location label separately from registry coordinates. The observed catalogue supplies a location label, not latitude/longitude; enrich coordinates through an authorised registry workflow and do not silently invent them.
 - Treat endpoint values as secrets when they contain credentials, tokens, private hosts, or other sensitive material.
 - Select RTSP/TCP for inference, WHEP for low-latency preview, and HLS for compatible fallback/viewing use cases.
+- A field named `webrtc_url` is not by itself proof that the endpoint implements WHEP; validate the endpoint protocol before treating it as a WHEP preview URL.
 - Do not expose publish or gateway-control capabilities.
+
+### Observed catalogue mapping
+
+The following is a redacted, non-authoritative mapping observed in a team catalogue request on 2026-08-28. It documents the parser boundary only; URL values and catalogue host are intentionally not retained in Git.
+
+| Catalogue field | CameraSource handling |
+|---|---|
+| `id` | `external_id` |
+| `number`, `name` | Preserve as source provenance; use `name` for `source_name` when present. |
+| `location` | Store as `source_location_label`; registry coordinates remain a separate enrichment step. |
+| `codec`, `width`, `height`, `fps` | Preserve when non-empty/non-zero; otherwise mark as unknown. `fps` never drives video timing. |
+| `bitrate_kbps` | Convert to `bitrate_bps` by multiplying by 1,000 when present. |
+| `live` | Preserve as catalogue-reported state, not proof of successful capture. |
+| `rtsp_url` | Store only as the sensitive RTSP endpoint reference; inference must force TCP. |
+| `webrtc_url` | Store as a sensitive low-latency preview reference; verify whether it is WHEP before WHEP use. |
+| `hls_live_url` | Store only as the sensitive HLS endpoint reference. |
 
 ### Camera
 
