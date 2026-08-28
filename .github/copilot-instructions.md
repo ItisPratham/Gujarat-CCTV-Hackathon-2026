@@ -1,1 +1,0 @@
-Follow `/AGENTS.md` as the canonical repository instruction file. Read `/PROJECT_STATE.md` and the assigned task before editing. Load only the linked requirements, architecture, ADR, API, and checkpoint sections. Do not duplicate or override canonical instructions here.

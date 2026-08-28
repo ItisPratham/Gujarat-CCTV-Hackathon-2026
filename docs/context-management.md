@@ -51,14 +51,13 @@ Agents should load context progressively:
 
 This prevents different models from receiving huge, inconsistent context dumps while keeping critical rules stable.
 
-## Portable provider entry points
+## Single agent entry point
 
-- `AGENTS.md` is canonical and provider-neutral.
-- `CLAUDE.md`, `GEMINI.md`, and `.github/copilot-instructions.md` are deliberately short pointers.
-- Add another provider file only as a pointer to canonical docs; do not copy rules into it.
+- `AGENTS.md` is the only coding-agent instruction file and is provider-neutral.
+- Do not add provider-specific instruction files. Configure each tool or bootstrap prompt to read `AGENTS.md` directly.
 - A bootstrap prompt should say: “Read AGENTS.md, PROJECT_STATE.md, the assigned task, and only the linked requirement/architecture/API sections before editing.”
 
-Duplicated instructions drift. Pointers do not.
+A single entry point prevents instruction duplication and drift across providers.
 
 ## Machine reproducibility
 

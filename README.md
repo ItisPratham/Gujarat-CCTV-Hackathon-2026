@@ -63,8 +63,7 @@ This is a proposal, not an official rule. The decision remains open in [ADR 0001
 |   `-- handoffs/
 `-- .github/
     |-- pull_request_template.md
-    |-- ISSUE_TEMPLATE/
-    `-- copilot-instructions.md
+    `-- ISSUE_TEMPLATE/
 ```
 
 Application directories will be added after the stack decision. Do not invent a directory layout independently in multiple branches.
