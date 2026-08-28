@@ -10,13 +10,45 @@ This document defines provider-neutral contracts so people and agents can work i
 - JSON field names: `snake_case`.
 - IDs: opaque strings; UUIDs are recommended.
 - Times exchanged between services: UTC ISO-8601 with timezone.
-- Video events also preserve source PTS in milliseconds.
+- Video events preserve source PTS in milliseconds plus a stream epoch/session identifier; PTS is monotonic only within that epoch.
 - Pagination: cursor-based for event-scale collections.
 - Errors use a stable `code`, human `message`, and optional `details` object.
 - Sensitive URLs and credentials are never returned to unauthorised clients or logs.
 - Contract changes require tests, this document, and an ADR if breaking.
 
 ## Core resources
+
+### CameraSource - internal connector contract
+
+`CameraSource` is an internal, security-sensitive contract created from the current `/api/ingest` catalogue. It is not returned unchanged to ordinary browser clients.
+
+```json
+{
+  "external_id": "source-owned-id",
+  "source_system": "sentinel_sandbox",
+  "catalogue_observed_at": "2026-08-28T10:00:00Z",
+  "location": {"latitude": 23.2156, "longitude": 72.6369},
+  "codec": "h264",
+  "width": 1920,
+  "height": 1080,
+  "reported_fps": 25.0,
+  "bitrate_bps": 2500000,
+  "live": true,
+  "endpoints": {
+    "rtsp": "secret-or-opaque-reference",
+    "whep": "secret-or-opaque-reference",
+    "hls": "secret-or-opaque-reference"
+  }
+}
+```
+
+Rules:
+
+- Refresh from the catalogue; do not construct URLs from a pattern.
+- Preserve all available protocols and current source properties.
+- Treat endpoint values as secrets when they contain credentials, tokens, private hosts, or other sensitive material.
+- Select RTSP/TCP for inference, WHEP for low-latency preview, and HLS for compatible fallback/viewing use cases.
+- Do not expose publish or gateway-control capabilities.
 
 ### Camera
 
@@ -54,6 +86,8 @@ This document defines provider-neutral contracts so people and agents can work i
   "camera_id": "cam_opaque",
   "analytic_type": "anpr",
   "model": {"name": "model-name", "version": "version"},
+  "stream_epoch_id": "epoch_opaque",
+  "discontinuity_sequence": 0,
   "source_pts_ms": 1234567,
   "event_time": "2026-08-28T10:00:01.250Z",
   "processed_at": "2026-08-28T10:00:02.100Z",
@@ -149,6 +183,7 @@ This document defines provider-neutral contracts so people and agents can work i
 | `GET` | `/health/live` | Process liveness. |
 | `GET` | `/health/ready` | Dependency readiness. |
 | `GET` | `/operations/summary` | Authorised catalogue/feed/inference/database/alert health. |
+| `GET` | `/operations/cameras/{camera_id}/diagnostics` | Authorised, redacted diagnostic summary; exact source URL is reserved for the private support workflow. |
 
 ## Error shape
 
@@ -168,6 +203,7 @@ This document defines provider-neutral contracts so people and agents can work i
 - Final ID format.
 - Authentication and authorisation mechanism.
 - Event transport and delivery semantics.
+- Stream epoch creation and source-PTS-to-UTC event-time anchoring.
 - Evidence storage and signed-access policy.
 - Plate normalisation rules for Indian registration formats.
 - Alert deduplication window and policy dimensions.

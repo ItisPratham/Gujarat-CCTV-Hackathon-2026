@@ -60,6 +60,7 @@ Allowed states: `Not started`, `In progress`, `Blocked`, `Ready for review`, `Do
 | Very short delivery window | High | Build the vertical slice before parallel feature work. |
 | Sandbox access or credentials unavailable | High | Confirm access immediately; maintain a local protocol-compatible test source. |
 | Mixed codecs, resolutions, and variable timing | High | Treat the catalogue as the contract, force RTSP/TCP, use PTS, and test reconnects. |
+| Duplicate stream consumers exhaust gateway/network capacity | High | Centralise capture ownership per active camera, cap concurrency, and measure per-client bandwidth. |
 | ANPR accuracy degrades on real CCTV | High | Establish a measurable baseline early and retain confidence/evidence for review. |
 | Cross-camera identity errors | High | Use plate-normalisation, confidence thresholds, deduplication, and auditable observations. |
 | Scope expands toward a full statewide VMS | High | Keep Phase 1 metadata-first and document the scale path instead of overbuilding it. |

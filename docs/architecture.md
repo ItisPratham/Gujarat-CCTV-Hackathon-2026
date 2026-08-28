@@ -58,6 +58,7 @@ Connector requirements:
 
 - read-only discovery and health;
 - no hard-coded camera IDs;
+- current catalogue-provided RTSP, WHEP, and HLS endpoint references;
 - redacted diagnostics;
 - explicit supported protocols and credentials reference;
 - bounded connect/disconnect lifecycle; and
@@ -75,7 +76,16 @@ Responsibilities:
 - frame sampling and backpressure; and
 - observation publication.
 
-Workers must be independently restartable. Phase 1 can run them as processes or containers coordinated by a simple job queue. Statewide design partitions workers by region/source and scales horizontally.
+Transport invariants:
+
+- The feed is live: one second of video takes one second to arrive.
+- PTS, not frame-arrival wall time or reported FPS, drives motion and dwell-time calculations.
+- Initial buffered GOP replay may arrive faster than real time and must not produce impossible velocities.
+- Seeking, complete-file download, byte-range access to a recording, and running ahead are unavailable.
+- PTS is monotonic within a stream epoch. Reconnects and loop discontinuities create an explicit new epoch when continuing prior tracker timing would be unsafe.
+- Each connected client receives its own stream copy, so capture ownership, concurrency, and bandwidth must be bounded.
+
+Workers must be independently restartable. Phase 1 can run them as processes or containers coordinated by a simple job queue. Prefer one owned capture per actively processed camera with internal fan-out to analytics where practical, rather than opening duplicate gateway connections. Statewide design partitions workers by region/source and scales horizontally.
 
 ### 4. Analytics
 
@@ -86,6 +96,7 @@ An observation includes:
 - immutable ID;
 - camera and department;
 - source PTS and UTC event time;
+- stream epoch/discontinuity identity;
 - analytic/model/version;
 - raw and normalised result;
 - confidence and quality flags;
@@ -224,6 +235,7 @@ Scale assumptions must be quantified in the HLD:
 | Feed unavailable | Bounded reconnect, health degradation, no busy loop. |
 | Decoder join warning | Continue until keyframe/deadline; record diagnostic. |
 | Scene discontinuity | Reset unsafe tracker state and retain a discontinuity event. |
+| Duplicate capture demand | Reuse the owned active capture where practical or enforce a hard client/concurrency budget. |
 | Inference overloaded | Apply sampling/backpressure; never allow unbounded memory growth. |
 | Database unavailable | Buffer within a bounded policy or fail visibly; never silently discard alerts. |
 | Duplicate observation | Preserve observation as policy allows; deduplicate alert creation idempotently. |

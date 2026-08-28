@@ -24,6 +24,16 @@ When a secondary source conflicts with an official source, open an issue, quote 
 | `SCHEDULE` | https://sentinel.gujarat.gov.in/schedule | Schedule and venue | Not re-verified for this baseline |
 | `PORTAL` | Authenticated Sentinel participant portal | Current catalogue, feed URLs, submissions, announcements | Access must be confirmed by the team |
 
+## Supplied official-source snapshots
+
+The team supplied a plain-text dump of the public `RES` page on 2026-08-28. It is not committed because the live official page remains authoritative, but its checksum makes the reviewed snapshot identifiable across machines:
+
+| Snapshot | Origin | Size | SHA-256 | Result |
+|---|---|---:|---|---|
+| `sentinel-sandbox-integrator-guide-2026-08-28.txt` | Public `RES` page | 89 lines / 6,188 bytes | `d74f7bcd461d53d9cbb1aef220a885484503665d0df3aa109d75d0c11fb4afd8` | Matches the previously reviewed public guide; requirement deltas recorded under `GOV-ING-*` |
+
+This snapshot is evidence of what was reviewed, not a replacement for a pre-submission check of the live page.
+
 ## Supplied Sentinel Playbook
 
 The local `sentinel-playbook.pdf` supplied by a teammate is a highly relevant working reference. It accurately consolidates the official problem page, resource guide, FAQs, phase/prize information, and useful team kickoff notes.

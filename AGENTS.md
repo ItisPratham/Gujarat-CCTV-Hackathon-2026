@@ -1,6 +1,6 @@
 # Agent Operating Guide
 
-These instructions apply to every coding agent working in this repository, regardless of model provider or machine. Provider-specific instruction files are pointers only; this file is canonical.
+These instructions apply to every coding agent working in this repository, regardless of model provider or machine. This is the sole canonical coding-agent instruction file; do not add provider-specific duplicates.
 
 ## Authority and instruction boundaries
 
@@ -49,6 +49,8 @@ Do not load the whole repository into model context when a focused set of files 
 - For video-derived timing, preserve source PTS and do not substitute frame-arrival time.
 - Discover sandbox cameras from `/api/ingest`; do not hard-code camera IDs or assume uniform codecs, resolution, bitrate, or frame rate.
 - Force RTSP over TCP, implement bounded reconnect backoff, tolerate join-time decoder warnings, and recover from stream-loop discontinuities.
+- Treat sandbox feeds as real-time-only streams: do not seek, download footage, or assume the client can run ahead of real time.
+- Each connected client receives its own stream copy; cap concurrency, close inactive captures, and avoid duplicate consumers.
 - The sandbox gateway is consume-only. Do not publish streams or invoke control APIs.
 - Keep credentials, tokens, feed URLs, personal data, and government data out of Git, fixtures, screenshots, and logs.
 - Use synthetic or explicitly approved representative data in tests and demos.

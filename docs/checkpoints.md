@@ -30,6 +30,7 @@ Dates are aggressive because the official submission deadline is 2026-09-07. Adj
 - [ ] ADR 0001 is accepted or replaced.
 - [ ] Stack and versions are chosen.
 - [ ] Camera, Observation, WatchlistEntry, Alert, and Journey contracts are agreed.
+- [ ] CameraSource and stream-epoch/discontinuity contracts are agreed.
 - [ ] API v1 skeleton is agreed.
 - [ ] Local setup/start/test commands are defined for a clean clone.
 - [ ] Three work lanes have primary owners and separate reviewers.
@@ -37,16 +38,17 @@ Dates are aggressive because the official submission deadline is 2026-09-07. Adj
 
 ## C2 - Resilient ingestion
 
-Linked requirements: `GOV-ING-001` through `GOV-ING-013`.
+Linked requirements: `GOV-ING-001` through `GOV-ING-015`.
 
 - [ ] Cameras are discovered from a catalogue fixture and, when available, the official `/api/ingest` endpoint.
 - [ ] RTSP capture forces TCP; HLS fallback is documented.
 - [ ] H.264 and H.265 plus mixed resolutions are exercised.
 - [ ] PTS, not arrival time or reported FPS, drives timing.
+- [ ] Real-time-only behaviour is exercised: no seeking, complete-file download, or running ahead of the stream.
 - [ ] Feed restart recovers with bounded exponential backoff.
 - [ ] Join warnings, gaps, and scene discontinuity do not crash the pipeline.
-- [ ] Worker concurrency is bounded and inactive captures close.
-- [ ] Health and redacted diagnostic output are available.
+- [ ] Worker concurrency is bounded, duplicate client fan-out is measured, and inactive captures close.
+- [ ] Health and redacted diagnostic output are available; the private support procedure preserves the exact URL.
 
 ## C3 - Registry and GIS
 
