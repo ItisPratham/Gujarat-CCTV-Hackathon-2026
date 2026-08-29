@@ -80,6 +80,11 @@ class Camera(Base):
     is_live: Mapped[bool | None] = mapped_column(Boolean)
     last_successful_connect: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
+    # Operator toggle for continuous ANPR monitoring (build spec §2.4). The
+    # UI only ever sets this column; the analytics supervisor is what
+    # actually spawns/stops the worker, on its own periodic tick.
+    analytics_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false")
+
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False
@@ -97,3 +102,7 @@ class Sighting(Base):
     vehicle_colour: Mapped[str | None] = mapped_column(Text)
     confidence: Mapped[float | None] = mapped_column(Numeric)
     frame_pts_ms: Mapped[int | None] = mapped_column(BigInteger)
+    # Bumped by the observation worker on stream reconnect or a PTS
+    # discontinuity (e.g. the sandbox's simulated-live loop). frame_pts_ms is
+    # only comparable to another row's within the same (camera_id, epoch_id).
+    epoch_id: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")

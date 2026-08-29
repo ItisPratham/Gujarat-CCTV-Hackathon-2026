@@ -80,6 +80,8 @@ def resolve_device(requested=None):
         return requested
     if torch.cuda.is_available():
         return "0"
+    if torch.backends.mps.is_available():
+        return "mps"
     print("!" * 62)
     print("! WARNING: CUDA is not available - running on CPU.")
     print(f"!          torch build: {torch.__version__}")

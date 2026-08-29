@@ -1,0 +1,61 @@
+import { useEffect, useRef } from "react";
+
+import { hlsProxyUrl } from "../../api.js";
+import { AnprBadge, LiveBadge } from "../../components/Badge.jsx";
+import { useHlsPlayer } from "../../hooks/useHlsPlayer.js";
+import { useVisibility } from "../../hooks/useVisibility.js";
+
+/**
+ * `active` (decided by LiveView, combining viewport visibility with the
+ * global concurrency cap) is the only thing that mounts/unmounts this
+ * tile's player -- passing null to useHlsPlayer tears it down, never just
+ * pauses it (a paused player still holds its connection open).
+ */
+export default function CameraTile({ camera, active, focused, onFocus, onVisibilityChange }) {
+  const videoRef = useRef(null);
+  const [visRef, visible] = useVisibility({ threshold: 0.25 });
+
+  useEffect(() => {
+    onVisibilityChange(camera.camera_id, visible);
+    return () => onVisibilityChange(camera.camera_id, false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [visible, camera.camera_id]);
+
+  useHlsPlayer(active ? hlsProxyUrl(camera) : null, videoRef);
+
+  if (!camera.hls_url) {
+    return (
+      <div ref={visRef} className={`camera-tile camera-tile-empty${focused ? " focused" : ""}`}>
+        <div className="camera-tile-placeholder">no stream URL</div>
+        <div className="camera-tile-overlay">
+          <span className="camera-tile-name">{camera.name}</span>
+          <LiveBadge value={camera.is_live} />
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div
+      ref={visRef}
+      className={`camera-tile${focused ? " focused" : ""}`}
+      onClick={() => onFocus(camera.camera_id)}
+    >
+      {active ? (
+        <video ref={videoRef} muted playsInline autoPlay />
+      ) : (
+        <div className="camera-tile-placeholder">{visible ? "waiting for a free slot…" : ""}</div>
+      )}
+      <div className="camera-tile-overlay">
+        <span className="camera-tile-name">{camera.name}</span>
+        <LiveBadge value={camera.is_live} />
+        {camera.anpr_viable === false && (
+          <span className="badge badge-bad" title="This camera cannot read plates">
+            no plate reading
+          </span>
+        )}
+        {camera.anpr_viable === true && <AnprBadge value={camera.anpr_viable} />}
+      </div>
+    </div>
+  );
+}

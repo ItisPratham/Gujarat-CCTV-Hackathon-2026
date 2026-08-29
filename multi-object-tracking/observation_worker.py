@@ -1,0 +1,236 @@
+"""
+Headless ANPR observation worker
+=================================
+Runs vehicle detection+tracking (car_tracking.py) and plate reading (plates.py)
+against one live camera, with no display, and POSTs a sighting to the registry
+backend the first time a track's plate becomes CONFIRMED (plates.PlateReader's
+own corroborated, unrepaired-format-match bar -- see plates.py's docstring).
+
+Deliberately reports only on first confirmation, not every accepted read or
+every frame: PlateVote already does the consensus/voting work, so reporting
+every intermediate read would let unvalidated OCR output masquerade as a
+settled fact in the registry -- exactly what plates.py's confirmed/tentative
+split exists to prevent.
+
+seen_at/frame_pts_ms/epoch_id come from camera_feeds.LiveFrameReader's
+ProgramDateTimeAnchor (see camera_feeds.py for why this is anchored PTS, not
+datetime.now()). If a stream is never successfully anchored (every playlist
+fetch failed), seen_at is sent as null and the backend rejects the sighting
+rather than inventing a timestamp.
+
+Usage:
+    python observation_worker.py --camera-id 21 --report-to http://127.0.0.1:8000
+    python observation_worker.py --camera-id 21 --report-to http://127.0.0.1:8000 --duration 300
+"""
+
+import argparse
+import json
+import time
+import urllib.error
+import urllib.request
+
+from ultralytics import YOLO
+
+import camera_feeds as feeds
+import plates as plates_mod
+import tracking_common as tc
+from car_tracking import VEHICLE_CLASSES
+
+
+def parse_args():
+    parser = argparse.ArgumentParser(description="Headless ANPR observation worker")
+    parser.add_argument("--camera-id", type=str, required=True,
+                        help="Camera id from the ingest API")
+    parser.add_argument("--url", type=str, default=None,
+                        help="Stream URL to use directly, bypassing the API")
+    parser.add_argument("--report-to", type=str, required=True,
+                        help="Backend base URL, e.g. http://127.0.0.1:8000")
+    parser.add_argument("--duration", type=float, default=0.0,
+                        help="Stop after this many seconds (0 = run until killed)")
+    parser.add_argument("--open-timeout", type=float, default=60.0,
+                        help="Seconds to wait for the stream to open (default: 60)")
+    parser.add_argument("--no-reconnect", action="store_true",
+                        help="Exit on stream drop instead of reconnecting")
+    parser.add_argument("--buffer", type=int, default=30,
+                        help="Frames to hold before dropping (default: 30)")
+    plates_mod.add_plate_args(parser)
+    tc.add_common_args(parser)
+    args = parser.parse_args()
+    args.plates = True  # this worker exists to read plates; always on
+    return args
+
+
+def post_sighting(report_to, payload):
+    """POST one sighting to the backend. Returns the parsed response dict, or
+    None on failure (logged, never raised -- a dropped report should not kill
+    a worker that is otherwise tracking fine)."""
+    data = json.dumps(payload).encode("utf-8")
+    req = urllib.request.Request(
+        report_to.rstrip("/") + "/api/sightings",
+        data=data,
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            return json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as e:
+        body = e.read().decode("utf-8", errors="replace")
+        print(f"  [sightings] POST rejected: {e.code} {body[:300]}")
+    except Exception as e:
+        print(f"  [sightings] POST failed: {e}")
+    return None
+
+
+def confirmed_confidence(plate_reader, track_id, text):
+    """Average OCR confidence across the reads that contributed to `text`.
+
+    PlateVote.consensus()'s own score is a confidence-weighted, edit-discounted
+    sum across votes (not bounded to [0, 1]), so it is not a meaningful
+    confidence value on its own -- this averages the raw per-read OCR
+    confidences instead, which is what the sightings.confidence column means
+    elsewhere in this registry.
+    """
+    vote = plate_reader.votes.get(track_id)
+    if vote is None:
+        return None
+    matching = [conf for t, conf, _w, _e in vote.reads if t == text]
+    return sum(matching) / len(matching) if matching else None
+
+
+def main():
+    args = parse_args()
+    feeds.quiet_ffmpeg()
+
+    if args.url:
+        url, camera = args.url, None
+        print(f"[Worker] Stream: {url}")
+    else:
+        try:
+            url, camera = feeds.resolve_source(args.camera_id)
+        except LookupError as e:
+            print(f"Error: {e}")
+            return
+        except Exception as e:
+            print(f"Error: could not reach the ingest API ({e})")
+            return
+        print(f"[Worker] {feeds.describe_camera(camera)}")
+        print(f"[Worker] Stream: {url}")
+
+    device = tc.resolve_device(args.device)
+    quantize, half = tc.resolve_quantize(args.no_half, device)
+    print(f"[Worker] Camera:  {args.camera_id}")
+    print(f"[Worker] Model:   {args.model}")
+    print(f"[Worker] Tracker: {args.tracker}")
+    print(f"[Worker] Device:  {device} (fp16={half}, imgsz={args.imgsz})")
+    print(f"[Worker] Report:  {args.report_to}/api/sightings")
+
+    model = YOLO(args.model)
+
+    print(f"[Worker] Connecting (up to {args.open_timeout:.0f}s)...")
+    reader = feeds.LiveFrameReader(url, buffer=args.buffer,
+                                   reconnect=not args.no_reconnect)
+    try:
+        reader.open(timeout=args.open_timeout)
+    except TimeoutError as e:
+        print(f"Error: {e}")
+        print("       This camera may be offline. Try: python camera_feeds.py --probe")
+        return
+
+    print(f"[Worker] Connected: {reader.width}x{reader.height} @ {reader.fps:.1f} fps")
+
+    plate_reader = plates_mod.build_reader(args, device, "Worker")
+    reported_tracks = set()  # track_ids already POSTed, so a track reports once
+
+    timing = tc.Timing()
+    stall_since = None
+    deadline = time.time() + args.duration if args.duration > 0 else None
+    accepted_alerts = 0
+
+    print("-" * 50)
+    try:
+        while True:
+            if deadline is not None and time.time() >= deadline:
+                print("[Worker] Duration reached, stopping.")
+                break
+
+            status, frame = reader.poll()
+
+            if status == "eos":
+                print("[Worker] Stream ended.")
+                break
+
+            if status == "waiting":
+                if stall_since is None:
+                    stall_since = time.time()
+                elif time.time() - stall_since > reader.stall_timeout:
+                    print("[Worker] Stream stalled; giving up.")
+                    break
+                continue
+
+            if stall_since is not None:
+                waited = time.time() - stall_since
+                if waited > 2.0:
+                    print(f"  ...stream stalled {waited:.0f}s, resumed")
+                stall_since = None
+
+            timing.tick()
+            pts_ms, epoch_id, seen_at = reader.last_pts_ms, reader.last_epoch_id, reader.last_seen_at
+
+            with timing:
+                results = model.track(
+                    frame, persist=True, tracker=args.tracker, conf=args.conf,
+                    classes=list(VEHICLE_CLASSES.keys()), device=device,
+                    quantize=quantize, imgsz=args.imgsz, verbose=False,
+                )
+            result = results[0]
+            boxes, track_ids, class_ids, _confs = tc.unpack_tracks(result)
+
+            plate_reader.read_vehicles(frame, boxes, track_ids, timing.frames, args.plate_every)
+
+            for track_id, cls_id in zip(track_ids, class_ids):
+                if track_id in reported_tracks:
+                    continue
+                text, _score, votes = plate_reader.confirmed(track_id)
+                if text is None:
+                    continue
+                reported_tracks.add(track_id)
+
+                if seen_at is None:
+                    print(f"  [track {track_id}] plate {text} confirmed but stream "
+                          f"is not yet time-anchored; skipping report")
+                    continue
+
+                payload = {
+                    "camera_id": args.camera_id,
+                    "plate": text,
+                    "vehicle_type": VEHICLE_CLASSES.get(cls_id),
+                    "confidence": confirmed_confidence(plate_reader, track_id, text),
+                    "seen_at": seen_at.isoformat(),
+                    "frame_pts_ms": int(pts_ms) if pts_ms is not None else None,
+                    "epoch_id": epoch_id,
+                }
+                response = post_sighting(args.report_to, payload)
+                if response is not None:
+                    tag = "ALERT" if response.get("alert_id") else "ok"
+                    if response.get("alert_id"):
+                        accepted_alerts += 1
+                    print(f"  [track {track_id}] plate {text} (votes={votes}) -> "
+                          f"sighting {response.get('sighting_id')} [{tag}]")
+
+            if timing.frames % 100 == 0:
+                print(f"  {timing.frames} frames, {timing.infer_fps:.1f} FPS, "
+                      f"{reader.dropped} dropped, {reader.reconnects} reconnects, "
+                      f"{len(reported_tracks)} plates reported, {accepted_alerts} alerts")
+    except KeyboardInterrupt:
+        print("\n[Worker] Interrupted.")
+    finally:
+        reader.stop()
+
+    timing.report("Worker")
+    print(f"  Plates reported: {len(reported_tracks)}")
+    print(f"  Alerts raised:   {accepted_alerts}")
+
+
+if __name__ == "__main__":
+    main()

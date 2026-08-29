@@ -44,6 +44,9 @@ backend/survey/*.jpg
 backend/survey/*.jpeg
 backend/survey/*.png
 
+# Analytics worker runtime logs (operational output, not source)
+multi-object-tracking/worker_logs/
+
 # IDE and OS
 .DS_Store
 .idea/

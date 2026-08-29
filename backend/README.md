@@ -67,4 +67,15 @@ cd backend
 
 ## Tests
 
-Not yet added.
+`scripts/smoke_test.py` exercises every core feature end-to-end against a running backend: camera CRUD/bulk-import/sync, gap-analysis export, watchlist CRUD/bulk-import, sighting ingestion → watchlist match → alert → dedup → acknowledge/resolve. All test data is self-cleaning (`SMOKETEST`-prefixed, deleted afterward) and never touches real registry rows.
+
+```bash
+cd backend
+../.venv/bin/python scripts/smoke_test.py                        # fast tests only (~10s, no live camera needed)
+../.venv/bin/python scripts/smoke_test.py --live                 # + starts a real analytics worker against a live camera
+../.venv/bin/python scripts/smoke_test.py --live --camera-id 10  # pin a camera instead of auto-probing
+```
+
+The `--live` test probes for a currently-reachable camera rather than assuming a fixed id — sandbox camera availability is intermittent (a camera can time out on one run and work minutes later), so it reports a mechanical pass (worker connected, stopped cleanly) separately from a full pass (a plate was actually confirmed, which depends on real traffic being in frame during the run).
+
+No other automated tests exist yet.

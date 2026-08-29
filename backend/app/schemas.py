@@ -10,6 +10,7 @@ from app.models.camera import (
     OWNERSHIPS,
     TRANSPORTS,
 )
+from app.models.watchlist import SEVERITIES
 
 
 class CameraOut(BaseModel):
@@ -49,6 +50,7 @@ class CameraOut(BaseModel):
 
     is_live: bool | None
     last_successful_connect: datetime | None
+    analytics_enabled: bool
 
     created_at: datetime
     updated_at: datetime
@@ -93,6 +95,8 @@ class CameraOperatorUpdate(BaseModel):
 
     anpr_viable: bool | None = None
     anpr_notes: str | None = None
+
+    analytics_enabled: bool | None = None
 
     def validate_choices(self) -> list[str]:
         return _validate_choice_fields(
@@ -192,3 +196,186 @@ class GeocodeResult(BaseModel):
 class GeocodeRunResult(BaseModel):
     geocoded: int
     results: list[GeocodeResult]
+
+
+# --------------------------------------------------------------------------
+# Sightings, watchlist, alerts (Model 2 vertical slice)
+# --------------------------------------------------------------------------
+
+
+class SightingCreate(BaseModel):
+    """Posted by an observation worker for one confirmed detection.
+
+    seen_at must already be PTS-anchored by the worker (see
+    multi-object-tracking/camera_feeds.py's ProgramDateTimeAnchor) -- this
+    endpoint never substitutes datetime.now() for a missing timestamp.
+    """
+
+    camera_id: str
+    plate: str | None = None
+    vehicle_type: str | None = None
+    vehicle_colour: str | None = None
+    confidence: float | None = None
+    seen_at: datetime
+    frame_pts_ms: int | None = None
+    epoch_id: int = 0
+
+
+class SightingOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    camera_id: str
+    seen_at: datetime
+    plate: str | None
+    vehicle_type: str | None
+    vehicle_colour: str | None
+    confidence: float | None
+    frame_pts_ms: int | None
+    epoch_id: int
+
+
+class SightingIngestResult(BaseModel):
+    sighting_id: int
+    matched: bool
+    alert_id: int | None = None
+
+
+class WatchlistEntryCreate(BaseModel):
+    raw_value: str
+    reason_code: str | None = None
+    severity: str = Field(default="medium", description=f"One of {SEVERITIES}")
+    notes: str | None = None
+    source: str | None = None
+    active: bool = True
+
+    def validate_choices(self) -> list[str]:
+        errors = []
+        if self.severity not in SEVERITIES:
+            errors.append(f"severity must be one of {SEVERITIES}")
+        if not self.raw_value.strip():
+            errors.append("raw_value must not be blank")
+        return errors
+
+
+class WatchlistEntryUpdate(BaseModel):
+    """All optional; only provided fields are applied."""
+
+    reason_code: str | None = None
+    severity: str | None = Field(default=None, description=f"One of {SEVERITIES}")
+    notes: str | None = None
+    source: str | None = None
+    active: bool | None = None
+
+    def validate_choices(self) -> list[str]:
+        if self.severity is not None and self.severity not in SEVERITIES:
+            return [f"severity must be one of {SEVERITIES}"]
+        return []
+
+
+class WatchlistEntryOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    entity_type: str
+    raw_value: str
+    normalised_value: str
+    reason_code: str | None
+    severity: str
+    notes: str | None
+    source: str | None
+    active: bool
+    created_at: datetime
+    updated_at: datetime
+
+
+class WatchlistBulkRowResult(BaseModel):
+    raw_value: str
+    status: str  # "added" | "error"
+    errors: list[str] = []
+
+
+class WatchlistBulkResult(BaseModel):
+    total_rows: int
+    added: int
+    failed: int
+    results: list[WatchlistBulkRowResult]
+
+
+class JourneyStop(BaseModel):
+    sighting_id: int
+    camera_id: str
+    camera_name: str
+    location_text: str
+    department: str | None
+    latitude: float | None
+    longitude: float | None
+    geocode_confidence: str | None
+    seen_at: datetime
+    confidence: float | None
+    vehicle_type: str | None
+    epoch_id: int
+
+
+class VehicleJourney(BaseModel):
+    plate: str
+    sighting_count: int
+    camera_count: int
+    first_seen: datetime | None
+    last_seen: datetime | None
+    stops: list[JourneyStop]
+    # Stops on cameras with no coordinates are still counted here, never
+    # silently dropped from sighting_count/stops -- same provenance rule as
+    # geocode_confidence elsewhere in the registry.
+    unplaced_stops: int
+
+
+class AlertOut(BaseModel):
+    id: int
+    sighting_id: int
+    watchlist_entry_id: int
+    camera_id: str
+    event_time: datetime
+    match_confidence: float | None
+    dedup_key: str
+    status: str
+    acknowledged_at: datetime | None
+    resolved_at: datetime | None
+    created_at: datetime
+
+    # Denormalised for the UI (joined from sightings/cameras/watchlist_entries
+    # at read time, not stored on the alert row): the plate that triggered
+    # it, where it happened, and why it was on the watchlist. Never absent --
+    # an alert without these joins resolving would be a data-integrity bug,
+    # not a display nicety, since the FKs are non-nullable.
+    plate: str
+    camera_name: str
+    location_text: str
+    department: str | None
+    reason_code: str | None
+    severity: str
+
+
+class AnalyticsCountCreate(BaseModel):
+    """Posted periodically by a non-ANPR worker (person mode). Never a
+    substitute for `sightings` -- there is no plate/identity here."""
+
+    camera_id: str
+    mode: str = "person"
+    window_start: datetime
+    window_end: datetime
+    unique_tracks: int
+    peak_concurrent: int
+
+
+class AnalyticsCountOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    camera_id: str
+    mode: str
+    window_start: datetime
+    window_end: datetime
+    unique_tracks: int
+    peak_concurrent: int
+    created_at: datetime

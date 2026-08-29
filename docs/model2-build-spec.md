@@ -1,0 +1,146 @@
+# Sentinel — Model 2 Vertical Slice: Build Notes
+
+Status: Implemented and verified against a live camera (2026-08-29), Stage 1 of 2 (see §5)
+
+Covers the observation-ingestion → watchlist → alert path: live camera → ANPR
+detection/tracking → confirmed plate → `POST /api/sightings` → watchlist
+match → deduplicated alert. Builds directly on `docs/model1-build-spec.md`'s
+registry (`cameras`, `sightings` tables) and reuses a teammate's existing
+`multi-object-tracking/` detection/tracking/ANPR code rather than
+reimplementing it.
+
+## 1. Two codebases, two dependency footprints
+
+`backend/` (FastAPI, no ML deps) and `multi-object-tracking/` (torch,
+ultralytics, fast-alpr — its own `.venv`) stay separate. The worker is a
+subprocess the backend launches and talks to over HTTP, not a library the
+backend imports:
+
+```
+multi-object-tracking/ (heavy venv)                    backend/ (light venv)
+┌────────────────────────────────────────────┐         ┌───────────────────────────────┐
+│ observation_worker.py --camera-id 21         │         │ POST /api/analytics/start      │
+│   camera_feeds.LiveFrameReader               │ Popen   │   camera_id=21                 │
+│     + ProgramDateTimeAnchor                  │◀────────│   spawns worker, tracks PID    │
+│   YOLO + ByteTrack (car_tracking.py)         │         │ GET  /api/analytics/status     │
+│   plates.PlateReader (existing voting)       │         │ POST /api/analytics/stop       │
+│   on first confirmed() per track:            │         │                                │
+│     POST /api/sightings ────────────────────┼────────▶│ POST /api/sightings            │
+└────────────────────────────────────────────┘         │   normalise plate               │
+                                                          │   insert sighting               │
+                                                          │   match watchlist_entries       │
+                                                          │   create Alert (deduped)        │
+                                                          │                                 │
+                                                          │ GET/POST/PUT/DELETE /api/watchlist
+                                                          │ POST /api/watchlist/bulk        │
+                                                          │ GET /api/alerts, .../acknowledge│
+                                                          │ .../resolve                     │
+                                                          └───────────────────────────────┘
+```
+
+One sighting per **confirmed** plate-per-track, not per accepted read or per
+frame: `plates.PlateVote` already does the confidence-weighted voting and
+format-repair work (see `multi-object-tracking/plates.py`'s own docstring).
+Reporting every intermediate read would let unvalidated OCR output reach the
+registry as if it were settled fact — the same honesty principle already
+applied to `anpr_viable`, `geocode_confidence`, and `metadata_confidence` in
+Model 1.
+
+## 2. Timestamp anchoring (`seen_at` must never be `datetime.now()`)
+
+Checked two things against the live sandbox before designing this:
+
+1. `ffprobe -show_frames` and OpenCV's `CAP_PROP_POS_MSEC` both report exactly
+   `frame_index / declared_fps` (40ms/frame on a 25fps stream) — a synthetic,
+   connection-relative counter, not real decoder PTS. Nothing better is
+   available from either layer here.
+2. The HLS **media** playlist (one indirection past the catalogue's
+   `hls_live_url`, and past a `cookieCheck` redirect) **does** carry
+   `#EXT-X-PROGRAM-DATE-TIME` — an absolute UTC timestamp refreshed roughly
+   every segment (~10s target duration). Real signal.
+
+Design (`camera_feeds.ProgramDateTimeAnchor`): on connect, and every ~30s
+after, fetch the media playlist and take the anchor pair
+`(anchor_wall, anchor_pts_ms)` from the last `PROGRAM-DATE-TIME` tag and the
+concurrent `CAP_PROP_POS_MSEC` reading. Every frame in between:
+
+```
+seen_at = anchor_wall + (frame_pts_ms - anchor_pts_ms) / 1000
+```
+
+`frame_pts_ms` is stored as-is (the raw, fps-derived OpenCV value) — never
+claimed to be more than a debug breadcrumb, matching the schema's own comment.
+
+A new `epoch_id` integer column on `sightings` (not a discontinuity table)
+is incremented, and the anchor immediately re-fetched, on: a stream
+reconnect, or `frame_pts_ms` moving backwards (the sandbox's simulated-live
+loop restarting). `frame_pts_ms` is only comparable to another row's within
+the same `(camera_id, epoch_id)`.
+
+**Accepted, documented limitation**: absolute accuracy is bounded to roughly
+one segment duration (~10s) plus however stale the anchor has drifted since
+its last refresh — a constant-ish per-camera offset, not corrected further.
+This preserves per-camera ordering and internal consistency, which is what
+route reconstruction needs, without claiming frame-perfect absolute time.
+
+**Roadmap, not built**: the sandbox burns a timestamp overlay into the video
+itself (visible on stills, e.g. `14-06-2026 03:13:02`). OCR'ing that would
+give true recording time independent of HLS playlist metadata. Out of scope
+for this pass.
+
+## 3. Alert dedup
+
+`Alert.dedup_key = f"{normalised_plate}:{watchlist_entry_id}"`. A new sighting
+matching an active watchlist entry only creates a new alert if no **open**
+alert with the same dedup key exists within the last 15 minutes
+(`ALERT_DEDUP_WINDOW` in `backend/app/routers/sightings.py`) — an
+acknowledged or resolved alert never suppresses a new one, so a plate seen
+again long after review still raises fresh attention. The window is a
+reasonable default, not specified anywhere else in the project; easy to
+retune in one place.
+
+## 4. Analytics worker lifecycle
+
+`POST /api/analytics/start?camera_id=` launches
+`multi-object-tracking/observation_worker.py` as a subprocess using that
+folder's own `.venv` interpreter (resolved as a fixed path relative to the
+repo root, not configurable — see `backend/app/routers/analytics.py`), with
+`--report-to` pointed at this backend. State is in-memory only, keyed by
+`camera_id`: restarting the backend loses track of already-running workers.
+`max_concurrent_analytics_workers` (default 2) caps how many run at once —
+this is the pacing control for `GOV-ING-012`, not a scheduler/queue. Worker
+stdout/stderr goes to `multi-object-tracking/worker_logs/camera-<id>.log`
+(gitignored).
+
+## 5. Explicitly out of scope this pass
+
+Deferred to a fast-follow once this is proven end-to-end against a live
+camera (all straightforward reads off tables this pass creates, not new
+design decisions):
+
+- `GET /api/vehicles/{plate}/journey` — ordered cross-camera movement history
+- Richer `GET /api/sightings` search UI
+- Frontend Watchlist / Alerts / Journey tabs (backend API exists; no UI yet)
+- CoreML acceleration for plate OCR on Apple Silicon (works today on CPU,
+  ~90ms/crop; `CoreMLExecutionProvider` is available and unused)
+
+## 6. Done criteria (this pass)
+
+- [x] Live camera → confirmed plate → `sightings` row with anchored `seen_at`
+- [x] `epoch_id` bumps on reconnect / PTS discontinuity, not on ordinary frames
+- [x] Watchlist CRUD + bulk CSV import, synthetic severities/reason codes
+- [x] A sighting matching an active watchlist entry creates exactly one
+      `Alert`; a repeat sighting within the dedup window does not duplicate it
+- [x] Alert acknowledge/resolve lifecycle
+- [x] `POST /api/analytics/start|stop`, `GET /api/analytics/status` manage the
+      worker without a terminal
+- [x] Verified against a real live camera with a real observed plate (not
+      synthetic API calls) — camera 21, plate `RJ19GF3861` (truck,
+      confidence 0.996), correctly anchored `seen_at`, added to the
+      watchlist as the demo seed. Matching/dedup logic verified separately
+      via direct API calls with a real plate from the Model 1 ANPR survey
+      (`GJ01WG9959`, camera 21) rather than waiting indefinitely for the same
+      vehicle to reappear in one session. `-u` (unbuffered) added to the
+      worker subprocess launch after noticing its stdout was fully buffered
+      and invisible in the log until process exit -- confirmed fixed on the
+      second run (live progress lines visible in real time).

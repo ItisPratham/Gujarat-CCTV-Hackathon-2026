@@ -22,6 +22,12 @@ class Settings(BaseSettings):
 
     probe_concurrency: int = 1
 
+    # Where this backend can be reached by the observation worker subprocess,
+    # for its --report-to flag. Only meaningful on localhost for this build.
+    backend_base_url: str = "http://127.0.0.1:8000"
+    max_concurrent_analytics_workers: int = 2
+    analytics_open_timeout_seconds: float = 60.0
+
 
 @lru_cache
 def get_settings() -> Settings:

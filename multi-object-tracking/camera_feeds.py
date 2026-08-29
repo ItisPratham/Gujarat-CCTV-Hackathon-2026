@@ -16,12 +16,16 @@ CLI:
 """
 
 import argparse
+import http.cookiejar
 import json
 import os
 import queue
+import re
 import threading
 import time
+import urllib.parse
 import urllib.request
+from datetime import datetime, timedelta, timezone
 
 # These feeds are LL-HLS with 10-SECOND segments. FFmpeg ignores the sub-second
 # EXT-X-PART entries and only consumes whole segments, so it decodes a 10s chunk
@@ -103,6 +107,109 @@ def describe_camera(c):
 
 
 # --------------------------------------------------------------------------
+# Absolute time anchoring
+# --------------------------------------------------------------------------
+
+class ProgramDateTimeAnchor:
+    """Maps a connection-relative frame PTS to an absolute UTC timestamp.
+
+    OpenCV's CAP_PROP_POS_MSEC on these streams is just frame_index / declared
+    fps (verified: exactly 40ms/frame regardless of real arrival rate) -
+    monotonic and fixed-per-frame, but reset to 0 on every connection and with
+    no relation to real-world time. ffprobe's own pkt_pts_time shows the same
+    fps-derived pattern, so there is no better per-frame PTS to be had from the
+    decoder here.
+
+    The HLS media playlist itself does carry #EXT-X-PROGRAM-DATE-TIME, an
+    absolute UTC timestamp refreshed roughly every segment (~10s here). That is
+    real signal: anchor the connection-relative PTS to it once per connection
+    and periodically thereafter, then interpolate between anchors with PTS
+    deltas. This does not require correlating individual frames to specific
+    segments/parts - the achievable accuracy is bounded to roughly one segment
+    duration plus however stale the anchor has drifted, which is an accepted,
+    documented limitation (see docs/model2-build-spec.md): it preserves
+    ordering and per-camera internal consistency, which is what route
+    reconstruction needs, without claiming frame-perfect absolute time.
+    """
+
+    REFRESH_INTERVAL_S = 30.0
+    _PDT_RE = re.compile(r"#EXT-X-PROGRAM-DATE-TIME:(\S+)")
+
+    def __init__(self, master_url):
+        self.master_url = master_url
+        self._opener = urllib.request.build_opener(
+            urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar())
+        )
+        self._variant_url = None
+        self.anchor_wall = None      # datetime (UTC) or None if never anchored
+        self.anchor_pts_ms = None
+        self._last_refresh_at = 0.0  # time.monotonic()
+
+    def _fetch(self, url):
+        req = urllib.request.Request(url, headers={"User-Agent": UA})
+        with self._opener.open(req, timeout=15) as resp:
+            return resp.geturl(), resp.read().decode("utf-8", errors="replace")
+
+    def _resolve_variant_url(self):
+        """The catalogue's hls_live_url is a master playlist one indirection
+        away from the media playlist that actually carries PROGRAM-DATE-TIME."""
+        final_url, text = self._fetch(self.master_url)
+        for line in text.splitlines():
+            line = line.strip()
+            if line and not line.startswith("#"):
+                return urllib.parse.urljoin(final_url, line)
+        return final_url  # already a media playlist; handled defensively
+
+    @classmethod
+    def _parse_program_date_time(cls, text):
+        matches = cls._PDT_RE.findall(text)
+        if not matches:
+            return None
+        # Python 3.11+ fromisoformat accepts the trailing 'Z'.
+        return datetime.fromisoformat(matches[-1])
+
+    def refresh(self, current_pts_ms, force=False):
+        """Re-anchor from the live playlist. Cheap enough to call often; only
+        does real work every REFRESH_INTERVAL_S unless force=True (reconnect).
+
+        Returns True if the anchor was updated, False if skipped or a fetch
+        failed - a failed refresh just means the previous anchor keeps being
+        extrapolated a bit longer, never a crash.
+        """
+        now = time.monotonic()
+        if not force and (now - self._last_refresh_at) < self.REFRESH_INTERVAL_S:
+            return False
+        try:
+            if self._variant_url is None:
+                self._variant_url = self._resolve_variant_url()
+            _, text = self._fetch(self._variant_url)
+            wall = self._parse_program_date_time(text)
+        except Exception:
+            return False
+        if wall is None:
+            return False
+        self.anchor_wall = wall
+        self.anchor_pts_ms = current_pts_ms
+        self._last_refresh_at = now
+        return True
+
+    def reset(self):
+        """Drop the anchor (used on reconnect/epoch bump so a stale anchor is
+        never extrapolated across a discontinuity)."""
+        self.anchor_wall = None
+        self.anchor_pts_ms = None
+        self._last_refresh_at = 0.0
+
+    def seen_at(self, pts_ms):
+        """Best-known absolute UTC datetime for a frame at this pts_ms, or
+        None if never successfully anchored (e.g. every playlist fetch failed)."""
+        if self.anchor_wall is None:
+            return None
+        delta_s = (pts_ms - self.anchor_pts_ms) / 1000.0
+        return self.anchor_wall + timedelta(seconds=delta_s)
+
+
+# --------------------------------------------------------------------------
 # Live frame reader
 # --------------------------------------------------------------------------
 
@@ -137,6 +244,15 @@ class LiveFrameReader:
         self._error = None
         self.thread = threading.Thread(target=self._reader, daemon=True)
 
+        # -- absolute time anchoring (see ProgramDateTimeAnchor) --
+        self._anchor = ProgramDateTimeAnchor(url)
+        self.epoch_id = 0
+        self._last_pts_ms = None  # last raw pts seen, to detect a discontinuity
+        # Set by poll()/read() to describe the frame just returned.
+        self.last_pts_ms = None
+        self.last_epoch_id = None
+        self.last_seen_at = None
+
     # -- lifecycle ---------------------------------------------------------
 
     def open(self, timeout=40):
@@ -164,6 +280,7 @@ class LiveFrameReader:
 
     def _reader(self):
         attempt = 0
+        first_connection = True
         while not self.stopped.is_set():
             cap = self._connect()
             if cap is None:
@@ -180,11 +297,33 @@ class LiveFrameReader:
             attempt = 0
             self.connected.set()
 
+            if not first_connection:
+                # A reconnect is a new stream epoch: prior PTS values are not
+                # comparable to what comes next (GOV-ING-009 discontinuity).
+                self.epoch_id += 1
+            first_connection = False
+            self._anchor.reset()
+            self._last_pts_ms = None
+            anchored = False
+
             while not self.stopped.is_set():
                 success, frame = cap.read()
                 if not success:
                     break  # stream dropped; fall through to reconnect
-                self._push(frame)
+
+                pts_ms = cap.get(cv2.CAP_PROP_POS_MSEC)
+                if self._last_pts_ms is not None and pts_ms < self._last_pts_ms:
+                    # PTS went backwards: the sandbox's simulated-live loop
+                    # restarting mid-connection. New epoch, fresh anchor.
+                    self.epoch_id += 1
+                    self._anchor.reset()
+                    anchored = False
+                self._last_pts_ms = pts_ms
+
+                if self._anchor.refresh(pts_ms, force=not anchored):
+                    anchored = True
+
+                self._push((frame, pts_ms, self.epoch_id))
 
             cap.release()
             if not self.reconnect or self.stopped.is_set():
@@ -195,10 +334,11 @@ class LiveFrameReader:
         self.finished.set()
         self.queue.put(_EOS)
 
-    def _push(self, frame):
-        """Enqueue a frame, discarding the oldest if we are behind."""
+    def _push(self, item):
+        """Enqueue a (frame, pts_ms, epoch_id) item, discarding the oldest if
+        we are behind."""
         try:
-            self.queue.put_nowait(frame)
+            self.queue.put_nowait(item)
         except queue.Full:
             try:
                 self.queue.get_nowait()
@@ -206,7 +346,7 @@ class LiveFrameReader:
             except queue.Empty:
                 pass
             try:
-                self.queue.put_nowait(frame)
+                self.queue.put_nowait(item)
             except queue.Full:
                 pass
 
@@ -221,6 +361,10 @@ class LiveFrameReader:
         Callers must keep pumping their UI on "waiting". A stalled HLS segment
         can take 30s to time out, and a loop that blocks through that leaves the
         window unresponsive - keypresses and the close button included.
+
+        On "frame", last_pts_ms/last_epoch_id/last_seen_at describe that same
+        frame (last_seen_at is the best-known absolute UTC datetime, or None
+        if the stream has never been successfully anchored yet).
         """
         try:
             item = self.queue.get(timeout=timeout)
@@ -230,8 +374,12 @@ class LiveFrameReader:
             return "waiting", None
         if item is _EOS:
             return "eos", None
+        frame, pts_ms, epoch_id = item
         self.last_frame_at = time.time()
-        return "frame", item
+        self.last_pts_ms = pts_ms
+        self.last_epoch_id = epoch_id
+        self.last_seen_at = self._anchor.seen_at(pts_ms)
+        return "frame", frame
 
     def read(self, timeout=None):
         """Blocking read. Returns the newest frame, or None when finished.

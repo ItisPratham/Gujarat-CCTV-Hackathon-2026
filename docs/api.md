@@ -21,11 +21,34 @@ POST /api/survey/capture          re-run frame capture (Stage 3; all or one via 
 GET  /api/survey/:id/frame        fetch the captured survey still for a camera
 GET  /api/gap-analysis            report data as JSON
 GET  /api/gap-analysis/export     HTML/PDF (?format=html|pdf)
+
+POST /api/sightings                observation ingestion from the analytics worker; matches watchlist, creates a deduped Alert
+GET  /api/sightings                search (?plate=, ?camera_id=, ?since=, ?until=)
+GET  /api/watchlist                list (?active=, ?plate=)
+POST /api/watchlist                create one entry
+PUT  /api/watchlist/:id            update
+DELETE /api/watchlist/:id          delete
+POST /api/watchlist/bulk           CSV import (always inserts; no update-by-key like cameras/bulk)
+GET  /api/alerts                   list (?status=, ?camera_id=)
+POST /api/alerts/:id/acknowledge
+POST /api/alerts/:id/resolve
+POST /api/analytics/start          launch a worker subprocess for ?camera_id=, ?mode=vehicle|person (default vehicle) -- also auto-launched by the supervisor for cameras.analytics_enabled=true cameras (vehicle mode only)
+POST /api/analytics/stop           stop it (?camera_id=, ?mode=)
+GET  /api/analytics/status         list running workers, all cameras/modes (or /status/:camera_id for one camera's modes)
+POST /api/analytics/counts         periodic aggregate from a non-ANPR worker (person mode); never writes to sightings
+GET  /api/analytics/counts         list posted aggregates (?camera_id=)
+GET  /api/vehicles/:plate/journey  ordered, camera-joined movement history for one plate (empty journey if never seen, not a 404)
+
+GET  /api/hls/:camera_id/:filename  same-origin HLS relay for browser playback -- see note below
 ```
 
 This surface has no authentication yet (out of scope for this build, see spec §8) and diverges from the target contract's resource names and `/api/v1` base path; the target contract remains the design intent for later stages. A live, browsable OpenAPI spec is served by FastAPI at `/docs` and `/openapi.json` while `backend/` is running -- see `backend/README.md` for how to run it.
 
 **Manual onboarding (`POST /api/cameras`).** camera_id and camera_number are assigned server-side, never supplied by the caller: camera_id is `manual-<n>`, guaranteed disjoint from any catalogue-sourced id so a later `POST /api/sync` can never collide with or silently overwrite a manually-registered row (Stage 1's disappeared-camera check also explicitly excludes `manual-*` ids for the same reason). `rtsp_url`/`hls_url`/`webrtc_url` are nullable on this table specifically to allow metadata-only registration -- a camera can be onboarded before its stream is wired up, and Stage 2/3 already skip cameras with no URL safely.
+
+**Model 2 vertical slice (`sightings`/`watchlist`/`alerts`/`analytics`).** See `docs/model2-build-spec.md` for the full design: why `seen_at` is anchored to the HLS playlist's `EXT-X-PROGRAM-DATE-TIME` rather than wall-clock-at-processing, the `epoch_id` discontinuity counter, why a sighting is only reported once a track's plate is `confirmed` (not per accepted OCR read), and the alert dedup window. `POST /api/sightings` is meant to be called by `multi-object-tracking/observation_worker.py`, not by browser clients.
+
+**HLS proxy (`GET /api/hls/:camera_id/:filename`).** Relays a camera's m3u8 playlists and segments through the backend for browser playback (`frontend-v2` Live view). Exists because the sandbox gateway's edge sends a duplicated `Access-Control-Allow-Origin` header that every CORS-enforcing browser rejects outright -- confirmed with `curl -v` against the raw stream URL, not a proxy artifact. Routing through this same-origin endpoint means the browser never evaluates that header. See `backend/app/routers/hls_proxy.py` and `docs/model2-ui-build-spec.md`.
 
 ## Contract rules
 
