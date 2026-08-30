@@ -44,6 +44,13 @@
 .row-actions button + button { margin-left: 10px; }
 .link-btn.danger { color: var(--bad); }
 .table-scroll { overflow-x: auto; }
+.department-directory { min-width: 560px; }
+.department-directory th:last-child, .department-directory td:last-child { width: 64px; text-align: right; }
+.department-members:hover td { background: var(--panel); }
+.department-members > td { padding: 0; background: #fafbfc; }
+.department-members-table { box-shadow: none; border-radius: 0; background: transparent; }
+.department-members-table th, .department-members-table td { padding-left: 24px; }
+.department-members-table th { background: transparent; }
 
 @media (max-width: 1000px) {
   header { align-items: flex-start; flex-wrap: wrap; }
