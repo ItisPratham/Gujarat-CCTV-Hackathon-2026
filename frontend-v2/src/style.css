@@ -193,18 +193,27 @@ main { padding: 20px; max-width: 1400px; margin: 0 auto; }
 .stream-limit-control { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: 12px; }
 .toolbar .spacer { flex: 1; }
 /* Primary is light-on-dark, not a coloured fill -- colour is reserved for
-   urgency (DESIGN.md §7 Forms). Depth signals it's actionable. */
-button.primary {
+   urgency (DESIGN.md §7 Forms). Depth signals it's actionable.
+   Plain class selectors, not button-qualified: a couple of call sites
+   (the CSV import control) apply these classes to a <label>, and a
+   button-tag-qualified rule silently never matched there at all. */
+.primary {
   background: linear-gradient(180deg, hsl(var(--ground-h) var(--ground-s) 97%), var(--haze-100));
   color: var(--ink-900); border: none; padding: 7px 14px;
   border-radius: 6px; font-size: 13px; cursor: pointer; font-weight: 600; box-shadow: var(--depth-1);
 }
-button.primary:hover { background: hsl(var(--ground-h) var(--ground-s) 98%); }
-button.secondary {
+.primary:hover { background: hsl(var(--ground-h) var(--ground-s) 98%); }
+.secondary {
   background: var(--surface-2); border: 1px solid var(--border); color: var(--text); padding: 7px 14px;
   border-radius: 6px; font-size: 13px; cursor: pointer; box-shadow: var(--depth-1);
 }
-button.secondary:hover { background: var(--ink-600); }
+.secondary:hover { background: var(--ink-600); }
+
+/* A disabled button must look and behave inert -- no hover feedback, no
+   pointer cursor -- or it reads as clickable when it silently does nothing.
+   pointer-events:none is the one rule that kills :hover outright, so the
+   hover rules above never need a :not(:disabled) guard. */
+button:disabled { cursor: not-allowed; opacity: 0.5; pointer-events: none; }
 
 table { width: 100%; border-collapse: collapse; background: var(--surface-1); border-radius: 8px; overflow: hidden; box-shadow: var(--depth-1); }
 th, td { text-align: left; padding: 9px 12px; border-bottom: 1px solid var(--border); font-size: 13px; }
@@ -271,6 +280,13 @@ dialog.modal::backdrop {
 .modal label { display: block; font-size: 12.5px; color: var(--muted); margin-bottom: 4px; font-weight: 600; }
 .modal input, .modal select, .modal textarea {
   width: 100%; padding: 7px 9px; border: 1px solid var(--border); border-radius: 6px; background: var(--ink-700); color: var(--text); font-size: 13.5px;
+}
+/* The rule above is written for text-shaped fields; a checkbox/radio caught
+   by the same selector was getting stretched to full width with a padded,
+   bordered, dark-filled box around it -- the actual control lost inside its
+   own oversized hit area. Native rendering, sized to sit next to its label. */
+.modal input[type="checkbox"], .modal input[type="radio"] {
+  width: auto; padding: 0; border: none; background: none; flex: 0 0 auto;
 }
 .modal .row2 { display: flex; gap: 10px; }
 .modal .row2 > div { flex: 1; }

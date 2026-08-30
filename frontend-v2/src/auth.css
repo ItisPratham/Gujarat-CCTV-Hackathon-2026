@@ -22,6 +22,12 @@
 .auth-card input, .auth-card select, .admin-view input, .admin-view select {
   width: 100%; padding: 8px 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--ink-700); color: var(--text);
 }
+.password-field { position: relative; }
+.password-field input { padding-right: 52px; }
+.password-toggle {
+  position: absolute; right: 10px; top: 50%; transform: translateY(-50%);
+  font-size: 12px; font-weight: 600;
+}
 .auth-message { padding: 10px; border-radius: 6px; background: var(--accent-bg); font-size: 13px; }
 .auth-submit { width: 100%; margin-top: 8px; padding-block: 10px !important; }
 .auth-switch { width: 100%; margin-top: 18px; }

@@ -14,6 +14,7 @@ export default function AuthView() {
   });
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
 
   useEffect(() => {
     if (mode !== "register") return;
@@ -78,11 +79,21 @@ export default function AuthView() {
           </div>
           <div className="field">
             <label>Password</label>
-            <input
-              required type="password" minLength={mode === "register" ? 10 : undefined}
-              autoComplete={mode === "login" ? "current-password" : "new-password"}
-              value={form.password} onChange={(e) => set("password", e.target.value)}
-            />
+            <div className="password-field">
+              <input
+                required type={showPassword ? "text" : "password"} minLength={mode === "register" ? 10 : undefined}
+                autoComplete={mode === "login" ? "current-password" : "new-password"}
+                value={form.password} onChange={(e) => set("password", e.target.value)}
+              />
+              <button
+                type="button"
+                className="link-btn password-toggle"
+                onClick={() => setShowPassword((current) => !current)}
+                aria-label={showPassword ? "Hide password" : "Show password"}
+              >
+                {showPassword ? "Hide" : "Show"}
+              </button>
+            </div>
             {mode === "register" && <div className="hint">Minimum 10 characters.</div>}
           </div>
           {mode === "register" && (

@@ -21,6 +21,23 @@ function ClickToPlace({ onChange }) {
   return null;
 }
 
+// Leaflet measures its container's size once, at mount, to lay out tiles.
+// Inside a native <dialog> (Modal.jsx), this map's own mount effect fires
+// before the dialog's effect calls showModal() -- React runs a child's
+// effects before its parent's -- so Leaflet measures a still-closed,
+// zero-size <dialog> and lays tiles out wrong; any drag forces Leaflet to
+// recompute, which is why it "fixes itself" on interaction. Recomputing
+// once after paint, when the dialog is actually open and sized, fixes it
+// without the drag.
+function InvalidateOnShow() {
+  const map = useMap();
+  useEffect(() => {
+    const id = requestAnimationFrame(() => map.invalidateSize());
+    return () => cancelAnimationFrame(id);
+  }, [map]);
+  return null;
+}
+
 function Recenter({ latitude, longitude }) {
   const map = useMap();
   useEffect(() => {
@@ -120,6 +137,7 @@ export default function LocationPicker({ latitude, longitude, onChange }) {
           attribution="&copy; OpenStreetMap contributors"
           url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
         />
+        <InvalidateOnShow />
         <Recenter latitude={latitude} longitude={longitude} />
         <ClickToPlace onChange={onChange} />
         {hasPosition && (

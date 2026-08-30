@@ -82,13 +82,7 @@ export default function CameraListView() {
         <div className="spacer" />
         {superAdmin && (
           <>
-            <label
-              className="secondary"
-              style={{
-                display: "inline-flex", alignItems: "center", gap: 6, border: "1px solid var(--border)",
-                padding: "6px 12px", borderRadius: 6, cursor: "pointer", fontSize: 13, background: "white",
-              }}
-            >
+            <label className="secondary" style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
               Bulk import CSV
               <input type="file" accept=".csv" style={{ display: "none" }} onChange={handleBulkImport} />
             </label>
