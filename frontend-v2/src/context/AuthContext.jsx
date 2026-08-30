@@ -6,6 +6,11 @@ const AuthCtx = createContext(null);
 
 const RANK = { viewer: 1, operator: 2 };
 
+// Slow on purpose: identity changes are rare, and focus/visibility events
+// below catch the common case (an admin changes a grant while the operator
+// is on another tab) far sooner than any interval would.
+const SESSION_REFRESH_MS = 60000;
+
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -25,6 +30,27 @@ export function AuthProvider({ children }) {
     const unauthorised = () => setUser(null);
     window.addEventListener("sentinel:unauthorised", unauthorised);
     return () => window.removeEventListener("sentinel:unauthorised", unauthorised);
+  }, [refresh]);
+
+  // Re-read identity and grants periodically and whenever the tab regains
+  // focus. The backend already re-reads grants on every request, so
+  // *enforcement* was never stale -- but this client fetched /auth/me once
+  // at mount and kept it forever, so an admin changing someone's clearance
+  // (or disabling them) left that person's UI showing the old scope until
+  // they happened to reload. It also surfaces a revoked or expired session
+  // promptly instead of on their next write.
+  useEffect(() => {
+    const tick = () => {
+      if (document.visibilityState === "visible") refresh();
+    };
+    const id = setInterval(tick, SESSION_REFRESH_MS);
+    window.addEventListener("focus", tick);
+    document.addEventListener("visibilitychange", tick);
+    return () => {
+      clearInterval(id);
+      window.removeEventListener("focus", tick);
+      document.removeEventListener("visibilitychange", tick);
+    };
   }, [refresh]);
 
   const login = useCallback(async (email, password) => {

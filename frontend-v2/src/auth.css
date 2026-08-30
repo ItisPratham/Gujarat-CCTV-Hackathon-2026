@@ -53,9 +53,20 @@
 .admin-user-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 12px; }
 .admin-user-card { background: var(--surface-1); border: 1px solid var(--border); border-radius: 8px; padding: 14px; box-shadow: var(--depth-1); }
 .admin-user-title { justify-content: space-between; }
-.grant-list { margin: 12px 0; display: grid; gap: 6px; }
+/* The card's three bands -- identity, existing grants, add-a-grant -- were
+   running together at 12px with no separation, so a row of selects read as
+   one undifferentiated block of controls. */
+.admin-user-card { display: grid; gap: 4px; }
+.admin-user-title { padding-bottom: 10px; border-bottom: 1px solid var(--border); }
+.grant-list { margin: 10px 0; display: grid; gap: 8px; }
+.grant-empty { margin: 12px 0; }
+.grant-row { padding: 2px 0; }
 .grant-row span { flex: 1; }
 .grant-row select, .grant-add select { width: auto; min-width: 100px; }
+.grant-add { margin-top: 4px; padding-top: 10px; border-top: 1px solid var(--border); flex-wrap: wrap; }
+
+.audit-pager { display: flex; align-items: center; gap: 12px; margin-top: 12px; }
+.audit-pager .hint { margin: 0; font-variant-numeric: tabular-nums; }
 .row-actions { white-space: nowrap; }
 .row-actions button + button { margin-left: 10px; }
 .link-btn.danger { color: var(--bad); }

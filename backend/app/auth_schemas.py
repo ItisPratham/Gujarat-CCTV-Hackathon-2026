@@ -166,3 +166,16 @@ class AuditEventOut(BaseModel):
     result: str
     details: dict | None
     occurred_at: datetime
+
+
+class AuditEventPage(BaseModel):
+    """One page of audit history, plus the total so a caller can page.
+
+    `total` is the count *after* the caller's own visibility filter, so a
+    department admin is never told how many events exist outside their scope.
+    """
+
+    total: int
+    limit: int
+    offset: int
+    events: list[AuditEventOut]

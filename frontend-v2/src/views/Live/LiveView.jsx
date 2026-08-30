@@ -285,7 +285,7 @@ export default function LiveView() {
                 ))}
               </ul>
             )}
-            <button className="secondary" onClick={() => changeFocus(null)}>
+            <button className="secondary live-back" onClick={() => changeFocus(null)}>
               Back to grid
             </button>
           </div>

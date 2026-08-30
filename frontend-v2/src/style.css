@@ -344,6 +344,26 @@ tr:hover td { background: var(--ink-700); }
 .link-btn { background: none; border: none; color: var(--accent); cursor: pointer; font-size: 13px; padding: 0; }
 .link-btn:hover { text-decoration: underline; }
 
+/* Marks the field a failed constraint landed on. Applied by
+   useFormValidationTheme, which suppresses the browser's own light-mode
+   validation bubble and routes the message to the themed toast instead.
+   Colour is legitimate here: a blocked submit is something to act on. */
+.field-invalid,
+.modal .field-invalid,
+.auth-card .field-invalid,
+.admin-view .field-invalid,
+/* Also on :focus -- the first bad field gets focused, and without this the
+   focus ring replaced the very state it was drawing attention to. */
+.field-invalid:focus,
+.modal .field-invalid:focus,
+.auth-card .field-invalid:focus,
+.admin-view .field-invalid:focus {
+  border-color: var(--critical);
+  box-shadow: 0 0 0 2px hsl(4 84% 60% / 0.25);
+  outline-color: var(--critical);
+}
+.hint-warn { color: var(--degraded); }
+
 #map { height: 620px; border-radius: 8px; border: 1px solid var(--border); }
 .map-layout { display: flex; gap: 16px; }
 .map-layout #map { flex: 1; }
@@ -636,6 +656,10 @@ meter { color-scheme: dark; }
    brand blue. */
 .switch:has(input:checked)::before { background: var(--nominal); }
 .switch:has(input:checked)::after { transform: translateX(15px); }
+
+/* "Back to grid" was butting straight up against the sightings list above
+   it, reading as part of that block rather than an action on the panel. */
+.live-back { margin-top: 16px; width: 100%; }
 
 .recent-sightings { list-style: none; margin: 0; padding: 0; font-size: 12.5px; }
 .recent-sightings li { padding: 5px 0; border-bottom: 1px solid var(--border); }

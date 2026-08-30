@@ -2,11 +2,11 @@ from datetime import datetime, timezone
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth_schemas import (
-    AuditEventOut,
+    AuditEventPage,
     AuthMe,
     DepartmentCreate,
     DepartmentOut,
@@ -485,17 +485,44 @@ async def revoke_department_grant(
     await session.commit()
 
 
-@router.get("/admin/audit-events", response_model=list[AuditEventOut])
+@router.get("/admin/audit-events", response_model=AuditEventPage)
 async def list_audit_events(
-    limit: int = Query(200, ge=1, le=1000),
+    limit: int = Query(50, ge=1, le=1000),
+    offset: int = Query(0, ge=0),
     auth: AuthContext = Depends(get_current_auth),
     session: AsyncSession = Depends(get_session),
 ):
+    """Audit history, newest first, paginated.
+
+    A department admin sees events for their own department *or* events they
+    performed themselves. The self clause matters because some actions carry
+    no department at all -- `auth.login` most importantly -- so a
+    department-scoped filter alone hid an admin's own sign-in history from
+    them entirely, including their own failed attempts. `GOV-NFR-003` wants
+    access history auditable by the people accountable for it; being unable
+    to see your own logins works against that. It is not a widening of scope:
+    every extra row is one the caller themselves generated.
+    """
     if not (auth.is_super_admin or auth.is_department_admin):
         raise HTTPException(status_code=403, detail="Administrative access required")
-    stmt = select(AuditEvent)
+
+    scope = None
     if auth.is_department_admin:
-        stmt = stmt.where(AuditEvent.department == auth.user.home_department)
-    return (
-        await session.execute(stmt.order_by(AuditEvent.occurred_at.desc()).limit(limit))
+        scope = or_(
+            AuditEvent.department == auth.user.home_department,
+            AuditEvent.actor_user_id == auth.user.id,
+        )
+
+    count_stmt = select(func.count()).select_from(AuditEvent)
+    stmt = select(AuditEvent)
+    if scope is not None:
+        count_stmt = count_stmt.where(scope)
+        stmt = stmt.where(scope)
+
+    total = (await session.execute(count_stmt)).scalar_one()
+    events = (
+        await session.execute(
+            stmt.order_by(AuditEvent.occurred_at.desc(), AuditEvent.id.desc()).limit(limit).offset(offset)
+        )
     ).scalars().all()
+    return AuditEventPage(total=total, limit=limit, offset=offset, events=events)

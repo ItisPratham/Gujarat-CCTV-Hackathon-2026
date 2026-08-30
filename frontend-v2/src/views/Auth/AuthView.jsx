@@ -100,12 +100,18 @@ export default function AuthView() {
                 {showPassword ? "Hide" : "Show"}
               </button>
             </div>
-            {/* Guidance while the requirement is unmet, gone once it's
-                satisfied -- its absence is the confirmation. Keyed on the
-                value rather than on `mode` alone, which left it on screen
-                nagging about a rule the password already passed. */}
-            {mode === "register" && form.password.length < PASSWORD_MIN_LENGTH && (
-              <div className="hint">Minimum {PASSWORD_MIN_LENGTH} characters.</div>
+            {/* Shown only once there is something to judge and it falls
+                short: silent on an untouched field, silent again as soon as
+                the rule is met. Keying this on `mode` alone left it on
+                screen permanently; keying it on length alone still greeted
+                an empty form with a complaint about input nobody had
+                entered yet. */}
+            {mode === "register" && form.password.length > 0
+              && form.password.length < PASSWORD_MIN_LENGTH && (
+              <div className="hint hint-warn">
+                {PASSWORD_MIN_LENGTH - form.password.length} more character
+                {PASSWORD_MIN_LENGTH - form.password.length === 1 ? "" : "s"} needed.
+              </div>
             )}
           </div>
           {mode === "register" && (

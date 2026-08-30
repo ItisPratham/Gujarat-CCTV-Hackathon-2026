@@ -6,7 +6,8 @@ import { AuthProvider, isDepartmentAdmin, isSuperAdmin, useAuth } from "./contex
 import { CamerasProvider } from "./context/CamerasContext.jsx";
 import { DepartmentsProvider } from "./context/DepartmentsContext.jsx";
 import StatusStrip from "./components/StatusStrip.jsx";
-import { ToastProvider } from "./components/Toast.jsx";
+import { ToastProvider, useToast } from "./components/Toast.jsx";
+import { useFormValidationTheme } from "./hooks/useFormValidationTheme.js";
 import AdminView from "./views/Admin/AdminView.jsx";
 import AlertsView from "./views/Alerts/AlertsView.jsx";
 import AuthView from "./views/Auth/AuthView.jsx";
@@ -21,6 +22,9 @@ function navClass({ isActive }) {
 
 function AuthenticatedApp() {
   const { user, loading, logout } = useAuth();
+  // Registered here rather than per-form: it listens in the capture phase at
+  // the document, so it covers the sign-in form and every modal at once.
+  useFormValidationTheme(useToast());
 
   if (loading) return <div className="app-loading">Loading Sentinel…</div>;
   if (!user) return <AuthView />;
