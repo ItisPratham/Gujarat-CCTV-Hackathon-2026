@@ -15,6 +15,7 @@ from app.routers import (
     analytics,
     auth,
     cameras,
+    catalogue_sources,
     gap_analysis,
     hls_proxy,
     investigate,
@@ -81,6 +82,7 @@ app.add_middleware(
 )
 
 app.include_router(cameras.router, prefix="/api", tags=["cameras"])
+app.include_router(catalogue_sources.router, prefix="/api", tags=["catalogue-sources"])
 app.include_router(auth.router, prefix="/api", tags=["authentication", "authorisation"])
 app.include_router(pipeline.router, prefix="/api", tags=["pipeline"])
 app.include_router(gap_analysis.router, prefix="/api", tags=["gap-analysis"])

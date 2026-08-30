@@ -10,7 +10,24 @@ function title(value) {
   return value.replaceAll("_", " ");
 }
 
+// The registered base_url is a live credentialed endpoint reference --
+// shown host-only in the list (never the full path/query), the same
+// "structural info yes, raw endpoint no" line CameraOut already draws for
+// stream URLs. Falls back to the raw string only if it somehow isn't a
+// parseable URL, so this never throws on an odd value.
+function maskUrl(url) {
+  try {
+    return new URL(url).host;
+  } catch {
+    return url;
+  }
+}
+
 const AUDIT_PAGE_SIZE = 25;
+const NEW_SOURCE_DRAFT = {
+  name: "", adapter: "sentinel_default", base_url: "", browser_base_url: "",
+  auth_header_name: "", auth_secret: "", allow_private_host: false,
+};
 
 export default function AdminView() {
   usePageTitle("Access admin");
@@ -26,17 +43,21 @@ export default function AdminView() {
   const [newDepartment, setNewDepartment] = useState("");
   const [newGrants, setNewGrants] = useState({});
   const [busy, setBusy] = useState(false);
+  const [sources, setSources] = useState([]);
+  const [newSource, setNewSource] = useState(NEW_SOURCE_DRAFT);
 
   const load = useCallback(async () => {
-    const [requestRows, userRows, auditPage] = await Promise.all([
+    const [requestRows, userRows, auditPage, sourceRows] = await Promise.all([
       api("/admin/registration-requests?request_status=pending"),
       api("/admin/users"),
       api(`/admin/audit-events?limit=${AUDIT_PAGE_SIZE}&offset=${auditOffset}`),
+      superAdmin ? api("/catalogue-sources") : Promise.resolve([]),
     ]);
     setRequests(requestRows);
     setUsers(userRows);
     setAudit(auditPage);
-  }, [auditOffset]);
+    setSources(sourceRows);
+  }, [auditOffset, superAdmin]);
 
   useEffect(() => {
     load().catch((error) => showToast("Admin data failed: " + error.message));
@@ -132,6 +153,75 @@ export default function AdminView() {
     }, `Created ${name}`);
   }
 
+  function createSource(event) {
+    event.preventDefault();
+    const name = newSource.name.trim();
+    const base_url = newSource.base_url.trim();
+    if (!name || !base_url) {
+      showToast("Name and base URL are both required.");
+      return;
+    }
+    // auth_header_name/auth_secret are a pair or neither -- an empty string
+    // means "not configured", not "clear this field" (this is create, not
+    // update, so there's nothing to clear yet).
+    const payload = {
+      name,
+      adapter: newSource.adapter,
+      base_url,
+      browser_base_url: newSource.browser_base_url.trim() || null,
+      auth_header_name: newSource.auth_header_name.trim() || null,
+      auth_secret: newSource.auth_secret.trim() || null,
+      allow_private_host: newSource.allow_private_host,
+    };
+    perform(async () => {
+      await api("/catalogue-sources", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      setNewSource(NEW_SOURCE_DRAFT);
+    }, `Registered catalogue source "${name}"`);
+  }
+
+  // Not perform(): the success message depends on the sync result (how
+  // many cameras were actually new/updated/gone), which perform's static
+  // `success` string can't express -- an operator being told "3 new, 1
+  // updated" tells them something a generic "Synced" toast doesn't.
+  async function syncSource(source) {
+    setBusy(true);
+    try {
+      const result = await api(`/catalogue-sources/${source.id}/sync`, { method: "POST" });
+      await load();
+      showToast(
+        `${source.name}: ${result.inserted} new, ${result.updated} updated`
+        + (result.disappeared.length ? `, ${result.disappeared.length} no longer listed` : ""),
+      );
+    } catch (error) {
+      showToast(error.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function toggleSourceActive(source) {
+    perform(
+      () => api(`/catalogue-sources/${source.id}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ active: !source.active }),
+      }),
+      `${source.name} is now ${source.active ? "deactivated" : "active"}`,
+    );
+  }
+
+  function deleteSource(source) {
+    if (!window.confirm(`Delete catalogue source "${source.name}"? This only works if no cameras still reference it.`)) return;
+    perform(
+      () => api(`/catalogue-sources/${source.id}`, { method: "DELETE" }),
+      `Deleted "${source.name}"`,
+    );
+  }
+
   return (
     <section className="view active admin-view">
       <div className="admin-heading">
@@ -221,6 +311,94 @@ export default function AdminView() {
               );
             })}
           </div>
+        </>
+      )}
+
+      {superAdmin && (
+        <>
+          <h3>Catalogue sources</h3>
+          <p className="hint">
+            Named, credentialed camera catalogues beyond the official sandbox feed (which stays configured separately
+            and is unaffected by anything here). A source's URL and credential are never shown again once saved.
+          </p>
+          {sources.length === 0 ? (
+            <p className="hint">No additional catalogue sources registered yet.</p>
+          ) : (
+            <div className="table-scroll"><table>
+              <thead><tr><th>Name</th><th>Adapter</th><th>Host</th><th>Status</th><th>Last synced</th><th /></tr></thead>
+              <tbody>{sources.map((source) => (
+                <tr key={source.id}>
+                  <td><strong>{source.name}</strong></td>
+                  <td>{source.adapter}</td>
+                  <td>{maskUrl(source.base_url)}</td>
+                  <td><span className={`badge ${source.active ? "badge-ok" : "badge-bad"}`}>{source.active ? "active" : "deactivated"}</span></td>
+                  <td>
+                    {source.last_synced_at ? new Date(source.last_synced_at).toLocaleString() : "never"}
+                    {source.last_sync_result && (
+                      <>
+                        <br />
+                        <small className="hint">
+                          {source.last_sync_result.inserted} new · {source.last_sync_result.updated} updated
+                          {source.last_sync_result.disappeared?.length
+                            ? ` · ${source.last_sync_result.disappeared.length} gone`
+                            : ""}
+                        </small>
+                      </>
+                    )}
+                  </td>
+                  <td className="row-actions">
+                    <button className="link-btn" disabled={busy || !source.active} onClick={() => syncSource(source)}>Sync now</button>
+                    <button className="link-btn" disabled={busy} onClick={() => toggleSourceActive(source)}>
+                      {source.active ? "Deactivate" : "Activate"}
+                    </button>
+                    <button className="link-btn danger" disabled={busy} onClick={() => deleteSource(source)}>Delete</button>
+                  </td>
+                </tr>
+              ))}</tbody>
+            </table></div>
+          )}
+
+          <form className="admin-source-form" onSubmit={createSource}>
+            <h4 className="grant-heading">Register a source</h4>
+            <div className="admin-source-form-grid">
+              <input
+                required placeholder="Name (e.g. Live Corp)"
+                value={newSource.name} onChange={(event) => setNewSource((c) => ({ ...c, name: event.target.value }))}
+              />
+              <select
+                value={newSource.adapter}
+                onChange={(event) => setNewSource((c) => ({ ...c, adapter: event.target.value }))}
+              >
+                <option value="sentinel_default">sentinel_default</option>
+              </select>
+              <input
+                required type="url" placeholder="Catalogue base URL"
+                value={newSource.base_url} onChange={(event) => setNewSource((c) => ({ ...c, base_url: event.target.value }))}
+              />
+              <input
+                placeholder="Browser base URL (optional, resolves relative HLS paths)"
+                value={newSource.browser_base_url}
+                onChange={(event) => setNewSource((c) => ({ ...c, browser_base_url: event.target.value }))}
+              />
+              <input
+                placeholder="Auth header name (optional, e.g. X-Api-Key)"
+                value={newSource.auth_header_name}
+                onChange={(event) => setNewSource((c) => ({ ...c, auth_header_name: event.target.value }))}
+              />
+              <input
+                type="password" placeholder="Auth secret (optional)"
+                value={newSource.auth_secret} onChange={(event) => setNewSource((c) => ({ ...c, auth_secret: event.target.value }))}
+              />
+            </div>
+            <label className="admin-source-checkbox" title="Only enable for a local/test catalogue -- a public source should never need this.">
+              <input
+                type="checkbox" checked={newSource.allow_private_host}
+                onChange={(event) => setNewSource((c) => ({ ...c, allow_private_host: event.target.checked }))}
+              />
+              Allow a private/loopback host (local testing only)
+            </label>
+            <button className="primary" disabled={busy}>Register source</button>
+          </form>
         </>
       )}
 

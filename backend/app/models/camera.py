@@ -6,6 +6,7 @@ from sqlalchemy import (
     Boolean,
     CheckConstraint,
     DateTime,
+    ForeignKey,
     Integer,
     Numeric,
     String,
@@ -70,6 +71,15 @@ class Camera(Base):
     # Dynamic FK added by the RBAC migration. The value remains the
     # department name to preserve the existing API and CSV contracts.
     department: Mapped[str | None] = mapped_column(Text)
+
+    # NULL = the official sandbox catalogue sync or manual onboarding
+    # (unchanged from before this column existed); non-NULL = imported from
+    # a named catalogue_sources row. RESTRICT so a source with cameras still
+    # attached can't be deleted, only deactivated -- see
+    # app/pipeline/catalogue_sources.py.
+    source_id: Mapped[int | None] = mapped_column(
+        BigInteger, ForeignKey("catalogue_sources.id", ondelete="RESTRICT")
+    )
     ownership: Mapped[str | None] = mapped_column(Text)
     camera_type: Mapped[str | None] = mapped_column(Text)
     connectivity: Mapped[str | None] = mapped_column(Text)

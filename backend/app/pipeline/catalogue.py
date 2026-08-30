@@ -42,14 +42,13 @@ def _empty_to_none(value):
     return value
 
 
-async def fetch_catalogue() -> list[CatalogueCamera]:
-    settings = get_settings()
-    async with httpx.AsyncClient(timeout=15.0) as client:
-        resp = await client.get(settings.sandbox_catalogue_url)
-        resp.raise_for_status()
-        data = resp.json()
-
-    raw_cameras = data.get("cameras", data if isinstance(data, list) else [])
+def parse_sentinel_default(data: dict | list, browser_base_url: str) -> list[CatalogueCamera]:
+    """Parses the one catalogue JSON shape this project has seen (see
+    docs/model1-build-spec.md's schema table). Split out from the HTTP fetch
+    below so both the original single-source sync and the newer named
+    catalogue_sources adapter registry (app/pipeline/catalogue_sources.py)
+    share this one proven-correct parser instead of duplicating it."""
+    raw_cameras = data.get("cameras", data if isinstance(data, list) else []) if isinstance(data, dict) else data
     cameras = []
     for raw in raw_cameras:
         cameras.append(
@@ -66,7 +65,16 @@ async def fetch_catalogue() -> list[CatalogueCamera]:
                 bitrate_kbps=_empty_to_none(raw.get("bitrate_kbps")),
                 rtsp_url=raw.get("rtsp_url") or "",
                 webrtc_url=raw.get("webrtc_url") or "",
-                hls_url=_resolve_hls(raw.get("hls_live_url"), settings.sandbox_browser_base_url),
+                hls_url=_resolve_hls(raw.get("hls_live_url"), browser_base_url),
             )
         )
     return cameras
+
+
+async def fetch_catalogue() -> list[CatalogueCamera]:
+    settings = get_settings()
+    async with httpx.AsyncClient(timeout=15.0) as client:
+        resp = await client.get(settings.sandbox_catalogue_url)
+        resp.raise_for_status()
+        data = resp.json()
+    return parse_sentinel_default(data, settings.sandbox_browser_base_url)

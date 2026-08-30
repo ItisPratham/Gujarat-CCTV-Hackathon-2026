@@ -143,6 +143,14 @@
 .department-members-table { box-shadow: none; border-radius: 0; background: transparent; }
 .department-members-table th { background: transparent; }
 
+.admin-source-form {
+  background: var(--surface-1); border: 1px solid var(--border); border-radius: 8px;
+  padding: 14px; margin-top: 12px; display: grid; gap: 10px;
+}
+.admin-source-form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; }
+.admin-source-checkbox { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); }
+.admin-source-checkbox input { width: auto; }
+
 /* Below 900px the rail collapses to a top bar (DESIGN.md §6.4): the console
    is a desk product, so narrow screens must stay usable, not optimal. The
    rail's own sticky/full-height rules have to be unwound explicitly here,

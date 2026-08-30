@@ -2,6 +2,7 @@ from app.models.alert import Alert
 from app.models.analytics_count import AnalyticsCount
 from app.models.auth import AuditEvent, Department, RegistrationRequest, User, UserDepartmentAccess, UserSession
 from app.models.camera import Camera, Sighting
+from app.models.catalogue_source import CatalogueSource
 from app.models.recording import IngestRun, Recording
 from app.models.subject import Subject
 from app.models.track import Track
@@ -12,6 +13,7 @@ __all__ = [
     "AnalyticsCount",
     "AuditEvent",
     "Camera",
+    "CatalogueSource",
     "Department",
     "IngestRun",
     "Recording",

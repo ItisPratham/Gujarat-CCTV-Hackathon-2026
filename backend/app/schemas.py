@@ -52,6 +52,11 @@ class CameraOut(BaseModel):
     last_successful_connect: datetime | None
     analytics_enabled: bool
 
+    # A plain internal reference id, not sensitive like the source's URL/
+    # credential fields -- NULL means the official sandbox catalogue sync
+    # or manual onboarding, unchanged from before catalogue_sources existed.
+    source_id: int | None
+
     created_at: datetime
     updated_at: datetime
 
@@ -168,6 +173,51 @@ class SyncResult(BaseModel):
     inserted: int
     updated: int
     disappeared: list[str]
+
+
+class CatalogueSourceCreate(BaseModel):
+    name: str
+    adapter: str = Field(description="One of the registered adapters, see app/pipeline/catalogue_sources.py")
+    base_url: str
+    browser_base_url: str | None = None
+    auth_header_name: str | None = None
+    auth_secret: str | None = None
+    allow_private_host: bool = False
+
+
+class CatalogueSourceUpdate(BaseModel):
+    """All optional; only provided fields are applied. Omitting auth_secret
+    leaves the stored value unchanged -- same secret-rotation UX as never
+    re-sending a password hash. There is no way to set it back to null
+    through this route; delete and recreate the source for that."""
+
+    name: str | None = None
+    adapter: str | None = None
+    base_url: str | None = None
+    browser_base_url: str | None = None
+    auth_header_name: str | None = None
+    auth_secret: str | None = None
+    allow_private_host: bool | None = None
+    active: bool | None = None
+
+
+class CatalogueSourceOut(BaseModel):
+    """Deliberately omits auth_secret entirely -- not masked, not present."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    name: str
+    adapter: str
+    base_url: str
+    browser_base_url: str | None
+    auth_header_name: str | None
+    allow_private_host: bool
+    active: bool
+    created_at: datetime
+    updated_at: datetime
+    last_synced_at: datetime | None
+    last_sync_result: dict | None
 
 
 class ProbeResult(BaseModel):

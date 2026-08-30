@@ -15,6 +15,12 @@ GET  /api/cameras/:id             single camera
 PUT  /api/cameras/:id             operator field updates
 POST /api/cameras/bulk            CSV import
 POST /api/sync                    re-run catalogue sync (Stage 1)
+POST /api/catalogue-sources       register a named, credentialed camera source -- see note below
+GET  /api/catalogue-sources       list registered sources (super admin, no secrets)
+GET  /api/catalogue-sources/:id   single source (super admin, no secrets)
+PUT  /api/catalogue-sources/:id   partial update; omitted auth_secret leaves it unchanged
+DELETE /api/catalogue-sources/:id 409 if any camera still references it -- deactivate instead
+POST /api/catalogue-sources/:id/sync  read-only per-source sync, see note below
 POST /api/probe                   re-run stream probe (Stage 2; all or one via ?camera_id=)
 POST /api/geocode                 re-run geocoding (Stage 4; all or one via ?camera_id=, ?force=)
 GET  /api/geocode/search          authenticated free-text place search used by the registry map picker (?q=)
@@ -101,6 +107,8 @@ The surface is authenticated and department-scoped according to ADR 0003, but st
 The registration password hash is transferred to the approved user and removed from the reviewed request. Disabled accounts have all sessions revoked. Department grants are evaluated on every request, so a grant or clearance change applies without requiring a new login.
 
 **Manual onboarding (`POST /api/cameras`).** camera_id and camera_number are assigned server-side, never supplied by the caller: camera_id is `manual-<n>`, guaranteed disjoint from any catalogue-sourced id so a later `POST /api/sync` can never collide with or silently overwrite a manually-registered row (Stage 1's disappeared-camera check also explicitly excludes `manual-*` ids for the same reason). `rtsp_url`/`hls_url`/`webrtc_url` are nullable on this table specifically to allow metadata-only registration -- a camera can be onboarded before its stream is wired up, and Stage 2/3 already skip cameras with no URL safely.
+
+**Named catalogue sources (`/api/catalogue-sources`).** The original single-source sync above (`POST /api/sync`, against `settings.sandbox_catalogue_url`) is untouched -- it's the one thing GOV-ING-001 actually requires, so nothing here risks it. This is a separate, additive path for onboarding an arbitrary *second* named catalogue (e.g. a department's own feed) without touching that env-configured source. Registering a source and triggering its sync are both super-admin-only; `auth_secret` is accepted on create/update but never returned by any response, and the request is SSRF-hardened -- the hostname is resolved and a loopback/private/link-local address is rejected unless the source's own `allow_private_host` opts in (needed for local/test catalogues). Each source declares an `adapter` validated against a small registry (`app/pipeline/catalogue_sources.py`; only `sentinel_default` -- the one catalogue shape this project has actually seen -- exists today). Cameras synced from a source are namespaced `src{source.id}-{raw_id}` (two different customer catalogues could easily reuse the same small integers) and carry `source_id` for provenance (`NULL` means the original sync or manual onboarding, unchanged); the disappeared-camera check is scoped per source so one source's absence list can never mention another's. A source with cameras still attached can't be deleted (`409`, matching the "registry is durable" philosophy Stage 1 already follows) -- deactivate it instead.
 
 **Model 2 vertical slice (`sightings`/`watchlist`/`alerts`/`analytics`).** See `docs/model2-build-spec.md` for the full design: why `seen_at` is anchored to the HLS playlist's `EXT-X-PROGRAM-DATE-TIME` rather than wall-clock-at-processing, the `epoch_id` discontinuity counter, why a sighting is only reported once a track's plate is `confirmed` (not per accepted OCR read), and the alert dedup window. `POST /api/sightings` is meant to be called by `multi-object-tracking/observation_worker.py`, not by browser clients.
 
