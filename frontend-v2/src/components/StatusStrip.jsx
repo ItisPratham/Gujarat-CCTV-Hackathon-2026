@@ -60,16 +60,19 @@ export default function StatusStrip() {
 
   return (
     <footer className="status-strip">
+      {/* Each figure names what it counts. "3 open" read as a bare number
+          with no subject -- open what? -- which is exactly the ambiguity a
+          strip meant to be self-documenting on a recording cannot afford. */}
       <span className="status-item">
-        <b>{live}</b>/{cameras.length} live
+        <b>{live}</b>/{cameras.length} cameras live
       </span>
       <span className="status-sep" aria-hidden="true">·</span>
       <span className="status-item">
-        {workers == null ? <span className="status-unknown">—</span> : <b>{workers}</b>} workers
+        {workers == null ? <span className="status-unknown">—</span> : <b>{workers}</b>} workers running
       </span>
       <span className="status-sep" aria-hidden="true">·</span>
       <span className={`status-item${openAlerts.length > 0 ? " status-item-alert" : ""}`}>
-        <b>{openAlerts.length}</b> open
+        <b>{openAlerts.length}</b> open alerts
       </span>
       <span className="status-sep" aria-hidden="true">·</span>
       <span className="status-item">{scope}</span>

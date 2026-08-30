@@ -22,6 +22,11 @@
 .auth-card input, .auth-card select, .admin-view input, .admin-view select {
   width: 100%; padding: 8px 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--ink-700); color: var(--text);
 }
+/* A toolbar lays its controls out in one row. The full-width rule above is
+   right for stacked form fields but wrong here: it made the "New department"
+   input consume the entire flex line, wrapping the Create button onto a row
+   of its own instead of sitting beside the field it submits. */
+.admin-view .toolbar input, .admin-view .toolbar select { width: auto; }
 .password-field { position: relative; }
 .password-field input { padding-right: 52px; }
 .password-toggle {
@@ -32,8 +37,13 @@
 .auth-submit { width: 100%; margin-top: 8px; padding-block: 10px !important; }
 .auth-switch { width: 100%; margin-top: 18px; }
 
-.session-summary { margin-left: auto; display: flex; align-items: center; gap: 12px; }
-.session-summary span { display: grid; font-size: 12px; text-align: right; }
+/* No layout here on purpose. This block used to carry `margin-left: auto`
+   and `text-align: right` from the old top-bar header, where the session
+   block sat at the far right. In the vertical rail that margin still
+   applied and shoved the whole block (and the Sign out button with it) off
+   to the right edge. Each context now owns its own layout: the rail below
+   in style.css, the collapsed top bar in the media query at the foot of
+   this file. */
 .session-summary small, td small, .grant-row small { color: var(--muted); }
 
 .admin-heading, .admin-user-title, .grant-row, .grant-add { display: flex; gap: 10px; align-items: center; }
@@ -109,5 +119,6 @@
     margin-top: 0; margin-left: auto; display: flex; align-items: center; gap: 12px;
     padding-top: 0; border-top: none;
   }
+  .app-rail .session-summary span { text-align: right; padding: 0; }
   .app-rail .session-summary button { width: auto; }
 }
