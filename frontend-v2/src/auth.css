@@ -79,8 +79,35 @@
 .department-members-table { box-shadow: none; border-radius: 0; background: transparent; }
 .department-members-table th { background: transparent; }
 
-@media (max-width: 1000px) {
-  header { align-items: flex-start; flex-wrap: wrap; }
-  nav { order: 3; width: 100%; overflow-x: auto; }
-  .session-summary { margin-left: auto; }
+/* Below 900px the rail collapses to a top bar (DESIGN.md §6.4): the console
+   is a desk product, so narrow screens must stay usable, not optimal. The
+   rail's own sticky/full-height rules have to be unwound explicitly here,
+   or a horizontal bar inherits max-height:100vh and its own scroller. */
+@media (max-width: 900px) {
+  .app-shell {
+    grid-template-columns: 1fr;
+    grid-template-rows: auto 1fr auto;
+    grid-template-areas: "rail" "main" "status";
+  }
+  .app-rail {
+    flex-direction: row;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 12px;
+    position: static;
+    height: auto;
+    overflow: visible;
+    border-right: none;
+    border-bottom: 1px solid var(--border);
+  }
+  .app-rail h1 { margin-bottom: 0; }
+  .app-rail h1 .sub { display: none; }
+  .app-rail nav { flex-direction: row; order: 3; width: 100%; overflow-x: auto; }
+  .app-rail nav .nav-btn { width: auto; }
+  .app-rail .nav-count-badge { margin-left: 0; }
+  .app-rail .session-summary {
+    margin-top: 0; margin-left: auto; display: flex; align-items: center; gap: 12px;
+    padding-top: 0; border-top: none;
+  }
+  .app-rail .session-summary button { width: auto; }
 }

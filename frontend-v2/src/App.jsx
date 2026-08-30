@@ -5,6 +5,7 @@ import { AlertsProvider } from "./context/AlertsContext.jsx";
 import { AuthProvider, isDepartmentAdmin, isSuperAdmin, useAuth } from "./context/AuthContext.jsx";
 import { CamerasProvider } from "./context/CamerasContext.jsx";
 import { DepartmentsProvider } from "./context/DepartmentsContext.jsx";
+import StatusStrip from "./components/StatusStrip.jsx";
 import { ToastProvider } from "./components/Toast.jsx";
 import AdminView from "./views/Admin/AdminView.jsx";
 import AlertsView from "./views/Alerts/AlertsView.jsx";
@@ -30,42 +31,46 @@ function AuthenticatedApp() {
     <DepartmentsProvider>
       <CamerasProvider>
         <AlertsProvider>
-          <header>
-            <h1>
-              Sentinel <span className="sub">Operator Console</span>
-            </h1>
-            <nav>
-              <NavLink to="/live" className={navClass}>Live</NavLink>
-              <NavLink to="/alerts" className={navClass}>
-                Alerts <AlertsNavBadge />
-              </NavLink>
-              <NavLink to="/journey" className={navClass}>Journey</NavLink>
-              <NavLink to="/watchlist" className={navClass}>Watchlist</NavLink>
-              <NavLink to="/registry" className={navClass}>Registry</NavLink>
-              {canAdminister && <NavLink to="/admin" className={navClass}>Access admin</NavLink>}
-            </nav>
-            <div className="session-summary">
-              <span>
-                <strong>{user.full_name}</strong>
-                <small>{user.role.replaceAll("_", " ")}{user.home_department ? ` · ${user.home_department}` : ""}</small>
-              </span>
-              <button className="secondary" onClick={logout}>Sign out</button>
-            </div>
-          </header>
+          <div className="app-shell">
+            <header className="app-rail">
+              <h1>
+                Sentinel <span className="sub">Operator Console</span>
+              </h1>
+              <nav>
+                <NavLink to="/live" className={navClass}>Live</NavLink>
+                <NavLink to="/alerts" className={navClass}>
+                  Alerts <AlertsNavBadge />
+                </NavLink>
+                <NavLink to="/journey" className={navClass}>Journey</NavLink>
+                <NavLink to="/watchlist" className={navClass}>Watchlist</NavLink>
+                <NavLink to="/registry" className={navClass}>Registry</NavLink>
+                {canAdminister && <NavLink to="/admin" className={navClass}>Access admin</NavLink>}
+              </nav>
+              <div className="session-summary">
+                <span>
+                  <strong>{user.full_name}</strong>
+                  <small>{user.role.replaceAll("_", " ")}{user.home_department ? ` · ${user.home_department}` : ""}</small>
+                </span>
+                <button className="secondary" onClick={logout}>Sign out</button>
+              </div>
+            </header>
 
-          <main>
-            <Routes>
-              <Route path="/" element={<Navigate to="/live" replace />} />
-              <Route path="/live" element={<LiveView />} />
-              <Route path="/alerts" element={<AlertsView />} />
-              <Route path="/journey" element={<JourneyView />} />
-              <Route path="/journey/:plate" element={<JourneyView />} />
-              <Route path="/watchlist" element={<WatchlistView />} />
-              <Route path="/registry/*" element={<RegistryView />} />
-              <Route path="/admin" element={canAdminister ? <AdminView /> : <Navigate to="/live" replace />} />
-              <Route path="*" element={<Navigate to="/live" replace />} />
-            </Routes>
-          </main>
+            <main>
+              <Routes>
+                <Route path="/" element={<Navigate to="/live" replace />} />
+                <Route path="/live" element={<LiveView />} />
+                <Route path="/alerts" element={<AlertsView />} />
+                <Route path="/journey" element={<JourneyView />} />
+                <Route path="/journey/:plate" element={<JourneyView />} />
+                <Route path="/watchlist" element={<WatchlistView />} />
+                <Route path="/registry/*" element={<RegistryView />} />
+                <Route path="/admin" element={canAdminister ? <AdminView /> : <Navigate to="/live" replace />} />
+                <Route path="*" element={<Navigate to="/live" replace />} />
+              </Routes>
+            </main>
+
+            <StatusStrip />
+          </div>
         </AlertsProvider>
       </CamerasProvider>
     </DepartmentsProvider>

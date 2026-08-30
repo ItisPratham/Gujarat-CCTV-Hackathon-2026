@@ -37,6 +37,12 @@ function beep() {
 export function AlertsProvider({ children }) {
   const [openAlerts, setOpenAlerts] = useState([]);
   const [justArrivedIds, setJustArrivedIds] = useState(new Set());
+  // This 4s poll is the app's real heartbeat, so the status strip reads its
+  // timestamp rather than running a second timer just to prove liveness.
+  // Only set on a *successful* poll: if the backend goes away, this stops
+  // advancing and the strip's "polled Ns ago" climbs, which is exactly the
+  // signal an operator needs.
+  const [lastPolledAt, setLastPolledAt] = useState(null);
   const knownIds = useRef(new Set());
   const firstLoad = useRef(true);
   const showToast = useToast();
@@ -48,6 +54,7 @@ export function AlertsProvider({ children }) {
     } catch (_) {
       return; // a failed poll just tries again next tick
     }
+    setLastPolledAt(Date.now());
 
     const newIds = alerts.filter((a) => !knownIds.current.has(a.id)).map((a) => a.id);
 
@@ -70,7 +77,7 @@ export function AlertsProvider({ children }) {
   usePolling(load, POLL_MS);
 
   return (
-    <AlertsCtx.Provider value={{ openAlerts, justArrivedIds, refresh: load }}>
+    <AlertsCtx.Provider value={{ openAlerts, justArrivedIds, lastPolledAt, refresh: load }}>
       {children}
     </AlertsCtx.Provider>
   );
