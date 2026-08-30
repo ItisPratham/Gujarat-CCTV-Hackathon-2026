@@ -239,54 +239,108 @@ export default function AdminView() {
           // touched first.
           const draft = { department: available[0]?.name ?? "", clearance: "viewer", ...newGrants[account.id] };
           return (
-            <article className="admin-user-card" key={account.id}>
-              <div className="admin-user-title">
-                <div><strong>{account.full_name}</strong> <span className="badge badge-muted">{title(account.role)}</span><br /><small>{account.email}</small></div>
-                <button
-                  className="secondary" disabled={busy || account.id === user.id}
-                  onClick={() => perform(
-                    () => api(`/admin/users/${account.id}/status`, {
-                      method: "PUT", headers: { "Content-Type": "application/json" },
-                      body: JSON.stringify({ status: account.status === "active" ? "disabled" : "active" }),
-                    }),
-                    `${account.full_name} is now ${account.status === "active" ? "disabled" : "active"}`,
-                  )}
-                >{account.status === "active" ? "Disable" : "Enable"}</button>
-              </div>
-              {/* A super admin holds no per-department grants -- their access
-                  is global -- so this rendered as an empty bordered gap that
-                  read like a control that had failed to load. Say so instead. */}
-              {account.grants.length === 0 && (
-                <p className="hint grant-empty">
-                  {account.role === "super_admin"
-                    ? "Global access — no per-department grants."
-                    : "No department grants yet."}
-                </p>
-              )}
-              {account.grants.length > 0 && (
-              <div className="grant-list">
-                {account.grants.map((grant) => (
-                  <div className="grant-row" key={grant.department}>
-                    <span>{grant.department}{grant.is_home && <small> · home</small>}</span>
-                    <select value={grant.clearance} disabled={busy} onChange={(event) => setGrant(account, grant.department, event.target.value)}>
-                      <option value="viewer">viewer</option><option value="operator">operator</option>
-                    </select>
-                    {superAdmin && !grant.is_home && <button className="link-btn danger" onClick={() => revokeGrant(account, grant.department)}>Revoke</button>}
+            <article
+              className={`admin-user-card${account.status === "active" ? "" : " admin-user-card-off"}`}
+              key={account.id}
+            >
+              {/* Identity band. Role sits in the label face rather than a
+                  grey pill: it's the most consequential thing about an
+                  account, and colour isn't available to mark it (colour is
+                  reserved for urgency -- DESIGN.md §4). */}
+              <header className="admin-user-title">
+                <div className="admin-user-ident">
+                  <strong>{account.full_name}</strong>
+                  <span className="admin-user-role">{title(account.role)}</span>
+                  <small>{account.email}</small>
+                </div>
+                <div className="admin-user-state">
+                  {/* Status was previously only inferable from the button's
+                      label, so a disabled account looked identical to an
+                      active one when scanning the list. Stated outright, and
+                      matching how the department directory already shows it. */}
+                  {account.status !== "active" && <span className="badge badge-bad">disabled</span>}
+                  <button
+                    className="secondary" disabled={busy || account.id === user.id}
+                    title={account.id === user.id ? "You cannot change your own account status" : undefined}
+                    onClick={() => perform(
+                      () => api(`/admin/users/${account.id}/status`, {
+                        method: "PUT", headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({ status: account.status === "active" ? "disabled" : "active" }),
+                      }),
+                      `${account.full_name} is now ${account.status === "active" ? "disabled" : "active"}`,
+                    )}
+                  >{account.status === "active" ? "Disable" : "Enable"}</button>
+                </div>
+              </header>
+
+              <div className="grant-block">
+                <h4 className="grant-heading">Department access</h4>
+                {account.grants.length === 0 ? (
+                  /* A super admin holds no per-department grants -- their
+                     access is global -- so this rendered as an empty gap
+                     that read like a control which had failed to load. */
+                  <p className="hint grant-empty">
+                    {account.role === "super_admin"
+                      ? "Global — every department, by role."
+                      : "None yet."}
+                  </p>
+                ) : (
+                  <div className="grant-list">
+                    {account.grants.map((grant) => (
+                      /* display:contents on the row, so every cell joins the
+                         one grid on .grant-list and the clearance selects line
+                         up down the card. Each row was its own flex container
+                         before, so the selects landed wherever the department
+                         name happened to end. */
+                      <div className="grant-row" key={grant.department}>
+                        <span className="grant-dept">
+                          {grant.department}
+                          {grant.is_home && <span className="grant-home">home</span>}
+                        </span>
+                        <select
+                          aria-label={`${grant.department} clearance`}
+                          value={grant.clearance} disabled={busy}
+                          onChange={(event) => setGrant(account, grant.department, event.target.value)}
+                        >
+                          <option value="viewer">viewer</option><option value="operator">operator</option>
+                        </select>
+                        {superAdmin && !grant.is_home ? (
+                          <button className="link-btn danger" disabled={busy} onClick={() => revokeGrant(account, grant.department)}>
+                            Revoke
+                          </button>
+                        ) : (
+                          /* Holds the column open so a home grant's select
+                             stays aligned with the revocable ones above it. */
+                          <span aria-hidden="true" />
+                        )}
+                      </div>
+                    ))}
                   </div>
-                ))}
+                )}
               </div>
-              )}
+
               {superAdmin && available.length > 0 && account.role !== "super_admin" && (
                 <div className="grant-add">
-                  <select value={draft.department} onChange={(event) => setGrantDraft(account.id, "department", event.target.value)}>
-                    {available.map((department) => (
-                      <option key={department.name} value={department.name}>{department.name}</option>
-                    ))}
-                  </select>
-                  <select value={draft.clearance} onChange={(event) => setGrantDraft(account.id, "clearance", event.target.value)}>
-                    <option value="viewer">viewer</option><option value="operator">operator</option>
-                  </select>
-                  <button className="secondary" disabled={busy} onClick={() => addGrant(account, draft)}>Add grant</button>
+                  <h4 className="grant-heading">Grant another department</h4>
+                  <div className="grant-add-controls">
+                    <select
+                      aria-label="Department to grant"
+                      value={draft.department}
+                      onChange={(event) => setGrantDraft(account.id, "department", event.target.value)}
+                    >
+                      {available.map((department) => (
+                        <option key={department.name} value={department.name}>{department.name}</option>
+                      ))}
+                    </select>
+                    <select
+                      aria-label="Clearance to grant"
+                      value={draft.clearance}
+                      onChange={(event) => setGrantDraft(account.id, "clearance", event.target.value)}
+                    >
+                      <option value="viewer">viewer</option><option value="operator">operator</option>
+                    </select>
+                    <button className="secondary" disabled={busy} onClick={() => addGrant(account, draft)}>Add grant</button>
+                  </div>
                 </div>
               )}
             </article>

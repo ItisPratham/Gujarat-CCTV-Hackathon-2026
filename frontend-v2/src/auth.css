@@ -46,24 +46,67 @@
    this file. */
 .session-summary small, td small, .grant-row small { color: var(--muted); }
 
-.admin-heading, .admin-user-title, .grant-row, .grant-add { display: flex; gap: 10px; align-items: center; }
+.admin-heading, .admin-user-title { display: flex; gap: 10px; align-items: center; }
 .admin-heading { justify-content: space-between; }
 .admin-heading h2 { margin-bottom: 4px; }
 .admin-view h3 { margin: 26px 0 10px; font-size: 14px; }
-.admin-user-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 12px; }
+/* align-items:start so a short card (a super admin, who holds no
+   per-department grants) stops stretching to match the tallest in its row
+   and sitting mostly empty. 380px, not 340: the add-grant row is two
+   selects plus a button and was cramped at the old minimum. */
+.admin-user-list {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(380px, 1fr));
+  gap: 12px; align-items: start;
+}
 .admin-user-card { background: var(--surface-1); border: 1px solid var(--border); border-radius: 8px; padding: 14px; box-shadow: var(--depth-1); }
 .admin-user-title { justify-content: space-between; }
-/* The card's three bands -- identity, existing grants, add-a-grant -- were
-   running together at 12px with no separation, so a row of selects read as
-   one undifferentiated block of controls. */
-.admin-user-card { display: grid; gap: 4px; }
-.admin-user-title { padding-bottom: 10px; border-bottom: 1px solid var(--border); }
-.grant-list { margin: 10px 0; display: grid; gap: 8px; }
-.grant-empty { margin: 12px 0; }
-.grant-row { padding: 2px 0; }
-.grant-row span { flex: 1; }
+/* The card's three bands -- identity, existing access, grant-another -- were
+   running together with no separation, so the grant rows and the add-a-grant
+   row read as one undifferentiated block of dropdowns. Each band is now
+   ruled off and labelled. */
+.admin-user-card { display: grid; gap: 0; padding: 0; overflow: hidden; }
+.admin-user-title {
+  padding: 14px; border-bottom: 1px solid var(--border);
+  justify-content: space-between; align-items: flex-start;
+}
+.admin-user-ident { display: grid; gap: 2px; min-width: 0; }
+.admin-user-ident strong { font-size: 14px; }
+.admin-user-ident small { overflow-wrap: anywhere; }
+/* The label face rather than a grey pill: role is the most consequential
+   fact about an account, and colour can't mark it (colour means urgency). */
+.admin-user-role {
+  font-family: var(--font-display); font-size: 10.5px; font-weight: 600;
+  text-transform: uppercase; letter-spacing: 0.07em; color: var(--haze-400);
+}
+.admin-user-state { display: flex; align-items: center; gap: 8px; flex: 0 0 auto; }
+/* A disabled account should be visibly inert in a scan of the list, not
+   distinguishable only by reading its button's label. */
+.admin-user-card-off { opacity: 0.62; }
+
+.grant-block, .grant-add { padding: 12px 14px; }
+.grant-add { border-top: 1px solid var(--border); }
+.grant-heading {
+  margin: 0 0 8px; font-family: var(--font-display); font-size: 10.5px; font-weight: 600;
+  text-transform: uppercase; letter-spacing: 0.07em; color: var(--haze-400);
+}
+.grant-empty { margin: 0; }
+
+/* One grid for the whole list (rows use display:contents) so the clearance
+   selects line up down the card instead of each landing wherever its own
+   department name happened to end. */
+.grant-list { display: grid; grid-template-columns: 1fr auto auto; gap: 8px 10px; align-items: center; }
+.grant-row { display: contents; }
+/* A step below the account name (14px): within a card the person is the
+   subject and their departments are attributes of them, so the two
+   shouldn't read at equal weight. */
+.grant-dept { display: flex; align-items: baseline; gap: 6px; min-width: 0; font-size: 13px; }
+.grant-home {
+  font-family: var(--font-display); font-size: 9.5px; font-weight: 600;
+  text-transform: uppercase; letter-spacing: 0.06em; color: var(--haze-400);
+  border: 1px solid var(--ink-600); border-radius: 3px; padding: 0 4px; flex: 0 0 auto;
+}
 .grant-row select, .grant-add select { width: auto; min-width: 100px; }
-.grant-add { margin-top: 4px; padding-top: 10px; border-top: 1px solid var(--border); flex-wrap: wrap; }
+.grant-add-controls { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 
 .audit-pager { display: flex; align-items: center; gap: 12px; margin-top: 12px; }
 .audit-pager .hint { margin: 0; font-variant-numeric: tabular-nums; }
