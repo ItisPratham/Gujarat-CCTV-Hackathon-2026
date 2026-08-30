@@ -27,14 +27,18 @@ async def _ffmpeg_grab(url: str, out_path: str, *, rtsp: bool, timeout_seconds: 
         )
         _, stderr = await asyncio.wait_for(proc.communicate(), timeout=timeout_seconds)
     except asyncio.TimeoutError:
-        logger.info("ffmpeg frame capture timed out for %s", url)
+        logger.info("ffmpeg frame capture timed out for %s transport", "RTSP" if rtsp else "HLS")
         if os.path.exists(out_path):
             os.remove(out_path)
         return False
 
     ok = proc.returncode == 0 and os.path.exists(out_path) and os.path.getsize(out_path) > 0
     if not ok:
-        logger.info("ffmpeg frame capture failed for %s: %s", url, stderr.decode(errors="replace").strip()[:300])
+        logger.info(
+            "ffmpeg frame capture failed for %s transport (exit %s; endpoint and stderr redacted)",
+            "RTSP" if rtsp else "HLS",
+            proc.returncode,
+        )
     return ok
 
 

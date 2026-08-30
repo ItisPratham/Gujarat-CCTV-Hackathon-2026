@@ -9,8 +9,10 @@ class Settings(BaseSettings):
     database_url: str = "postgresql+asyncpg://localhost:5432/sentinel"
     sync_database_url: str = "postgresql+psycopg2://localhost:5432/sentinel"
 
-    sandbox_catalogue_url: str = "https://live.corp8.cloud/api/ingest"
-    sandbox_browser_base_url: str = "https://live.corp8.cloud"
+    # Intentionally non-routable defaults. Supply authorised values through a
+    # local .env or process environment; endpoint hosts do not belong in Git.
+    sandbox_catalogue_url: str = "https://provided-outside-git.invalid/api/ingest"
+    sandbox_browser_base_url: str = "https://provided-outside-git.invalid"
 
     survey_dir: str = "survey"
 

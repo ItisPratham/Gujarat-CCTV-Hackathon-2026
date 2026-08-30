@@ -108,7 +108,7 @@ def main():
 
     if args.url:
         url, camera = args.url, None
-        print(f"[Worker] Stream: {url}")
+        print("[Worker] Stream: explicitly supplied endpoint (redacted)")
     else:
         try:
             url, camera = feeds.resolve_source(args.camera_id)
@@ -119,7 +119,7 @@ def main():
             print(f"Error: could not reach the ingest API ({e})")
             return
         print(f"[Worker] {feeds.describe_camera(camera)}")
-        print(f"[Worker] Stream: {url}")
+        print("[Worker] Stream: catalogue endpoint resolved (redacted)")
 
     device = tc.resolve_device(args.device)
     quantize, half = tc.resolve_quantize(args.no_half, device)

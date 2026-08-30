@@ -1,25 +1,18 @@
 # Sandbox Access Runbook
 
-Status: local access observations recorded 2026-08-28
+Status: local access observations recorded 2026-08-28; security review updated 2026-08-30
 
 This is a redacted development runbook for the current sandbox. It records what a team member observed from a local network; it is not an official protocol specification or proof of portal entitlement. The official resource guide remains authoritative. See [source-register.md](source-register.md).
 
 ## Security boundary
 
-The public HTTPS catalogue and dashboard base URLs below are approved for this runbook. Obtain per-camera endpoint values only through the approved team channel or participant portal. Never commit RTSP, WebRTC, HLS, token-bearing URLs, copied catalogue responses, or downloaded footage.
+Obtain the catalogue, dashboard, and per-camera endpoint values only through the approved team channel or participant portal. Never commit service hosts, RTSP/WebRTC/HLS URLs, token-bearing URLs, copied catalogue responses, or downloaded footage.
 
 Set local values without Markdown brackets or link syntax:
 
 ```bash
-export SENTINEL_CATALOGUE_URL='https://provided-outside-git/api/ingest'
-export SENTINEL_BROWSER_BASE_URL='https://provided-outside-git'
-```
-
-Current public values:
-
-```bash
-export SENTINEL_CATALOGUE_URL='https://live.corp8.cloud/api/ingest'
-export SENTINEL_BROWSER_BASE_URL='https://live.corp8.cloud'
+export SENTINEL_CATALOGUE_URL='https://provided-outside-git.invalid/api/ingest'
+export SENTINEL_BROWSER_BASE_URL='https://provided-outside-git.invalid'
 ```
 
 The literal syntax is `https://host/path`, not `[https://host/path](https://host/path)`.
@@ -89,54 +82,9 @@ head -n 1
 
 Proceed only when the command prints `#EXTM3U`. A timeout, HTML response, empty response, or another content type is a failed HLS verification and must be surfaced as degraded health rather than silently replaced with a download path.
 
-## Authorised temporary evidence capture
+## Evidence boundary
 
-This section is for an operator-approved diagnostic or demo capture only. It is not a worker-ingestion design, must not run against unauthorised footage, and must never write media into the repository. The official worker path remains live RTSP/TCP when reachable; `GOV-ING-010` and `GOV-ING-015` prohibit download-then-analyse processing.
-
-After HLS verification, create a temporary directory outside the repository:
-
-```bash
-mkdir -p /private/tmp/sentinel-capture
-```
-
-Capture one decoded frame:
-
-```bash
-ffmpeg -hide_banner \
-  -rw_timeout 10000000 \
-  -i "${HLS_URL}" \
-  -frames:v 1 \
-  -q:v 2 \
-  -an \
-  "/private/tmp/sentinel-capture/camera-${CAMERA_ID}-frame.jpg"
-```
-
-Capture a valid ten-second MP4. Re-encoding avoids a broken MP4 when the HLS input starts between keyframes; omit `-y` so an existing clip is not overwritten.
-
-```bash
-ffmpeg -hide_banner \
-  -rw_timeout 10000000 \
-  -i "${HLS_URL}" \
-  -t 10 \
-  -map 0:v:0 \
-  -an \
-  -c:v libx264 \
-  -preset veryfast \
-  -movflags +faststart \
-  "/private/tmp/sentinel-capture/camera-${CAMERA_ID}-10s.mp4"
-```
-
-Verify the local clip without replaying it:
-
-```bash
-ffprobe -v error \
-  -show_entries format=format_name,duration,size \
-  -show_entries stream=codec_type,codec_name,width,height,avg_frame_rate \
-  -of json \
-  "/private/tmp/sentinel-capture/camera-${CAMERA_ID}-10s.mp4"
-```
-
-Treat both outputs as sensitive footage: retain them only for the approved purpose and duration, keep them out of Git, and record only redacted measurements in evidence.
+Do not download or record sandbox footage. Routine diagnostics may inspect bounded response headers or an HLS manifest without persisting media, as shown above. Build repeatable decoder and failure tests with a synthetic or explicitly approved representative stream. Any exceptional frame capture requires separate human approval for its exact purpose and retention; this runbook does not grant it.
 
 ## Confirmed limitations
 

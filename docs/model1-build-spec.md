@@ -1,6 +1,6 @@
 # Sentinel — Model 1 (Registry) + Onboarding: Build Spec
 
-Status: Accepted for implementation (2026-08-28)
+Status: Accepted implementation plan; incomplete against `GOV-M1-001` through `GOV-M1-008`
 
 Gujarat Police CCTV Hackathon 2026. This spec covers **only** the Model 1 registry and camera onboarding. ANPR, sightings ingestion, watchlist matching and the unified viewer are separate later stages — this document deliberately stops before them, but the schema anticipates them.
 
@@ -12,10 +12,8 @@ Target: working by **Aug 31**. Single Python process + PostgreSQL. No microservi
 
 The sandbox exposes ~30 simulated-live cameras via a catalogue API. The catalogue is the contract — camera IDs and availability change, so never hardcode or reconstruct stream URLs.
 
-**Catalogue endpoint:**
-```
-https://live.corp8.cloud/api/ingest
-```
+Obtain the catalogue and browser base URLs through the approved team channel and set them through local environment variables. Do not retain the current host or per-camera endpoints in Git.
+
 Returns `{"cameras": [...]}`. Each entry:
 ```json
 {
@@ -24,8 +22,8 @@ Returns `{"cameras": [...]}`. Each entry:
   "codec": "hevc", "live": true,
   "width": 2560, "height": 1440, "fps": 13.35,
   "bitrate_kbps": 2411, "bits_per_pixel": 0.049,
-  "rtsp_url":  "rtsp://live.corp8.cloud:8554/stream/26",
-  "webrtc_url":"http://live.corp8.cloud:8889/stream/26/whep",
+  "rtsp_url":  "secret-or-approved-endpoint-reference",
+  "webrtc_url":"secret-or-approved-endpoint-reference",
   "hls_live_url": "/live/stream/26/index.m3u8"
 }
 ```
@@ -34,7 +32,7 @@ Returns `{"cameras": [...]}`. Each entry:
 
 1. Roughly two-thirds of cameras return `codec: ""`, `width: 0`, `height: 0`, `fps: 0.0` despite `live: true`. Stream properties are therefore **not reliably available from the API** and must be probed independently.
 2. `location` is a place-name string (`"01 Chiman bhai Bridge"`), not coordinates. GIS display requires forward geocoding.
-3. `hls_live_url` is a **path**, not a full URL. Prefix with `https://live.corp8.cloud`.
+3. `hls_live_url` may be a relative path. Resolve it against the locally supplied browser base URL.
 
 **Network caveat:** RTSP port 8554 may be blocked on some networks; HLS works as a fallback. Probing must attempt RTSP first and fall back to HLS, recording which transport succeeded.
 
@@ -82,7 +80,7 @@ Deliberately denormalised — `department`, `ownership`, `camera_type` are const
 
 Indexes: `camera_id` (PK), `department`, `anpr_viable`, and a PostGIS geography index on `(longitude, latitude)`.
 
-### `sightings` (schema only, not populated at this stage)
+### `sightings` (originally schema-only; now populated by Model 2)
 
 | Column | Type | Notes |
 |---|---|---|
@@ -117,7 +115,7 @@ ffprobe -v error -rtsp_transport tcp -select_streams v:0 \
 # HLS fallback if RTSP fails
 ffprobe -v error -select_streams v:0 \
   -show_entries stream=codec_name,width,height,r_frame_rate,bit_rate \
-  -of json "https://live.corp8.cloud<hls_live_url>"
+  -of json "<approved-browser-base><hls_live_url>"
 ```
 Write `codec`, `width`, `height`, `fps`, `bitrate_kbps`, `transport_ok`, `last_surveyed_at`, `last_successful_connect`.
 
@@ -147,8 +145,8 @@ Minimal. React or server-rendered — whichever is faster to build.
 
 - **Camera list** — all cameras, with live status, ANPR viability, and geocode status visible at a glance.
 - **Edit form** — the operator-supplied columns (`department`, `ownership`, `camera_type`, `connectivity`, `storage_location`, `retention_days`, `metadata_confidence`) plus manual lat/lng override. Department and ownership as fixed dropdowns, not free text.
-- **Bulk import** — CSV upload matching the operator columns, keyed on `camera_id`. §3 of the playbook requires bulk import, manual entry, and API-based onboarding; the catalogue sync covers API, this covers the other two.
-- **GIS map** — Leaflet, OpenStreetMap tiles, one marker per geocoded camera. Layers/filters by department, ANPR viability, and live status. Cameras with null coordinates listed separately as "unplaced," not silently dropped.
+- **Bulk import** — the current CSV endpoint updates operator columns on existing rows keyed by `camera_id`. It does not yet create unknown cameras and therefore does not fully satisfy bulk onboarding.
+- **GIS map** — React Leaflet, OpenStreetMap tiles, one marker per geocoded camera, current department/ANPR/live filters, and an explicit unplaced list. Camera-type filtering, coverage layers, and health-layer semantics remain mandatory gaps.
 
 ---
 
@@ -180,11 +178,15 @@ Export as HTML and PDF. Runs on: `latitude`, `longitude`, `anpr_viable`, `width`
 
 ```
 GET  /api/cameras                 list + filter (department, anpr_viable, is_live)
+POST /api/cameras                 manual metadata-first onboarding
 GET  /api/cameras/:id             single camera
 PUT  /api/cameras/:id             operator field updates
-POST /api/cameras/bulk            CSV import
+POST /api/cameras/bulk            CSV update of known camera IDs
 POST /api/sync                    re-run catalogue sync
 POST /api/probe                   re-run stream probe (all or one)
+POST /api/survey/capture          capture one authorised survey still (all or one)
+GET  /api/survey/:id/frame        retrieve an existing authorised survey still
+POST /api/geocode                 geocode unresolved cameras (all or one)
 GET  /api/gap-analysis            report data as JSON
 GET  /api/gap-analysis/export     HTML/PDF
 ```
@@ -195,16 +197,14 @@ Documented API is itself a Model 1 deliverable — keep an OpenAPI spec or equiv
 
 ## 8. Explicitly out of scope
 
-Do not build any of the following at this stage. They are either later stages or deliberately deferred to the HLD as design-only:
+Do not build the following speculative infrastructure for this increment:
 
 - Kafka, RabbitMQ, Kubernetes, microservice split
 - Separate `departments` / `camera_types` lookup tables
 - Vehicle re-identification or appearance embeddings
 - Central video storage or recording (that is Model 4; this build is Model 1 + 2)
-- Any authentication beyond a single hardcoded operator login
-- Audit-log tables
 
-If a design decision here needs justifying at production scale, write it in the HLD rather than building it.
+Authentication/RBAC, department-aware authorisation, immutable audit events, health/maintenance history, registry export, and the missing GIS layers are mandatory Model 1 work. They are not out of scope and cannot be deferred solely by this build spec.
 
 ---
 
@@ -218,13 +218,24 @@ The spec's schema table marks `rtsp_url`/`hls_url`/`webrtc_url` as never-null, s
 
 See `docs/api.md` for the endpoint contract and `backend/migrations/versions/202608290104_nullable_stream_urls.py` for the schema change.
 
-## 9. Done criteria
+## 9. Current implementation status
 
-- [ ] All ~30 cameras synced from the catalogue, upsert is idempotent
-- [ ] Every camera probed; `transport_ok` recorded for each
-- [ ] One survey still captured per camera; `anpr_viable` set for all 30
-- [ ] Geocoding run; failures visibly null rather than silently wrong
-- [ ] Map renders every geocoded camera with department and ANPR filters
-- [ ] Bulk CSV import works on operator columns
-- [ ] Gap-analysis report exports with all three sections
-- [ ] `metadata_confidence` visible in the UI wherever a value was inferred
+Code inspection confirms:
+
+- [x] Catalogue sync is implemented as an idempotent upsert.
+- [x] Probe, survey-capture, and geocoding stages are implemented and independently callable.
+- [x] Failed geocodes remain visibly unplaced.
+- [x] The active map renders geocoded cameras with department, ANPR, and live filters.
+- [x] CSV updates of existing operator rows are implemented with row-level validation.
+- [x] Gap-analysis JSON/HTML/PDF generation is implemented.
+- [x] `metadata_confidence` badges are implemented.
+
+Checkpoint completion still requires:
+
+- [ ] A dated, redacted result proving catalogue counts and per-camera probe/survey/geocode outcomes.
+- [ ] A synthetic/protocol-compatible camera fixture and sample dataset.
+- [ ] Bulk creation/onboarding, not only updates of existing IDs.
+- [ ] Camera-type and coverage GIS layers.
+- [ ] Health reasons/history, maintenance state/history, and an offline transition test.
+- [ ] Registry search/export, RBAC, and immutable audit events.
+- [ ] Clean-clone reproduction and teammate review.

@@ -1,7 +1,7 @@
 """
 Live camera feed discovery and streaming
 ========================================
-Talks to the corp8 ingest API, resolves HLS URLs, and provides a frame reader
+Talks to the configured ingest API, resolves HLS URLs, and provides a frame reader
 built for live sources rather than files.
 
 The important difference from the file reader in tracking_common: a live stream
@@ -60,8 +60,8 @@ def quiet_ffmpeg():
             pass
 
 
-API_URL = "https://live.corp8.cloud/api/ingest"
-BASE_URL = "https://live.corp8.cloud"
+API_URL = os.environ.get("SANDBOX_CATALOGUE_URL")
+BASE_URL = os.environ.get("SANDBOX_BROWSER_BASE_URL")
 
 # Distinct end-of-stream marker. A plain None cannot be used because an empty
 # queue and a finished stream must not look the same to the consumer.
@@ -77,6 +77,10 @@ UA = "Mozilla/5.0"
 
 def fetch_cameras(timeout=20):
     """Return the camera list from the ingest API."""
+    if not API_URL:
+        raise RuntimeError(
+            "SANDBOX_CATALOGUE_URL is required; obtain it outside Git and export it locally"
+        )
     req = urllib.request.Request(API_URL, headers={"User-Agent": UA})
     with urllib.request.urlopen(req, timeout=timeout) as resp:
         return json.load(resp)["cameras"]
@@ -84,7 +88,14 @@ def fetch_cameras(timeout=20):
 
 def hls_url(camera):
     """Absolute HLS URL for a camera record."""
-    return BASE_URL + camera["hls_live_url"]
+    value = camera["hls_live_url"]
+    if value.startswith(("http://", "https://")):
+        return value
+    if not BASE_URL:
+        raise RuntimeError(
+            "SANDBOX_BROWSER_BASE_URL is required to resolve relative HLS paths"
+        )
+    return urllib.parse.urljoin(f"{BASE_URL.rstrip('/')}/", value.lstrip("/"))
 
 
 def resolve_source(camera_id, cameras=None):
@@ -261,7 +272,7 @@ class LiveFrameReader:
         if not self.connected.wait(timeout=timeout):
             self.stop()
             raise TimeoutError(
-                f"could not open stream within {timeout}s: {self.url}"
+                f"could not open stream within {timeout}s (endpoint redacted)"
                 + (f" ({self._error})" if self._error else "")
             )
         return self

@@ -8,7 +8,7 @@ The repository, not a chat session, is the shared memory. Every agent should be 
 flowchart TD
     A[AGENTS.md: operating rules] --> S[PROJECT_STATE.md: current reality]
     S --> R[requirements.md: what and evidence]
-    R --> AR[architecture.md: proposed system]
+    R --> AR[architecture.md: accepted Phase 1 system]
     AR --> D[ADRs: durable decisions]
     D --> API[api.md: shared contracts]
     R --> C[checkpoints.md: when done]

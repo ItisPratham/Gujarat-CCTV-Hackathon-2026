@@ -29,7 +29,7 @@ Why this fits a three-person hackathon team:
 - Metadata-first upstream flow makes the 80,000-camera scale narrative credible: analyse regionally/at the edge and centralise observations, alerts, health, and selectively requested evidence.
 - A full central VMS, statewide recording system, and production database integrations are too broad to build safely in the available window; they belong in the HLD and roadmap unless the team already owns mature components.
 
-The decision remains proposed until [ADR 0001](decisions/0001-proposed-integration-shape.md) is accepted.
+This Phase 1 direction is accepted in [ADR 0001](decisions/0001-proposed-integration-shape.md). The concrete implementation stack is accepted in [ADR 0002](decisions/0002-phase-1-implementation-stack.md).
 
 ## Delivery sequence
 

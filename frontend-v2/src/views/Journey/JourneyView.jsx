@@ -88,7 +88,7 @@ export default function JourneyView() {
     <section className="view active">
       <form className="toolbar" onSubmit={onSearch}>
         <input
-          placeholder="Search plate, e.g. GJ01WG9959"
+          placeholder="Search plate, e.g. TESTPLATE001"
           value={searchValue}
           onChange={(e) => setSearchValue(e.target.value)}
           style={{ maxWidth: 240 }}

@@ -89,7 +89,7 @@ export default function WatchlistEntryModal({ open, entry, onClose, onSaved }) {
             disabled={isEdit}
             value={form.raw_value}
             onChange={(e) => set("raw_value", e.target.value)}
-            placeholder="e.g. GJ01WG9959"
+            placeholder="e.g. TESTPLATE001"
           />
           {isEdit && <div className="hint">The plate value can't be changed after creation — remove and re-add instead.</div>}
         </div>

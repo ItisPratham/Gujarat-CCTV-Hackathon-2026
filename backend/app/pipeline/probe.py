@@ -45,11 +45,15 @@ async def _ffprobe(url: str, *, rtsp: bool, timeout_seconds: float) -> dict | No
         )
         stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=timeout_seconds + 5)
     except asyncio.TimeoutError:
-        logger.info("ffprobe timed out for %s", url)
+        logger.info("ffprobe timed out for %s transport", "RTSP" if rtsp else "HLS")
         return None
 
     if proc.returncode != 0:
-        logger.info("ffprobe failed for %s: %s", url, stderr.decode(errors="replace").strip()[:300])
+        logger.info(
+            "ffprobe failed for %s transport (exit %s; endpoint and stderr redacted)",
+            "RTSP" if rtsp else "HLS",
+            proc.returncode,
+        )
         return None
 
     try:

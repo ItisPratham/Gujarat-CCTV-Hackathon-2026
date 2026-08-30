@@ -1,6 +1,6 @@
 # Sentinel — Model 2 Vertical Slice: Build Notes
 
-Status: Implemented and verified against a live camera (2026-08-29), Stage 1 of 2 (see §5)
+Status: Core implementation merged; requirement and evidence gaps remain (reviewed 2026-08-30)
 
 Covers the observation-ingestion → watchlist → alert path: live camera → ANPR
 detection/tracking → confirmed plate → `POST /api/sightings` → watchlist
@@ -112,17 +112,14 @@ this is the pacing control for `GOV-ING-012`, not a scheduler/queue. Worker
 stdout/stderr goes to `multi-object-tracking/worker_logs/camera-<id>.log`
 (gitignored).
 
-## 5. Explicitly out of scope this pass
+## 5. Current follow-up scope
 
-Deferred to a fast-follow once this is proven end-to-end against a live
-camera (all straightforward reads off tables this pass creates, not new
-design decisions):
-
-- `GET /api/vehicles/{plate}/journey` — ordered cross-camera movement history
-- Richer `GET /api/sightings` search UI
-- Frontend Watchlist / Alerts / Journey tabs (backend API exists; no UI yet)
-- CoreML acceleration for plate OCR on Apple Silicon (works today on CPU,
-  ~90ms/crop; `CoreMLExecutionProvider` is available and unused)
+The journey endpoint and the React Watchlist, Alerts, and Journey views now
+exist. Remaining work is tracked in `docs/requirements.md`; key gaps include
+evidence references on sightings/alerts, confidence and ambiguity policy,
+authentication/RBAC, actor-aware audit events, reproducible timing and stream
+failure fixtures, and a locked ML/demo-machine environment. CoreML acceleration
+is optional optimisation and must not displace these mandatory gaps.
 
 ## 6. Done criteria (this pass)
 
@@ -134,13 +131,7 @@ design decisions):
 - [x] Alert acknowledge/resolve lifecycle
 - [x] `POST /api/analytics/start|stop`, `GET /api/analytics/status` manage the
       worker without a terminal
-- [x] Verified against a real live camera with a real observed plate (not
-      synthetic API calls) — camera 21, plate `RJ19GF3861` (truck,
-      confidence 0.996), correctly anchored `seen_at`, added to the
-      watchlist as the demo seed. Matching/dedup logic verified separately
-      via direct API calls with a real plate from the Model 1 ANPR survey
-      (`GJ01WG9959`, camera 21) rather than waiting indefinitely for the same
-      vehicle to reappear in one session. `-u` (unbuffered) added to the
-      worker subprocess launch after noticing its stdout was fully buffered
-      and invisible in the log until process exit -- confirmed fixed on the
-      second run (live progress lines visible in real time).
+- [ ] Merge a dated, redacted, reproducible evidence packet for the live path.
+      A prior local run reported a confirmed observation and prompted the
+      unbuffered worker-log change, but its observed identifiers were removed
+      from Git and the run is not treated as checkpoint evidence.

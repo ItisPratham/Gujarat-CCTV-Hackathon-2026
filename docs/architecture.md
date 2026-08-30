@@ -1,6 +1,6 @@
-# Proposed Architecture
+# Architecture
 
-Status: Proposed
+Status: Accepted for Phase 1 by ADR 0001 and ADR 0002
 
 This architecture is optimised for a three-person Phase 1 team while preserving a credible evolution path to statewide deployment. It combines the mandatory Model 1 registry/GIS foundation with Model 2-style direct feed integration behind adapter contracts.
 
@@ -48,7 +48,7 @@ Responsibilities:
 - GIS layers, search, filters, exports, and gap reports;
 - access control and audit.
 
-Recommended Phase 1 implementation: PostgreSQL with PostGIS, a single backend API, and Leaflet/OpenLayers in the frontend.
+Accepted Phase 1 implementation: PostgreSQL with PostGIS, a single FastAPI backend, and React Leaflet in the active frontend. The listed responsibilities include mandatory gaps that are not all implemented yet; current evidence is tracked in `docs/requirements.md`.
 
 ### 2. Catalogue and source connectors
 
@@ -85,7 +85,7 @@ Transport invariants:
 - PTS is monotonic within a stream epoch. Reconnects and loop discontinuities create an explicit new epoch when continuing prior tracker timing would be unsafe.
 - Each connected client receives its own stream copy, so capture ownership, concurrency, and bandwidth must be bounded.
 
-Workers must be independently restartable. Phase 1 can run them as processes or containers coordinated by a simple job queue. Prefer one owned capture per actively processed camera with internal fan-out to analytics where practical, rather than opening duplicate gateway connections. Statewide design partitions workers by region/source and scales horizontally.
+Workers must be independently restartable. Phase 1 runs them as subprocesses under the backend's process-local supervisor; no durable job queue is implemented. Prefer one owned capture per actively processed camera with internal fan-out to analytics where practical, rather than opening duplicate gateway connections. Statewide design partitions workers by region/source and scales horizontally.
 
 ### 4. Analytics
 
@@ -146,44 +146,39 @@ Minimum views:
 
 Every screen must show degraded/offline/unknown states rather than silently omitting failed data.
 
-## Proposed Phase 1 deployment
+## Implemented Phase 1 deployment
 
 ```mermaid
 flowchart TB
     Browser[Operator browser]
     API[Backend API / modular monolith]
     DB[(PostgreSQL + PostGIS)]
-    Queue[(Redis Streams or equivalent)]
+    Supervisor[Process-local worker supervisor]
     Worker1[Media + ANPR worker]
-    WorkerN[Additional worker]
+    WorkerN[Additional analytics worker]
     Sources[Sentinel camera grid]
-    Evidence[(Optional S3-compatible evidence store)]
 
     Browser --> API
     API --> DB
-    API --> Queue
-    Queue --> Worker1
-    Queue --> WorkerN
+    API --> Supervisor
+    Supervisor --> Worker1
+    Supervisor --> WorkerN
     Worker1 --> Sources
     WorkerN --> Sources
-    Worker1 --> DB
-    WorkerN --> DB
-    Worker1 -. permitted evidence .-> Evidence
-    API -. permitted evidence .-> Evidence
+    Worker1 -->|observations over HTTP| API
+    WorkerN -->|counts/telemetry| API
 ```
 
-Recommended stack to decide in C1, not yet accepted:
+Accepted stack; exact package sources are recorded in ADR 0002:
 
-- Python/FastAPI backend and media workers;
-- OpenCV/FFmpeg or GStreamer for capture;
-- an open-source ANPR model exported to a portable runtime;
+- Python/FastAPI backend and Python media workers;
+- OpenCV and FFmpeg/ffprobe for capture and probing;
+- YOLO11, ByteTrack, fast-alpr, and ONNX Runtime for the current ANPR baseline;
 - PostgreSQL/PostGIS;
-- Redis Streams for Phase 1 scheduling/events;
-- React with Leaflet;
-- Docker Compose for reproducible local deployment; and
-- MinIO/S3-compatible storage only if evidence retention is needed.
+- React/Vite with React Leaflet; and
+- process-local worker supervision for the current bounded demo.
 
-Kafka/Kubernetes are scale-story technologies, not prerequisites for the local Phase 1 demo.
+Redis/Kafka, Kubernetes, Docker Compose, and S3-compatible evidence storage are not implemented Phase 1 dependencies. They remain possible scale/deployment choices only after measurements and retention requirements justify them.
 
 ## Statewide evolution
 
@@ -223,7 +218,7 @@ Scale assumptions must be quantified in the HLD:
 - Camera/media networks are isolated from public/operator networks.
 - Department and purpose constrain access to streams, observations, watchlists, and alerts.
 - Every sensitive access and state change is audited.
-- Development uses synthetic watchlists and approved footage only.
+- Development uses synthetic data or explicitly approved representative material only.
 - Evidence retention is selective, configurable, encrypted, and shorter than source video retention unless authorised.
 - Biometric or person-identification features require explicit legal/organiser approval and a documented privacy assessment.
 
