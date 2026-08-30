@@ -1,6 +1,6 @@
 import { useState } from "react";
 
-import { api } from "../../api.js";
+import { API, api } from "../../api.js";
 import { AnprBadge, GeocodeBadge, LiveBadge, MetadataBadge } from "../../components/Badge.jsx";
 import { useToast } from "../../components/Toast.jsx";
 import { isDepartmentAdmin, isSuperAdmin, useAuth } from "../../context/AuthContext.jsx";
@@ -17,6 +17,8 @@ export default function CameraListView() {
   const { names: departments } = useDepartments();
   const superAdmin = isSuperAdmin(user);
   const [dept, setDept] = useState("");
+  const [query, setQuery] = useState("");
+  const [cameraType, setCameraType] = useState("");
   const [anpr, setAnpr] = useState("");
   const [live, setLive] = useState("");
   const [editing, setEditing] = useState(null);
@@ -24,7 +26,10 @@ export default function CameraListView() {
   const showToast = useToast();
 
   const rows = cameras.filter((c) => {
+    const needle = query.trim().toLowerCase();
+    if (needle && ![c.camera_id, c.name, c.location_text, c.department].some((value) => value?.toLowerCase().includes(needle))) return false;
     if (dept && c.department !== dept) return false;
+    if (cameraType && c.camera_type !== cameraType) return false;
     if (anpr === "true" && c.anpr_viable !== true) return false;
     if (anpr === "false" && c.anpr_viable !== false) return false;
     if (anpr === "null" && c.anpr_viable !== null) return false;
@@ -59,14 +64,38 @@ export default function CameraListView() {
     e.target.value = "";
   }
 
+  function exportRegistry() {
+    const params = new URLSearchParams();
+    if (query.trim()) params.set("q", query.trim());
+    if (dept) params.set("department", dept);
+    if (cameraType) params.set("camera_type", cameraType);
+    if (anpr) params.set("anpr_viable", anpr);
+    if (live) params.set("is_live", live);
+    window.location.assign(`${API}/cameras/export?${params.toString()}`);
+  }
+
   return (
     <>
       <div className="toolbar">
+        <input
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          placeholder="Search ID, name, location, department"
+          aria-label="Search cameras"
+          style={{ minWidth: 220 }}
+        />
         <select value={dept} onChange={(e) => setDept(e.target.value)}>
           <option value="">All departments</option>
           {departments.map((d) => (
             <option key={d}>{d}</option>
           ))}
+        </select>
+        <select value={cameraType} onChange={(e) => setCameraType(e.target.value)}>
+          <option value="">All camera types</option>
+          <option value="fixed">Fixed</option>
+          <option value="ptz">PTZ</option>
+          <option value="analog">Analog</option>
+          <option value="ip">IP</option>
         </select>
         <select value={anpr} onChange={(e) => setAnpr(e.target.value)}>
           <option value="">Any ANPR status</option>
@@ -79,6 +108,7 @@ export default function CameraListView() {
           <option value="true">Live</option>
           <option value="false">Offline</option>
         </select>
+        <button className="secondary" onClick={exportRegistry}>Export CSV</button>
         <div className="spacer" />
         {superAdmin && (
           <>

@@ -9,7 +9,8 @@ This document records the implemented unversioned surface and the provider-neutr
 The unversioned implementation below includes Model 1 registry/onboarding/reporting plus a partial Model 2 observation, watchlist, alert, analytics, and journey slice. It is not the same as the target `/api/v1` contract later in this file, and neither surface is complete against the requirement ledger.
 
 ```
-GET  /api/cameras                 list + filter (department, anpr_viable, is_live)
+GET  /api/cameras                 list + filter (q, department, camera_type, anpr_viable, is_live)
+GET  /api/cameras/export          filtered, department-scoped CSV registry download
 POST /api/cameras                 manual onboarding -- register a camera not in the sandbox catalogue
 GET  /api/cameras/:id             single camera
 PUT  /api/cameras/:id             operator field updates
@@ -90,7 +91,7 @@ The surface is authenticated and department-scoped according to ADR 0003, but st
 
 | Capability | Viewer grant | Operator grant | Department admin | Super admin | Worker token |
 |---|---:|---:|---:|---:|---:|
-| Read camera/live/sighting/alert/analytics/journey/report data in granted department | Yes | Yes | Home department | All | No |
+| Read/export camera; read live/sighting/alert/analytics/journey/report data in granted department | Yes | Yes | Home department | All | No |
 | Start/stop per-camera analytics; acknowledge/resolve alerts | No | Granted department | Home department | All | No |
 | Edit camera metadata | No | No | Home department | All | No |
 | Approve department users and set home clearance | No | No | Home department | All | No |
@@ -117,6 +118,15 @@ validated independently, so a partial import commits valid rows and returns
 `total_rows`, `created`, `updated`, `failed`, and a per-row result. The current
 endpoint is super-admin-only and records a `camera.bulk_updated` audit event
 with those totals.
+
+**Registry search and export.** `GET /api/cameras` accepts case-insensitive
+`q` matching camera ID, name, location text, or department, in addition to
+`department`, `camera_type`, `anpr_viable`, and `is_live`. `GET
+/api/cameras/export` accepts the same filters and returns only matching cameras
+already visible to the caller under ADR 0003; it never exports RTSP/HLS/WebRTC
+source endpoints. The export records a `camera_registry.exported` audit event
+with the filter values and row count. CSV is the implemented export format;
+JSON export and per-read/denial audit remain open requirement gaps.
 
 **Model 2 vertical slice (`sightings`/`watchlist`/`alerts`/`analytics`).** See `docs/model2-build-spec.md` for the full design: why `seen_at` is anchored to the HLS playlist's `EXT-X-PROGRAM-DATE-TIME` rather than wall-clock-at-processing, the `epoch_id` discontinuity counter, why a sighting is only reported once a track's plate is `confirmed` (not per accepted OCR read), and the alert dedup window. `POST /api/sightings` is meant to be called by `multi-object-tracking/observation_worker.py`, not by browser clients.
 

@@ -177,7 +177,8 @@ Export as HTML and PDF. Runs on: `latitude`, `longitude`, `anpr_viable`, `width`
 ## 7. API surface
 
 ```
-GET  /api/cameras                 list + filter (department, anpr_viable, is_live)
+GET  /api/cameras                 list + filter (q, department, camera_type, anpr_viable, is_live)
+GET  /api/cameras/export          filtered, department-scoped CSV export
 POST /api/cameras                 manual metadata-first onboarding
 GET  /api/cameras/:id             single camera
 PUT  /api/cameras/:id             operator field updates
@@ -205,7 +206,7 @@ Do not build the following speculative infrastructure for this increment:
 - Vehicle re-identification or appearance embeddings
 - Central video storage or recording (that is Model 4; this build is Model 1 + 2)
 
-Department authentication/RBAC and application-append-only state-change audit events are implemented under ADR 0003. Per-read/denial audit, database-level immutable retention, health/maintenance history, registry search/export, and the missing GIS layers remain mandatory Model 1 work. They are not out of scope and cannot be deferred solely by this build spec.
+Department authentication/RBAC, registry text/type filtering, a department-scoped CSV export, and application-append-only state-change/export audit events are implemented under ADR 0003. Per-read/denial audit, database-level immutable retention, health/maintenance history, JSON export, and the missing GIS layers remain mandatory Model 1 work. They are not out of scope and cannot be deferred solely by this build spec.
 
 ---
 
@@ -228,6 +229,7 @@ Code inspection confirms:
 - [x] Failed geocodes remain visibly unplaced.
 - [x] The active map renders geocoded cameras with department, ANPR, and live filters.
 - [x] CSV creation of metadata-first manual rows and updates of existing operator rows are implemented with row-level validation; the current smoke evidence covers success and independent invalid-row failures.
+- [x] Text/type registry filtering and a department-scoped CSV export are implemented; the CSV contains no source endpoints and creates an export audit event.
 - [x] Gap-analysis JSON/HTML/PDF generation is implemented.
 - [x] `metadata_confidence` badges are implemented.
 
@@ -237,5 +239,5 @@ Checkpoint completion still requires:
 - [ ] A synthetic/protocol-compatible camera fixture and sample dataset.
 - [ ] Camera-type and coverage GIS layers.
 - [ ] Health reasons/history, maintenance state/history, and an offline transition test.
-- [ ] Registry search/export and complete immutable audit coverage. Department RBAC and state-change audit are implemented under ADR 0003; the repaired current-revision role/grant/audit workflow is recorded in `artifacts/public/checkpoint-c3/rbac-smoke-2026-08-31.md`. Per-read/denial audit, database-level immutability/retention, and teammate review remain open.
+- [ ] JSON export and complete immutable audit coverage. Department RBAC, text/type filtering, CSV export, and state-change/export audit are implemented under ADR 0003; the current verification is recorded in `artifacts/public/checkpoint-c3/registry-search-export-2026-08-31.md`. Per-read/denial audit, database-level immutability/retention, and teammate review remain open.
 - [ ] Clean-clone reproduction and teammate review.

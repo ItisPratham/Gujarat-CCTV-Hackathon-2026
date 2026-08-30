@@ -188,7 +188,8 @@ def test_manual_camera_lifecycle(ctx):
             return False, f"lat/lng at create should imply geocode_confidence=exact, got {cam2['geocode_confidence']!r}"
 
         r3 = ctx.client.put(f"/api/cameras/{cam['camera_id']}", json={
-            "department": "Police", "ownership": "government", "metadata_confidence": "confirmed",
+            "department": "Police", "ownership": "government", "camera_type": "fixed",
+            "metadata_confidence": "confirmed",
         })
         if r3.status_code != 200 or r3.json()["department"] != "Police":
             return False, f"PUT operator fields -> HTTP {r3.status_code}"
@@ -197,12 +198,41 @@ def test_manual_camera_lifecycle(ctx):
         if r_bad.status_code != 422:
             return False, f"invalid department should 422, got {r_bad.status_code}"
 
+        searched = ctx.client.get("/api/cameras", params={"q": "SMOKETEST camera", "camera_type": "fixed"})
+        if searched.status_code != 200:
+            return False, f"camera search -> HTTP {searched.status_code}"
+        if [row["camera_id"] for row in searched.json()] != [cam["camera_id"]]:
+            return False, f"camera search/type filter returned wrong rows: {searched.json()}"
+
+        exported = ctx.client.get("/api/cameras/export", params={"q": "SMOKETEST camera", "camera_type": "fixed"})
+        if exported.status_code != 200 or "text/csv" not in exported.headers.get("content-type", ""):
+            return False, f"camera CSV export -> HTTP {exported.status_code}"
+        export_rows = list(csv.DictReader(io.StringIO(exported.text)))
+        if len(export_rows) != 1 or export_rows[0]["camera_id"] != cam["camera_id"]:
+            return False, f"camera CSV export contained wrong rows: {export_rows}"
+        if {"rtsp_url", "hls_url", "webrtc_url"} & set(export_rows[0]):
+            return False, "camera CSV export exposes source endpoint fields"
+
         audit = ctx.current_run_audit_events()
         audited = {(event["action"], event["target_id"]) for event in audit}
         if ("camera.created", cam["camera_id"]) not in audited or ("camera.updated", cam["camera_id"]) not in audited:
             return False, "camera create/update audit events missing"
+        if not any(
+            event["action"] == "camera_registry.exported"
+            and event["result"] == "success"
+            and event["details"] == {
+                "rows": 1,
+                "department": None,
+                "camera_type": "fixed",
+                "anpr_viable": None,
+                "is_live": None,
+                "q": "SMOKETEST camera",
+            }
+            for event in audit
+        ):
+            return False, "camera CSV export audit event missing"
 
-        return True, f"created {created_ids}, PUT/validation/audit all correct"
+        return True, f"created {created_ids}, search/type-filter/CSV export/audit all correct"
     finally:
         for cid in created_ids:
             ctx.sql("DELETE FROM cameras WHERE camera_id = %s", (cid,))
