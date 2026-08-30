@@ -222,7 +222,7 @@ Scale assumptions must be quantified in the HLD:
 - TLS protects service and external connections where supported.
 - Camera/media networks are isolated from public/operator networks.
 - Department and purpose constrain access to streams, observations, watchlists, and alerts.
-- Every sensitive access and state change is audited.
+- Implemented security and state-changing operations append application audit events. Per-read audit, denied-authorisation audit, database-level immutability/retention, and external audit export remain explicit `GOV-NFR-003` gaps.
 - Development uses synthetic data or explicitly approved representative material only.
 - Evidence retention is selective, configurable, encrypted, and shorter than source video retention unless authorised.
 - Biometric or person-identification features require explicit legal/organiser approval and a documented privacy assessment.

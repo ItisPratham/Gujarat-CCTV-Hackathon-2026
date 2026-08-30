@@ -48,6 +48,6 @@ Negative:
 
 - Catalogue/HLS consumption paths exist in merged code; prior local use was reported, but a redacted reproducible evidence packet is still required.
 - The observation-to-alert-to-journey vertical slice exists in merged code.
-- Mandatory Model 1 gaps, especially RBAC/audit, health history, registry export, and complete GIS layers, remain implementation work and are not waived by this decision.
+- Core department RBAC and application-level state-change audit are now implemented. Mandatory Model 1 gaps—especially complete read/denial and immutable audit coverage, health history, registry search/export, bulk creation, and complete GIS layers—remain implementation work and are not waived by this decision.
 - Add a protocol-compatible connector fixture before claiming replacement without core changes.
 - Revisit the integration shape if the organiser requires federation middleware in Phase 1, if the direct connector cannot support the official feeds, or if the quantified statewide plan shows that the current boundary cannot evolve safely.

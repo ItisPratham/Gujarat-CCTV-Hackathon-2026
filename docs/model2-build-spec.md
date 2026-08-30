@@ -101,16 +101,20 @@ retune in one place.
 
 ## 4. Analytics worker lifecycle
 
-`POST /api/analytics/start?camera_id=` launches
-`multi-object-tracking/observation_worker.py` as a subprocess using that
-folder's own `.venv` interpreter (resolved as a fixed path relative to the
-repo root, not configurable — see `backend/app/routers/analytics.py`), with
+`POST /api/analytics/start?camera_id=&mode=` launches the vehicle ANPR or
+person-counting worker as a subprocess using `multi-object-tracking/`'s own
+`.venv`/`venv` interpreter, resolved relative to the repository root, with
 `--report-to` pointed at this backend. State is in-memory only, keyed by
-`camera_id`: restarting the backend loses track of already-running workers.
-`max_concurrent_analytics_workers` (default 2) caps how many run at once —
-this is the pacing control for `GOV-ING-012`, not a scheduler/queue. Worker
-stdout/stderr goes to `multi-object-tracking/worker_logs/camera-<id>.log`
-(gitignored).
+`(camera_id, mode)`: restarting the backend cannot reattach to a prior worker,
+so startup kills worker PIDs recorded in the local manifest and clears stale
+`analytics_enabled` intent before accepting new operator focus.
+
+Concurrency is mode-specific: `max_concurrent_vehicle_workers` defaults to 1
+for the accurate `yolo11x.pt` ANPR path, while
+`max_concurrent_person_workers` defaults to 3 for the lighter `yolo11n.pt`
+bonus path. These are the pacing controls for `GOV-ING-012`, not a durable
+scheduler/queue. Worker stdout/stderr goes to
+`multi-object-tracking/worker_logs/camera-<id>-<mode>.log` (gitignored).
 
 ## 5. Current follow-up scope
 

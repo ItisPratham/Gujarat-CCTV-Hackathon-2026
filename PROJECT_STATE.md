@@ -6,10 +6,10 @@ This is the smallest canonical snapshot of the project. Update it in any PR that
 
 ## Status
 
-- Phase: Model 1 core implementation and Model 2 vertical slice are merged, and department-scoped demo RBAC is implemented on its review branch; mandatory checkpoints remain incomplete. Registry/onboarding/GIS/reporting basics and the React operator flows are review candidates; requirement-ledger gaps remain the source of truth.
+- Phase: Model 1 core implementation, the Model 2 vertical slice, department-scoped demo RBAC, and the operator-console redesign are merged; mandatory checkpoints remain incomplete. Registry/onboarding/GIS/reporting basics and authenticated React operator flows exist on `main`; requirement-ledger gaps remain the source of truth.
 - Repository branch: `main`
 - Application code: `backend/` (FastAPI + Postgres/PostGIS), `frontend-v2/` (React 19 + Vite authenticated operator console — the only served UI), `frontend/` (unserved vanilla migration reference), and `multi-object-tracking/` (YOLO11+ByteTrack+fast-alpr ANPR worker + person-counting worker, own `.venv` — a teammate's existing code, now wired to the registry via worker-authenticated `POST /api/sightings` and `POST /api/analytics/counts`)
-- Demo status: runnable instructions, an authenticated general smoke script, and a focused RBAC smoke script exist. On 2026-08-30 the RBAC migration and synthetic role/grant test passed, the general non-live API suite passed 11/11 with catalogue sync skipped on an upstream 502, and frontend lint/build completed with warnings. Results are recorded in `artifacts/public/checkpoint-c3/rbac-smoke-2026-08-30.md`; a teammate clean-clone rehearsal and live/ML evidence remain outstanding.
+- Demo status: runnable instructions, an authenticated general smoke script, and a focused RBAC smoke script exist. `artifacts/public/checkpoint-c3/rbac-smoke-2026-08-30.md` records a historical branch run where the role/grant test passed and the general non-live API suite passed 11/11 with catalogue sync skipped on an upstream 502. On current `main`, migrations are at head and frontend lint/build complete with warnings, but the RBAC script now fails at its final audit assertion because `/api/admin/audit-events` became paginated while the script still expects a list. Current-revision RBAC evidence, a teammate clean-clone rehearsal, and live/ML evidence remain outstanding.
 - Official submission deadline: 2026-09-07
 - Grand Finale dates: 2026-09-10 to 2026-09-11
 
@@ -47,7 +47,7 @@ Decision records: [ADR 0001](docs/decisions/0001-proposed-integration-shape.md),
 | ANPR and observations | In progress | Worker and ingestion code exist; evidence reference, accuracy limits, deterministic timing fixtures, and reproducible ML lock remain gaps |
 | Watchlist matching and alerts | In progress | CRUD, matching, dedup, and operator-authorised/audited acknowledge/resolve exist; confidence policy and evidence references remain gaps |
 | Cross-camera journey | In progress | Route map, timeline, and CSV exist; evidence links, department search, ambiguity handling, and reconciliation evidence remain gaps |
-| Dashboard / operator console | In progress | `frontend-v2/` implements authenticated main/admin views with role-aware controls; lint/build and API RBAC evidence passed on 2026-08-30, but redacted browser and teammate-reproduction evidence remain open |
+| Dashboard / operator console | In progress | `frontend-v2/` implements the merged authenticated main/admin redesign with role-aware controls; current lint/build complete with warnings, but the RBAC smoke regression, redacted browser evidence, and teammate reproduction remain open |
 | Scale, security, and cost narrative | Not started | - |
 | Submission package | Not started | - |
 
