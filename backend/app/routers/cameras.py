@@ -6,7 +6,9 @@ from geoalchemy2.elements import WKTElement
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.auth_service import AuthContext, add_audit_event, authorised_departments, get_current_auth, require_super_admin
 from app.db import get_session
+from app.models.auth import Department
 from app.models.camera import Camera
 from app.schemas import (
     BulkImportResult,
@@ -58,9 +60,13 @@ async def list_cameras(
     department: str | None = None,
     anpr_viable: bool | None = None,
     is_live: bool | None = None,
+    auth: AuthContext = Depends(get_current_auth),
     session: AsyncSession = Depends(get_session),
 ):
     stmt = select(Camera)
+    allowed = authorised_departments(auth)
+    if allowed is not None:
+        stmt = stmt.where(Camera.department.in_(allowed))
     if department is not None:
         stmt = stmt.where(Camera.department == department)
     if anpr_viable is not None:
@@ -73,10 +79,16 @@ async def list_cameras(
 
 
 @router.get("/cameras/{camera_id}", response_model=CameraOut)
-async def get_camera(camera_id: str, session: AsyncSession = Depends(get_session)):
+async def get_camera(
+    camera_id: str,
+    auth: AuthContext = Depends(get_current_auth),
+    session: AsyncSession = Depends(get_session),
+):
     camera = await session.get(Camera, camera_id)
     if camera is None:
         raise HTTPException(status_code=404, detail=f"Camera {camera_id!r} not found")
+    if not auth.has_department(camera.department):
+        raise HTTPException(status_code=403, detail="Department access denied")
     return camera
 
 
@@ -93,7 +105,11 @@ async def _next_manual_camera_id(session: AsyncSession) -> str:
 
 
 @router.post("/cameras", response_model=CameraOut, status_code=201)
-async def create_camera(payload: CameraCreate, session: AsyncSession = Depends(get_session)):
+async def create_camera(
+    payload: CameraCreate,
+    auth: AuthContext = Depends(get_current_auth),
+    session: AsyncSession = Depends(get_session),
+):
     """Manual onboarding: register a camera that isn't in the sandbox catalogue.
 
     Metadata-only registration is allowed -- rtsp_url/hls_url/webrtc_url may
@@ -101,9 +117,13 @@ async def create_camera(payload: CameraCreate, session: AsyncSession = Depends(g
     cameras with no URL, so an un-wired manual camera just stays unprobed
     until a URL is added later via PUT.
     """
+    require_super_admin(auth)
     errors = payload.validate_choices()
     if errors:
         raise HTTPException(status_code=422, detail=errors)
+
+    if payload.department is not None and await session.get(Department, payload.department) is None:
+        raise HTTPException(status_code=422, detail="department must reference an existing department")
 
     camera_id = await _next_manual_camera_id(session)
     max_number = (await session.execute(select(func.max(Camera.camera_number)))).scalar() or 0
@@ -142,6 +162,15 @@ async def create_camera(payload: CameraCreate, session: AsyncSession = Depends(g
     _apply_operator_update(camera, CameraOperatorUpdate(**provided))
 
     session.add(camera)
+    add_audit_event(
+        session,
+        actor=auth.user,
+        action="camera.created",
+        target_type="camera",
+        target_id=camera_id,
+        department=camera.department,
+        result="success",
+    )
     await session.commit()
     await session.refresh(camera)
     return camera
@@ -149,7 +178,10 @@ async def create_camera(payload: CameraCreate, session: AsyncSession = Depends(g
 
 @router.put("/cameras/{camera_id}", response_model=CameraOut)
 async def update_camera(
-    camera_id: str, update: CameraOperatorUpdate, session: AsyncSession = Depends(get_session)
+    camera_id: str,
+    update: CameraOperatorUpdate,
+    auth: AuthContext = Depends(get_current_auth),
+    session: AsyncSession = Depends(get_session),
 ):
     errors = update.validate_choices()
     if errors:
@@ -159,7 +191,31 @@ async def update_camera(
     if camera is None:
         raise HTTPException(status_code=404, detail=f"Camera {camera_id!r} not found")
 
+    if auth.is_super_admin:
+        pass
+    elif auth.is_department_admin and camera.department == auth.user.home_department:
+        if "department" in update.model_fields_set and update.department != camera.department:
+            raise HTTPException(status_code=403, detail="Only the super admin can reassign a camera")
+    else:
+        raise HTTPException(status_code=403, detail="Camera administration access denied")
+
+    if "department" in update.model_fields_set and update.department is not None:
+        if await session.get(Department, update.department) is None:
+            raise HTTPException(status_code=422, detail="department must reference an existing department")
+
+    old_department = camera.department
     _apply_operator_update(camera, update)
+
+    add_audit_event(
+        session,
+        actor=auth.user,
+        action="camera.updated",
+        target_type="camera",
+        target_id=camera.camera_id,
+        department=camera.department or old_department,
+        result="success",
+        details={"fields": sorted(update.model_fields_set)},
+    )
 
     await session.commit()
     await session.refresh(camera)
@@ -212,12 +268,19 @@ def _apply_operator_row(camera: Camera, row: dict) -> list[str]:
 
 
 @router.post("/cameras/bulk", response_model=BulkImportResult)
-async def bulk_import(file: UploadFile, session: AsyncSession = Depends(get_session)):
+async def bulk_import(
+    file: UploadFile,
+    auth: AuthContext = Depends(get_current_auth),
+    session: AsyncSession = Depends(get_session),
+):
+    require_super_admin(auth)
     raw = (await file.read()).decode("utf-8-sig")
     reader = csv.DictReader(io.StringIO(raw))
 
     if reader.fieldnames is None or "camera_id" not in reader.fieldnames:
         raise HTTPException(status_code=422, detail="CSV must have a camera_id column")
+
+    valid_departments = set((await session.execute(select(Department.name))).scalars().all())
 
     row_results: list[BulkImportRowResult] = []
     updated = 0
@@ -240,6 +303,18 @@ async def bulk_import(file: UploadFile, session: AsyncSession = Depends(get_sess
             )
             continue
 
+        requested_department = (row.get("department") or "").strip()
+        if requested_department and requested_department not in valid_departments:
+            failed += 1
+            row_results.append(
+                BulkImportRowResult(
+                    camera_id=camera_id,
+                    status="error",
+                    errors=["department must reference an existing department"],
+                )
+            )
+            continue
+
         errors = _apply_operator_row(camera, row)
         if errors:
             failed += 1
@@ -248,6 +323,14 @@ async def bulk_import(file: UploadFile, session: AsyncSession = Depends(get_sess
             updated += 1
             row_results.append(BulkImportRowResult(camera_id=camera_id, status="updated"))
 
+    add_audit_event(
+        session,
+        actor=auth.user,
+        action="camera.bulk_updated",
+        target_type="camera_registry",
+        result="success" if failed == 0 else "partial",
+        details={"total_rows": total, "updated": updated, "failed": failed},
+    )
     await session.commit()
 
     return BulkImportResult(total_rows=total, updated=updated, failed=failed, results=row_results)

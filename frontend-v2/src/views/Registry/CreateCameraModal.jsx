@@ -4,7 +4,8 @@ import { api } from "../../api.js";
 import LocationPicker from "../../components/LocationPicker.jsx";
 import Modal from "../../components/Modal.jsx";
 import { useToast } from "../../components/Toast.jsx";
-import { CAMERA_TYPES, DEPARTMENTS, OWNERSHIPS } from "./constants.js";
+import { useDepartments } from "../../context/DepartmentsContext.jsx";
+import { CAMERA_TYPES, OWNERSHIPS } from "./constants.js";
 
 const emptyForm = {
   name: "", location_text: "", rtsp_url: "", hls_url: "", webrtc_url: "",
@@ -16,6 +17,7 @@ export default function CreateCameraModal({ open, onClose, onCreated }) {
   const [form, setForm] = useState(emptyForm);
   const [saving, setSaving] = useState(false);
   const showToast = useToast();
+  const { names: departments } = useDepartments();
 
   function set(field, value) {
     setForm((f) => ({ ...f, [field]: value }));
@@ -102,7 +104,7 @@ export default function CreateCameraModal({ open, onClose, onCreated }) {
           <label>Department</label>
           <select value={form.department} onChange={(e) => set("department", e.target.value)}>
             <option value="">—</option>
-            {DEPARTMENTS.map((d) => (
+            {departments.map((d) => (
               <option key={d}>{d}</option>
             ))}
           </select>

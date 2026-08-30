@@ -119,6 +119,12 @@ export default function JourneyView() {
                 )} to ${fmtTime(journey.last_seen)}.`}
           </p>
 
+          {journey.restricted_stops > 0 && (
+            <p className="hint restricted-notice">
+              {journey.restricted_stops} additional stop(s) are hidden because their departments are outside your grants.
+            </p>
+          )}
+
           {journey.stops.length > 0 && (
             <>
               <div className="journey-layout">

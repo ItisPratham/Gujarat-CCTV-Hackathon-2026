@@ -14,6 +14,9 @@ logs, and concurrency limit visible to the operator console.
 - The backend is running and its database migrations have been applied.
 - The authorised sandbox catalogue URL is configured in `backend/.env`, and
   the desired camera has been synchronised into the registry.
+- `WORKER_API_TOKEN` is configured in `backend/.env`; the backend passes it
+  to subprocesses as `SENTINEL_WORKER_API_TOKEN` so ingestion cannot reuse a
+  human browser session.
 - Python 3.13 and `ffmpeg` are available on `PATH`.
 
 Do not put catalogue URLs, stream URLs, tokens, or observed identifiers in
@@ -51,9 +54,11 @@ Use a camera ID already present in the registry. Start with one worker: every
 worker opens its own copy of the live stream, and the backend enforces the
 configured concurrency limit.
 
+Start/stop it from the authenticated Live view, or call the same analytics
+endpoints with an authenticated session cookie. Then monitor the redacted
+worker log locally:
+
 ```zsh
-curl -X POST "http://127.0.0.1:8000/api/analytics/start?camera_id=YOUR_CAMERA_ID&mode=vehicle"
-curl http://127.0.0.1:8000/api/analytics/status
 tail -f worker_logs/camera-YOUR_CAMERA_ID-vehicle.log
 ```
 
@@ -63,20 +68,16 @@ active watchlist entry can then create an alert.
 
 Stop the worker when it is no longer needed:
 
-```zsh
-curl -X POST "http://127.0.0.1:8000/api/analytics/stop?camera_id=YOUR_CAMERA_ID&mode=vehicle"
-```
+Use the Live view's stop control when it is no longer needed.
 
 ## Person-counting worker
 
 The optional person mode records periodic aggregate counts. It does not
 identify people, create sightings, match watchlists, or create alerts.
 
-```zsh
-curl -X POST "http://127.0.0.1:8000/api/analytics/start?camera_id=YOUR_CAMERA_ID&mode=person"
-```
-
-Use the same status and stop endpoints with `mode=person`.
+Select Person mode in the authenticated Live view. The same role boundary
+applies: a viewer may inspect status and detector output, while an operator
+grant is required to start or stop the worker.
 
 ## Common failures
 

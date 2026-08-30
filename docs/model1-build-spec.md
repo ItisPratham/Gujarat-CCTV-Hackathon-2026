@@ -204,7 +204,7 @@ Do not build the following speculative infrastructure for this increment:
 - Vehicle re-identification or appearance embeddings
 - Central video storage or recording (that is Model 4; this build is Model 1 + 2)
 
-Authentication/RBAC, department-aware authorisation, immutable audit events, health/maintenance history, registry export, and the missing GIS layers are mandatory Model 1 work. They are not out of scope and cannot be deferred solely by this build spec.
+Department authentication/RBAC and application-append-only state-change audit events are implemented under ADR 0003. Per-read/denial audit, database-level immutable retention, health/maintenance history, registry search/export, and the missing GIS layers remain mandatory Model 1 work. They are not out of scope and cannot be deferred solely by this build spec.
 
 ---
 
@@ -237,5 +237,5 @@ Checkpoint completion still requires:
 - [ ] Bulk creation/onboarding, not only updates of existing IDs.
 - [ ] Camera-type and coverage GIS layers.
 - [ ] Health reasons/history, maintenance state/history, and an offline transition test.
-- [ ] Registry search/export, RBAC, and immutable audit events.
+- [ ] Registry search/export and complete immutable audit coverage. Department RBAC and state-change audit are implemented; see ADR 0003 and `artifacts/public/checkpoint-c3/rbac-smoke-2026-08-30.md`.
 - [ ] Clean-clone reproduction and teammate review.

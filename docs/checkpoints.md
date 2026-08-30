@@ -54,14 +54,14 @@ Linked requirements: `GOV-ING-001` through `GOV-ING-015`.
 
 Linked requirements: `GOV-M1-001` through `GOV-M1-008`.
 
-Current state: implementation exists for the registry, manual/catalogue onboarding, CSV updates, basic GIS, current health fields, and gap-report generation. This checkpoint remains open because bulk creation, complete GIS layers, health/maintenance history, registry export, RBAC, audit, synthetic fixtures, evidence, and teammate reproduction are incomplete.
+Current state: implementation exists for the registry, manual/catalogue onboarding, CSV updates, basic GIS, current health fields, gap-report generation, and department RBAC/audit. This checkpoint remains open because bulk creation, complete GIS layers, health/maintenance history, registry search/export, complete read/denial audit coverage, synthetic fixtures, and teammate reproduction are incomplete. RBAC verification is recorded in `artifacts/public/checkpoint-c3/rbac-smoke-2026-08-30.md`.
 
 - [ ] Registry schema and migrations cover mandatory metadata.
 - [ ] Bulk, manual, and API onboarding work with validation.
 - [ ] Map renders cameras and filters by department, type, and status.
 - [ ] Camera health and last-seen state are visible.
 - [ ] Search and export work.
-- [ ] Audit events identify actor, action, target, and result.
+- [x] Audit events identify actor, action, target, and result for implemented security/state-change actions; per-read/denial coverage remains a `GOV-NFR-003` gap.
 - [ ] A sample coverage/ageing gap report is generated.
 
 ## C4 - ANPR, watchlist, and alerts
@@ -73,7 +73,7 @@ Linked requirements: `GOV-FUN-003` through `GOV-FUN-007` and `GOV-NFR-001` throu
 - [ ] Match thresholds and normalisation have deterministic tests.
 - [ ] A live-simulated observation creates an automatic alert.
 - [ ] Duplicate observations do not create an alert storm.
-- [ ] Alert acknowledge/resolve actions are authorised and audited.
+- [x] Alert acknowledge/resolve actions require operator clearance and append actor/target/department/result audit events.
 - [ ] Measured latency and known accuracy limits are recorded.
 
 ## C5 - Vehicle journey

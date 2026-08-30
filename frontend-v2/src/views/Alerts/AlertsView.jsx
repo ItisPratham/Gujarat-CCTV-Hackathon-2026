@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 
 import { api } from "../../api.js";
 import { useAlerts } from "../../context/AlertsContext.jsx";
+import { canAccessDepartment, useAuth } from "../../context/AuthContext.jsx";
 
 const STATUSES = ["open", "acknowledged", "resolved"];
 
@@ -21,6 +22,7 @@ function statusBadge(status) {
 }
 
 export default function AlertsView() {
+  const { user } = useAuth();
   const { openAlerts, justArrivedIds, refresh } = useAlerts();
   const [status, setStatus] = useState("open");
   const [cameraId, setCameraId] = useState("");
@@ -119,7 +121,7 @@ export default function AlertsView() {
                 <td>{a.match_confidence != null ? a.match_confidence.toFixed(2) : "—"}</td>
                 <td>{statusBadge(a.status)}</td>
                 <td>
-                  {a.status === "open" && (
+                  {canAccessDepartment(user, a.department, "operator") && a.status === "open" && (
                     <>
                       <button className="link-btn" disabled={busyId === a.id} onClick={() => act(a.id, "acknowledge")}>
                         Acknowledge
@@ -129,7 +131,7 @@ export default function AlertsView() {
                       </button>
                     </>
                   )}
-                  {a.status === "acknowledged" && (
+                  {canAccessDepartment(user, a.department, "operator") && a.status === "acknowledged" && (
                     <button className="link-btn" disabled={busyId === a.id} onClick={() => act(a.id, "resolve")}>
                       Resolve
                     </button>

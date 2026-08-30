@@ -46,6 +46,13 @@ from fastapi.responses import Response, StreamingResponse
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.auth_service import (
+    AuthContext,
+    authorised_departments,
+    get_authorised_camera,
+    get_current_auth,
+    require_worker_token,
+)
 from app.config import get_settings
 from app.db import async_session, get_session
 from app.models.analytics_count import AnalyticsCount
@@ -334,6 +341,8 @@ async def _start_worker(camera_id: str, mode: str, model: str, session: AsyncSes
     worker_env = os.environ.copy()
     worker_env.setdefault("SANDBOX_CATALOGUE_URL", settings.sandbox_catalogue_url)
     worker_env.setdefault("SANDBOX_BROWSER_BASE_URL", settings.sandbox_browser_base_url)
+    if settings.worker_api_token:
+        worker_env["SENTINEL_WORKER_API_TOKEN"] = settings.worker_api_token
 
     proc = subprocess.Popen(
         worker_args,
@@ -358,8 +367,10 @@ async def start_analytics(
     camera_id: str,
     mode: str = "vehicle",
     model: str | None = None,
+    auth: AuthContext = Depends(get_current_auth),
     session: AsyncSession = Depends(get_session),
 ):
+    await get_authorised_camera(session, auth, camera_id, "operator")
     # An explicit operator action overrides any supervisor backoff -- if
     # someone presses Start, they get an attempt and a real error, not a
     # silent no-op because an automatic retry timer hasn't elapsed.
@@ -400,7 +411,13 @@ def _stop_worker(key: tuple[str, str]) -> dict | None:
 
 
 @router.post("/analytics/stop")
-async def stop_analytics(camera_id: str, mode: str = "vehicle"):
+async def stop_analytics(
+    camera_id: str,
+    mode: str = "vehicle",
+    auth: AuthContext = Depends(get_current_auth),
+    session: AsyncSession = Depends(get_session),
+):
+    await get_authorised_camera(session, auth, camera_id, "operator")
     status = _stop_worker((camera_id, mode))
     if status is None:
         raise HTTPException(status_code=404, detail=f"No {mode} analytics worker running for camera {camera_id!r}")
@@ -408,13 +425,28 @@ async def stop_analytics(camera_id: str, mode: str = "vehicle"):
 
 
 @router.get("/analytics/status")
-async def analytics_status():
+async def analytics_status(
+    auth: AuthContext = Depends(get_current_auth), session: AsyncSession = Depends(get_session)
+):
     _reap_finished()
-    return [_handle_status(h) for h in _workers.values()]
+    handles = list(_workers.values())
+    allowed = authorised_departments(auth)
+    if allowed is None:
+        return [_handle_status(handle) for handle in handles]
+    camera_ids = {handle.camera_id for handle in handles}
+    rows = (
+        await session.execute(select(Camera.camera_id, Camera.department).where(Camera.camera_id.in_(camera_ids)))
+    ).all() if camera_ids else []
+    visible_ids = {camera_id for camera_id, department in rows if department in allowed}
+    return [_handle_status(handle) for handle in handles if handle.camera_id in visible_ids]
 
 
 @router.get("/analytics/status/{camera_id}")
-async def analytics_status_one(camera_id: str):
+async def analytics_status_one(
+    camera_id: str,
+    auth: AuthContext = Depends(get_current_auth),
+    session: AsyncSession = Depends(get_session),
+):
     """Every mode this camera currently has state for.
 
     Includes a synthetic `state: "queued"` entry when the operator has
@@ -422,6 +454,7 @@ async def analytics_status_one(camera_id: str):
     it a queued camera is indistinguishable from a broken one in the UI --
     both would just show "not running".
     """
+    await get_authorised_camera(session, auth, camera_id, "viewer")
     _reap_finished()
     out = [_handle_status(h) for (cid, _mode), h in _workers.items() if cid == camera_id]
 
@@ -451,7 +484,12 @@ def _telemetry_paths(camera_id: str, mode: str) -> tuple[Path, Path]:
 
 
 @router.get("/analytics/telemetry/{camera_id}")
-async def analytics_telemetry(camera_id: str, mode: str = "vehicle"):
+async def analytics_telemetry(
+    camera_id: str,
+    mode: str = "vehicle",
+    auth: AuthContext = Depends(get_current_auth),
+    session: AsyncSession = Depends(get_session),
+):
     """What this camera's detector is seeing right now.
 
     Published by the worker itself (multi-object-tracking/worker_telemetry.py)
@@ -467,6 +505,7 @@ async def analytics_telemetry(camera_id: str, mode: str = "vehicle"):
     if mode not in _MODES:
         raise HTTPException(status_code=422, detail=f"mode must be one of {_MODES}")
 
+    await get_authorised_camera(session, auth, camera_id, "viewer")
     status_path, _ = _telemetry_paths(camera_id, mode)
     if not status_path.exists():
         raise HTTPException(status_code=404, detail=f"No {mode} telemetry for camera {camera_id!r}")
@@ -483,7 +522,12 @@ async def analytics_telemetry(camera_id: str, mode: str = "vehicle"):
 
 
 @router.get("/analytics/snapshot/{camera_id}")
-async def analytics_snapshot(camera_id: str, mode: str = "vehicle"):
+async def analytics_snapshot(
+    camera_id: str,
+    mode: str = "vehicle",
+    auth: AuthContext = Depends(get_current_auth),
+    session: AsyncSession = Depends(get_session),
+):
     """Latest annotated frame from the detector: boxes, track ids, and the
     plate reader's current belief per track (confirmed plates plain,
     uncorroborated ones suffixed "?").
@@ -496,6 +540,7 @@ async def analytics_snapshot(camera_id: str, mode: str = "vehicle"):
     if mode not in _MODES:
         raise HTTPException(status_code=422, detail=f"mode must be one of {_MODES}")
 
+    await get_authorised_camera(session, auth, camera_id, "viewer")
     _, snapshot_path = _telemetry_paths(camera_id, mode)
     if not snapshot_path.exists():
         raise HTTPException(status_code=404, detail=f"No {mode} snapshot for camera {camera_id!r}")
@@ -510,7 +555,12 @@ async def analytics_snapshot(camera_id: str, mode: str = "vehicle"):
 
 
 @router.get("/analytics/stream/{camera_id}")
-async def analytics_stream(camera_id: str, mode: str = "vehicle"):
+async def analytics_stream(
+    camera_id: str,
+    mode: str = "vehicle",
+    auth: AuthContext = Depends(get_current_auth),
+    session: AsyncSession = Depends(get_session),
+):
     """The detector view as a continuous MJPEG stream.
 
     Replaces per-frame polling of /analytics/snapshot. The browser renders
@@ -534,6 +584,7 @@ async def analytics_stream(camera_id: str, mode: str = "vehicle"):
     if mode not in _MODES:
         raise HTTPException(status_code=422, detail=f"mode must be one of {_MODES}")
 
+    await get_authorised_camera(session, auth, camera_id, "viewer")
     _, snapshot_path = _telemetry_paths(camera_id, mode)
 
     async def frames():
@@ -566,7 +617,11 @@ async def analytics_stream(camera_id: str, mode: str = "vehicle"):
 
 
 @router.post("/analytics/counts", response_model=AnalyticsCountOut, status_code=201)
-async def create_analytics_count(payload: AnalyticsCountCreate, session: AsyncSession = Depends(get_session)):
+async def create_analytics_count(
+    payload: AnalyticsCountCreate,
+    _worker: None = Depends(require_worker_token),
+    session: AsyncSession = Depends(get_session),
+):
     """Periodic aggregate from a non-ANPR worker (person mode so far).
 
     Deliberately separate from POST /sightings: a person detection carries no
@@ -592,8 +647,16 @@ async def create_analytics_count(payload: AnalyticsCountCreate, session: AsyncSe
 
 
 @router.get("/analytics/counts", response_model=list[AnalyticsCountOut])
-async def list_analytics_counts(camera_id: str | None = None, limit: int = 200, session: AsyncSession = Depends(get_session)):
-    stmt = select(AnalyticsCount)
+async def list_analytics_counts(
+    camera_id: str | None = None,
+    limit: int = 200,
+    auth: AuthContext = Depends(get_current_auth),
+    session: AsyncSession = Depends(get_session),
+):
+    stmt = select(AnalyticsCount).join(Camera, Camera.camera_id == AnalyticsCount.camera_id)
+    allowed = authorised_departments(auth)
+    if allowed is not None:
+        stmt = stmt.where(Camera.department.in_(allowed))
     if camera_id is not None:
         stmt = stmt.where(AnalyticsCount.camera_id == camera_id)
     stmt = stmt.order_by(AnalyticsCount.window_start.desc()).limit(min(limit, 1000))

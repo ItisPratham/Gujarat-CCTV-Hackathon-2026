@@ -10,7 +10,7 @@ React 19 + Vite, `react-router-dom` v7, `react-leaflet` v5, `hls.js` v1.7.
 No TypeScript, Tailwind, Redux, or SSR — the spec's original React 18 target
 moved to 19 because Vite's current template and react-leaflet 5/react-router
 7 pull it in with no conflicts. Lives at `frontend-v2/`; the vanilla Model 1
-UI (`frontend/`) stays reachable at `/legacy` as a fallback.
+UI (`frontend/`) remains as migration reference only. It is no longer served because it has no authentication flow; `frontend-v2/` is the only application shell.
 
 ## Routes
 
@@ -143,10 +143,10 @@ identical grey dot.
 ## Scope boundary and mandatory gaps
 
 Next.js/SSR, WebSockets/SSE, face recognition, video recording/clip export,
-and past-footage playback are not Phase 1 dependencies. Authentication, RBAC,
-department-aware views, and audit are mandatory gaps; they are not waived by
-this UI build. Tablet/mobile responsiveness and accessibility also lack
-recorded acceptance evidence.
+and past-footage playback are not Phase 1 dependencies. Department authentication,
+RBAC, role-aware controls, and state-change audit are implemented under ADR 0003;
+complete read/denial audit and production identity hardening remain gaps. Tablet/mobile
+responsiveness and accessibility also lack recorded acceptance evidence.
 
 ## Verification
 

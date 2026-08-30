@@ -43,6 +43,20 @@ class Settings(BaseSettings):
     max_concurrent_person_workers: int = 3
     analytics_open_timeout_seconds: float = 60.0
 
+    # Demo authentication. The account identity may be stable, but its secret
+    # must be supplied outside Git. Startup seeds the account only when both
+    # email and password are present.
+    super_admin_email: str | None = None
+    super_admin_password: str | None = None
+    super_admin_name: str = "Sentinel Super Admin"
+    auth_cookie_name: str = "sentinel_session"
+    auth_session_hours: int = 12
+    auth_cookie_secure: bool = False
+
+    # Service-to-service authentication for analytics workers posting
+    # observations/counts. This is separate from human browser sessions.
+    worker_api_token: str | None = None
+
 
 @lru_cache
 def get_settings() -> Settings:

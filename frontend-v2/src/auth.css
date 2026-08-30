@@ -1,0 +1,52 @@
+.app-loading, .auth-page {
+  min-height: 100vh;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+}
+
+.auth-card {
+  width: min(440px, 100%);
+  padding: 32px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  box-shadow: 0 12px 40px rgba(16, 24, 40, 0.08);
+}
+
+.auth-brand { color: var(--accent); font-size: 18px; font-weight: 750; }
+.auth-brand span { color: var(--muted); font-weight: 400; }
+.auth-card h1 { margin: 24px 0 8px; }
+.auth-card .field { margin: 16px 0; }
+.auth-card label { display: block; margin-bottom: 5px; color: var(--muted); font-size: 12px; font-weight: 650; }
+.auth-card input, .auth-card select, .admin-view input, .admin-view select {
+  width: 100%; padding: 8px 10px; border: 1px solid var(--border); border-radius: 6px; background: white;
+}
+.auth-message { padding: 10px; border-radius: 6px; background: var(--accent-bg); font-size: 13px; }
+.auth-submit { width: 100%; margin-top: 8px; padding-block: 10px !important; }
+.auth-switch { width: 100%; margin-top: 18px; }
+
+.session-summary { margin-left: auto; display: flex; align-items: center; gap: 12px; }
+.session-summary span { display: grid; font-size: 12px; text-align: right; }
+.session-summary small, td small, .grant-row small { color: var(--muted); }
+
+.admin-heading, .admin-user-title, .grant-row, .grant-add { display: flex; gap: 10px; align-items: center; }
+.admin-heading { justify-content: space-between; }
+.admin-heading h2 { margin-bottom: 4px; }
+.admin-view h3 { margin: 26px 0 10px; font-size: 14px; }
+.admin-user-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 12px; }
+.admin-user-card { background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 14px; }
+.admin-user-title { justify-content: space-between; }
+.grant-list { margin: 12px 0; display: grid; gap: 6px; }
+.grant-row span { flex: 1; }
+.grant-row select, .grant-add select { width: auto; min-width: 100px; }
+.row-actions { white-space: nowrap; }
+.row-actions button + button { margin-left: 10px; }
+.link-btn.danger { color: var(--bad); }
+.table-scroll { overflow-x: auto; }
+
+@media (max-width: 1000px) {
+  header { align-items: flex-start; flex-wrap: wrap; }
+  nav { order: 3; width: 100%; overflow-x: auto; }
+  .session-summary { margin-left: auto; }
+}

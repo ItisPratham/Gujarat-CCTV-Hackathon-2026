@@ -4,6 +4,13 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.auth_service import (
+    AuthContext,
+    add_audit_event,
+    authorised_departments,
+    get_current_auth,
+    require_department_access,
+)
 from app.db import get_session
 from app.models.alert import Alert
 from app.models.camera import Camera, Sighting
@@ -53,9 +60,13 @@ async def list_alerts(
     status: str | None = None,
     camera_id: str | None = None,
     limit: int = 200,
+    auth: AuthContext = Depends(get_current_auth),
     session: AsyncSession = Depends(get_session),
 ):
     stmt = _detail_stmt()
+    allowed = authorised_departments(auth)
+    if allowed is not None:
+        stmt = stmt.where(Camera.department.in_(allowed))
     if status is not None:
         stmt = stmt.where(Alert.status == status)
     if camera_id is not None:
@@ -72,24 +83,54 @@ async def _get_detail(session: AsyncSession, alert_id: int):
 
 
 @router.post("/alerts/{alert_id}/acknowledge", response_model=AlertOut)
-async def acknowledge_alert(alert_id: int, session: AsyncSession = Depends(get_session)):
+async def acknowledge_alert(
+    alert_id: int,
+    auth: AuthContext = Depends(get_current_auth),
+    session: AsyncSession = Depends(get_session),
+):
     alert = await session.get(Alert, alert_id)
     if alert is None:
         raise HTTPException(status_code=404, detail=f"Alert {alert_id} not found")
     if alert.status == "resolved":
         raise HTTPException(status_code=409, detail="Alert is already resolved")
+    camera = await session.get(Camera, alert.camera_id)
+    require_department_access(auth, camera.department if camera else None, "operator")
     alert.status = "acknowledged"
     alert.acknowledged_at = datetime.now(timezone.utc)
+    add_audit_event(
+        session,
+        actor=auth.user,
+        action="alert.acknowledged",
+        target_type="alert",
+        target_id=alert.id,
+        department=camera.department,
+        result="success",
+    )
     await session.commit()
     return _to_out(await _get_detail(session, alert_id))
 
 
 @router.post("/alerts/{alert_id}/resolve", response_model=AlertOut)
-async def resolve_alert(alert_id: int, session: AsyncSession = Depends(get_session)):
+async def resolve_alert(
+    alert_id: int,
+    auth: AuthContext = Depends(get_current_auth),
+    session: AsyncSession = Depends(get_session),
+):
     alert = await session.get(Alert, alert_id)
     if alert is None:
         raise HTTPException(status_code=404, detail=f"Alert {alert_id} not found")
+    camera = await session.get(Camera, alert.camera_id)
+    require_department_access(auth, camera.department if camera else None, "operator")
     alert.status = "resolved"
     alert.resolved_at = datetime.now(timezone.utc)
+    add_audit_event(
+        session,
+        actor=auth.user,
+        action="alert.resolved",
+        target_type="alert",
+        target_id=alert.id,
+        department=camera.department,
+        result="success",
+    )
     await session.commit()
     return _to_out(await _get_detail(session, alert_id))

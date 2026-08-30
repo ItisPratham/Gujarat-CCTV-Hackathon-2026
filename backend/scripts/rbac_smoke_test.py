@@ -1,0 +1,197 @@
+#!/usr/bin/env python3
+"""End-to-end demo RBAC verification against a running local backend.
+
+Uses only synthetic accounts and cleans them, their requests, sessions, and
+test cameras from the local database when finished. The backend must use the
+same SUPER_ADMIN_* settings as this process.
+"""
+
+import argparse
+import re
+import secrets
+import sys
+import time
+from pathlib import Path
+
+import httpx
+import psycopg2
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from app.config import get_settings  # noqa: E402
+
+
+def pg_dsn(value: str) -> str:
+    return re.sub(r"^postgresql\+\w+://", "postgresql://", value)
+
+
+def require(response: httpx.Response, expected: int, label: str):
+    if response.status_code != expected:
+        raise AssertionError(f"{label}: expected {expected}, got {response.status_code}: {response.text[:300]}")
+    return response.json() if response.content else None
+
+
+def login(base_url: str, email: str, password: str) -> httpx.Client:
+    client = httpx.Client(base_url=base_url, timeout=20.0)
+    require(client.post("/api/auth/login", json={"email": email, "password": password}), 200, f"login {email}")
+    return client
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--base-url", default="http://127.0.0.1:8000")
+    args = parser.parse_args()
+    settings = get_settings()
+    if not settings.super_admin_email or not settings.super_admin_password:
+        raise RuntimeError("Set SUPER_ADMIN_EMAIL and SUPER_ADMIN_PASSWORD for the backend and this test")
+
+    base_url = args.base_url.rstrip("/")
+    suffix = str(int(time.time() * 1000))
+    admin_email = f"rbac-admin-{suffix}@sentinel.test"
+    viewer_email = f"rbac-viewer-{suffix}@sentinel.test"
+    other_admin_email = f"rbac-other-admin-{suffix}@sentinel.test"
+    password = secrets.token_urlsafe(24)
+    emails = [admin_email, viewer_email, other_admin_email]
+    camera_ids = []
+    db = psycopg2.connect(pg_dsn(settings.sync_database_url))
+    db.autocommit = True
+
+    def sql(query, params=None):
+        with db.cursor() as cursor:
+            cursor.execute(query, params)
+            return cursor.fetchall() if cursor.description else None
+
+    public = httpx.Client(base_url=base_url, timeout=20.0)
+    super_client = None
+    department_admin = None
+    viewer = None
+    try:
+        require(public.get("/api/cameras"), 401, "protected camera list")
+        require(public.get("/openapi.json"), 401, "protected OpenAPI")
+        options = require(public.get("/api/auth/registration-options"), 200, "public registration options")
+        assert {row["name"] for row in options} >= {"Police", "Health"}
+
+        super_client = login(base_url, settings.super_admin_email, settings.super_admin_password)
+
+        for payload in (
+            {
+                "full_name": "RBAC Police Admin", "email": admin_email, "password": password,
+                "requested_department": "Police", "requested_role": "department_admin",
+            },
+            {
+                "full_name": "RBAC Police Viewer", "email": viewer_email, "password": password,
+                "requested_department": "Police", "requested_role": "department_user",
+            },
+            {
+                "full_name": "RBAC Health Admin", "email": other_admin_email, "password": password,
+                "requested_department": "Health", "requested_role": "department_admin",
+            },
+        ):
+            require(public.post("/api/registration-requests", json=payload), 201, f"register {payload['email']}")
+
+        pending = require(super_client.get("/api/admin/registration-requests"), 200, "super pending list")
+        by_email = {row["email"]: row for row in pending}
+        approved_admin = require(
+            super_client.post(
+                f"/api/admin/registration-requests/{by_email[admin_email]['id']}/approve",
+                json={"clearance": "viewer"},
+            ),
+            200,
+            "super approves department admin",
+        )
+        assert approved_admin["role"] == "department_admin"
+        assert len(approved_admin["grants"]) == 1
+        assert approved_admin["grants"][0]["department"] == "Police"
+        assert approved_admin["grants"][0]["clearance"] == "operator"
+        assert approved_admin["grants"][0]["is_home"] is True
+
+        department_admin = login(base_url, admin_email, password)
+        scoped_pending = require(
+            department_admin.get("/api/admin/registration-requests"), 200, "department-admin pending list"
+        )
+        assert [row["email"] for row in scoped_pending] == [viewer_email]
+        require(
+            department_admin.post(
+                f"/api/admin/registration-requests/{by_email[other_admin_email]['id']}/approve",
+                json={"clearance": "operator"},
+            ),
+            403,
+            "department admin cannot approve department admins",
+        )
+        viewer_account = require(
+            department_admin.post(
+                f"/api/admin/registration-requests/{by_email[viewer_email]['id']}/approve",
+                json={"clearance": "viewer"},
+            ),
+            200,
+            "department admin approves employee",
+        )
+
+        for department in ("Police", "Health"):
+            camera = require(
+                super_client.post(
+                    "/api/cameras",
+                    json={"name": f"RBAC {department} camera", "location_text": "Synthetic RBAC test", "department": department},
+                ),
+                201,
+                f"create {department} camera",
+            )
+            camera_ids.append(camera["camera_id"])
+
+        viewer = login(base_url, viewer_email, password)
+        cameras = require(viewer.get("/api/cameras"), 200, "viewer camera list")
+        assert cameras and all(camera["department"] == "Police" for camera in cameras)
+        police_camera, health_camera = camera_ids
+        require(viewer.get(f"/api/cameras/{police_camera}"), 200, "viewer home camera")
+        require(viewer.get(f"/api/cameras/{health_camera}"), 403, "viewer restricted camera")
+        require(viewer.put(f"/api/cameras/{police_camera}", json={"connectivity": "test"}), 403, "viewer camera mutation")
+        require(
+            viewer.post("/api/analytics/stop", params={"camera_id": police_camera, "mode": "vehicle"}),
+            403,
+            "viewer analytics action",
+        )
+
+        require(
+            super_client.put(
+                f"/api/admin/users/{viewer_account['id']}/grants/Health", json={"clearance": "viewer"}
+            ),
+            200,
+            "super cross-department viewer grant",
+        )
+        require(viewer.get(f"/api/cameras/{health_camera}"), 200, "cross-department read grant")
+        require(
+            viewer.post("/api/analytics/stop", params={"camera_id": health_camera, "mode": "vehicle"}),
+            403,
+            "cross-department viewer still read-only",
+        )
+        require(
+            super_client.put(
+                f"/api/admin/users/{viewer_account['id']}/grants/Health", json={"clearance": "operator"}
+            ),
+            200,
+            "upgrade cross-department grant",
+        )
+        require(
+            viewer.post("/api/analytics/stop", params={"camera_id": health_camera, "mode": "vehicle"}),
+            404,
+            "operator passes authorisation to analytics action",
+        )
+
+        audit = require(super_client.get("/api/admin/audit-events"), 200, "audit log")
+        actions = {event["action"] for event in audit}
+        assert {"registration.approved", "department_access.granted", "department_access.clearance_changed"} <= actions
+
+        print("PASS: authentication, two-level approvals, home scope, cross-department grants, viewer/operator controls, and audit")
+        return 0
+    finally:
+        for client in (viewer, department_admin, super_client, public):
+            if client is not None:
+                client.close()
+        if camera_ids:
+            sql("DELETE FROM cameras WHERE camera_id = ANY(%s)", (camera_ids,))
+        sql("DELETE FROM registration_requests WHERE email = ANY(%s)", (emails,))
+        sql("DELETE FROM users WHERE email = ANY(%s)", (emails,))
+        db.close()
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

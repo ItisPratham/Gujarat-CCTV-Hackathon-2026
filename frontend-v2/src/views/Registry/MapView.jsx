@@ -2,7 +2,7 @@ import { useState } from "react";
 import { CircleMarker, MapContainer, Popup, TileLayer } from "react-leaflet";
 
 import { useCameras } from "../../context/CamerasContext.jsx";
-import { DEPARTMENTS } from "./constants.js";
+import { useDepartments } from "../../context/DepartmentsContext.jsx";
 
 const GUJARAT_CENTER = [22.6, 71.6];
 
@@ -14,6 +14,7 @@ function anprColor(v) {
 
 export default function MapView() {
   const { cameras } = useCameras();
+  const { names: departments } = useDepartments();
   const [dept, setDept] = useState("");
   const [anpr, setAnpr] = useState("");
   const [live, setLive] = useState("");
@@ -35,7 +36,7 @@ export default function MapView() {
       <div className="toolbar">
         <select value={dept} onChange={(e) => setDept(e.target.value)}>
           <option value="">All departments</option>
-          {DEPARTMENTS.map((d) => (
+          {departments.map((d) => (
             <option key={d}>{d}</option>
           ))}
         </select>

@@ -3,13 +3,17 @@ import { useState } from "react";
 import { api } from "../../api.js";
 import { AnprBadge, GeocodeBadge, LiveBadge, MetadataBadge } from "../../components/Badge.jsx";
 import { useToast } from "../../components/Toast.jsx";
+import { isDepartmentAdmin, isSuperAdmin, useAuth } from "../../context/AuthContext.jsx";
 import { useCameras } from "../../context/CamerasContext.jsx";
-import { DEPARTMENTS } from "./constants.js";
+import { useDepartments } from "../../context/DepartmentsContext.jsx";
 import CreateCameraModal from "./CreateCameraModal.jsx";
 import EditCameraModal from "./EditCameraModal.jsx";
 
 export default function CameraListView() {
   const { cameras, refresh } = useCameras();
+  const { user } = useAuth();
+  const { names: departments } = useDepartments();
+  const superAdmin = isSuperAdmin(user);
   const [dept, setDept] = useState("");
   const [anpr, setAnpr] = useState("");
   const [live, setLive] = useState("");
@@ -58,7 +62,7 @@ export default function CameraListView() {
       <div className="toolbar">
         <select value={dept} onChange={(e) => setDept(e.target.value)}>
           <option value="">All departments</option>
-          {DEPARTMENTS.map((d) => (
+          {departments.map((d) => (
             <option key={d}>{d}</option>
           ))}
         </select>
@@ -74,22 +78,22 @@ export default function CameraListView() {
           <option value="false">Offline</option>
         </select>
         <div className="spacer" />
-        <label
-          className="secondary"
-          style={{
-            display: "inline-flex", alignItems: "center", gap: 6, border: "1px solid var(--border)",
-            padding: "6px 12px", borderRadius: 6, cursor: "pointer", fontSize: 13, background: "white",
-          }}
-        >
-          Bulk import CSV
-          <input type="file" accept=".csv" style={{ display: "none" }} onChange={handleBulkImport} />
-        </label>
-        <button className="secondary" onClick={handleResync}>
-          Re-sync catalogue
-        </button>
-        <button className="primary" onClick={() => setCreating(true)}>
-          + Add camera
-        </button>
+        {superAdmin && (
+          <>
+            <label
+              className="secondary"
+              style={{
+                display: "inline-flex", alignItems: "center", gap: 6, border: "1px solid var(--border)",
+                padding: "6px 12px", borderRadius: 6, cursor: "pointer", fontSize: 13, background: "white",
+              }}
+            >
+              Bulk import CSV
+              <input type="file" accept=".csv" style={{ display: "none" }} onChange={handleBulkImport} />
+            </label>
+            <button className="secondary" onClick={handleResync}>Re-sync catalogue</button>
+            <button className="primary" onClick={() => setCreating(true)}>+ Add camera</button>
+          </>
+        )}
       </div>
 
       <table>
@@ -126,9 +130,9 @@ export default function CameraListView() {
               </td>
               <td>{c.transport_ok ?? "—"}</td>
               <td>
-                <button className="link-btn" onClick={() => setEditing(c)}>
-                  Edit
-                </button>
+                {(superAdmin || (isDepartmentAdmin(user) && c.department === user.home_department)) && (
+                  <button className="link-btn" onClick={() => setEditing(c)}>Edit</button>
+                )}
               </td>
             </tr>
           ))}
@@ -136,7 +140,7 @@ export default function CameraListView() {
       </table>
 
       <EditCameraModal camera={editing} onClose={() => setEditing(null)} onSaved={refresh} />
-      <CreateCameraModal open={creating} onClose={() => setCreating(false)} onCreated={refresh} />
+      {superAdmin && <CreateCameraModal open={creating} onClose={() => setCreating(false)} onCreated={refresh} />}
     </>
   );
 }

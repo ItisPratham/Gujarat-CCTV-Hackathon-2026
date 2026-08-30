@@ -2,6 +2,7 @@ import { useState } from "react";
 
 import { api } from "../../api.js";
 import { useToast } from "../../components/Toast.jsx";
+import { canAccessDepartment, useAuth } from "../../context/AuthContext.jsx";
 import { usePolling } from "../../hooks/usePolling.js";
 
 function StatusDot({ state }) {
@@ -26,6 +27,8 @@ function StatusDot({ state }) {
  * GET /analytics/status/:camera_id.
  */
 export default function AnalyticsToggle({ camera, onCameraUpdated, otherEnabledCameraId }) {
+  const { user } = useAuth();
+  const canOperate = canAccessDepartment(user, camera.department, "operator");
   const [statuses, setStatuses] = useState([]);
   const [busy, setBusy] = useState(null);
   const showToast = useToast();
@@ -33,7 +36,7 @@ export default function AnalyticsToggle({ camera, onCameraUpdated, otherEnabledC
   usePolling(async () => {
     try {
       setStatuses(await api(`/analytics/status/${camera.camera_id}`));
-    } catch (_) {
+    } catch {
       // a failed poll just tries again next tick
     }
   }, 5000);
@@ -130,7 +133,7 @@ export default function AnalyticsToggle({ camera, onCameraUpdated, otherEnabledC
           <input
             type="checkbox"
             checked={camera.analytics_enabled}
-            disabled={busy === "vehicle"}
+            disabled={!canOperate || busy === "vehicle"}
             onChange={(e) => toggleAnpr(e.target.checked)}
           />
         </label>
@@ -138,9 +141,11 @@ export default function AnalyticsToggle({ camera, onCameraUpdated, otherEnabledC
       <div className="analytics-row">
         <StatusDot state={personStatus?.state} />
         <span>Person</span>
-        <button className="link-btn" disabled={busy === "person"} onClick={() => togglePerson(!personStatus?.running)}>
-          {personStatus?.running ? "Stop" : "Start"}
-        </button>
+        {canOperate ? (
+          <button className="link-btn" disabled={busy === "person"} onClick={() => togglePerson(!personStatus?.running)}>
+            {personStatus?.running ? "Stop" : "Start"}
+          </button>
+        ) : <span className="analytics-note">view only</span>}
       </div>
     </div>
   );

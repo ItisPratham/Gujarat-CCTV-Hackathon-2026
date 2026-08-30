@@ -6,22 +6,22 @@ This is the smallest canonical snapshot of the project. Update it in any PR that
 
 ## Status
 
-- Phase: Model 1 core implementation and Model 2 vertical slice are merged, but mandatory checkpoints remain incomplete. Registry/onboarding/GIS/reporting basics and the React operator flows are review candidates; requirement-ledger gaps remain the source of truth.
+- Phase: Model 1 core implementation and Model 2 vertical slice are merged, and department-scoped demo RBAC is implemented on its review branch; mandatory checkpoints remain incomplete. Registry/onboarding/GIS/reporting basics and the React operator flows are review candidates; requirement-ledger gaps remain the source of truth.
 - Repository branch: `main`
-- Application code: `backend/` (FastAPI + Postgres/PostGIS), `frontend-v2/` (React 19 + Vite operator console — the active UI), `frontend/` (vanilla Model 1 UI, kept reachable at `/legacy` as a fallback), and `multi-object-tracking/` (YOLO11+ByteTrack+fast-alpr ANPR worker + person-counting worker, own `.venv` — a teammate's existing code, now wired to the registry via `POST /api/sightings` and `POST /api/analytics/counts`)
-- Demo status: runnable instructions and a 12-check smoke script exist. On 2026-08-30, `npm ci`, frontend lint, and the production build succeeded on the documentation branch; lint and bundle-size warnings remain. A prior team run reported 12/12 API checks, but no public results artifact or full clean-clone rehearsal is merged. This audit did not rerun the backend, database flows, live sandbox, or ML workers. Do not describe every camera as successfully probed, surveyed, or geocoded without a dated evidence artifact.
+- Application code: `backend/` (FastAPI + Postgres/PostGIS), `frontend-v2/` (React 19 + Vite authenticated operator console — the only served UI), `frontend/` (unserved vanilla migration reference), and `multi-object-tracking/` (YOLO11+ByteTrack+fast-alpr ANPR worker + person-counting worker, own `.venv` — a teammate's existing code, now wired to the registry via worker-authenticated `POST /api/sightings` and `POST /api/analytics/counts`)
+- Demo status: runnable instructions, an authenticated general smoke script, and a focused RBAC smoke script exist. On 2026-08-30 the RBAC migration and synthetic role/grant test passed, the general non-live API suite passed 11/11 with catalogue sync skipped on an upstream 502, and frontend lint/build completed with warnings. Results are recorded in `artifacts/public/checkpoint-c3/rbac-smoke-2026-08-30.md`; a teammate clean-clone rehearsal and live/ML evidence remain outstanding.
 - Official submission deadline: 2026-09-07
 - Grand Finale dates: 2026-09-10 to 2026-09-11
 
 ## Current objective
 
-Close the remaining mandatory Model 1 and reliability gaps, reproduce the non-ML application from a clean clone, and record redacted checkpoint evidence. The next smallest Model 1 work is RBAC/audit, health and maintenance history, registry search/export, and the missing camera-type/coverage GIS layers.
+Close the remaining mandatory Model 1 and reliability gaps and reproduce the non-ML application from a clean clone. The next smallest Model 1 work is health and maintenance history, registry search/export, complete audit coverage, and the missing camera-type/coverage GIS layers.
 
 ## Architecture status
 
 Accepted for Phase 1: Model 1 + Model 2 using an adapter boundary, a metadata-first modular monolith, and independent media/analytics workers. This decision does not waive incomplete mandatory requirements.
 
-Decision records: [ADR 0001](docs/decisions/0001-proposed-integration-shape.md) and [ADR 0002](docs/decisions/0002-phase-1-implementation-stack.md).
+Decision records: [ADR 0001](docs/decisions/0001-proposed-integration-shape.md), [ADR 0002](docs/decisions/0002-phase-1-implementation-stack.md), and [ADR 0003](docs/decisions/0003-department-rbac.md).
 
 ## Open decisions
 
@@ -42,12 +42,12 @@ Decision records: [ADR 0001](docs/decisions/0001-proposed-integration-shape.md) 
 | Requirements ledger | Ready for review | `docs/requirements.md` |
 | Architecture decision | Ready for review | `docs/architecture.md`, ADR 0001, ADR 0002 |
 | Cross-agent context protocol | Ready for review | `docs/context-management.md` |
-| Camera registry and GIS | In progress | `docs/model1-build-spec.md`, `backend/`, `frontend-v2/` — missing type/coverage layers, health history, registry export, RBAC, and audit |
+| Camera registry and GIS | In progress | `docs/model1-build-spec.md`, `backend/`, `frontend-v2/` — department RBAC and state-change audit exist; missing type/coverage layers, health history, registry search/export, and complete audit coverage |
 | Stream ingestion | In progress | `multi-object-tracking/camera_feeds.py`; several `GOV-ING-*` fixture/reliability checks remain incomplete |
 | ANPR and observations | In progress | Worker and ingestion code exist; evidence reference, accuracy limits, deterministic timing fixtures, and reproducible ML lock remain gaps |
-| Watchlist matching and alerts | In progress | CRUD, matching, dedup, acknowledge/resolve exist; confidence policy, actor, authorisation, and transition audit remain gaps |
+| Watchlist matching and alerts | In progress | CRUD, matching, dedup, and operator-authorised/audited acknowledge/resolve exist; confidence policy and evidence references remain gaps |
 | Cross-camera journey | In progress | Route map, timeline, and CSV exist; evidence links, department search, ambiguity handling, and reconciliation evidence remain gaps |
-| Dashboard / operator console | In progress | `frontend-v2/` implements the main views; dependency install, lint, and production build passed on 2026-08-30 with warnings, but workflow/checkpoint evidence is not merged |
+| Dashboard / operator console | In progress | `frontend-v2/` implements authenticated main/admin views with role-aware controls; lint/build and API RBAC evidence passed on 2026-08-30, but redacted browser and teammate-reproduction evidence remain open |
 | Scale, security, and cost narrative | Not started | - |
 | Submission package | Not started | - |
 
@@ -66,7 +66,7 @@ Allowed states: `Not started`, `In progress`, `Blocked`, `Ready for review`, `Do
 | Scope expands toward a full statewide VMS | High | Keep Phase 1 metadata-first and document the scale path instead of overbuilding it. |
 | Context diverges across machines or agents | Medium | Use repository state, ADRs, requirement IDs, and handoff packets; never rely on chat alone. |
 | Secrets or government endpoints enter Git | High | Use environment variables and secret stores; redact logs and never commit credentials. |
-| Raw stream endpoints are exposed in current API responses | High | Diagnostics are redacted, but ordinary camera responses still need endpoint separation and RBAC before any hosted demo. |
+| Demo authentication is not production identity | High | Keep credentials outside Git and the demo local/trusted; add authorised SSO/OIDC, MFA, rate limiting, CSRF hardening, and central secrets before hosting. Raw camera endpoints are no longer returned by camera responses. |
 | Status claims outrun reproducible evidence | High | Keep requirements at `In progress` until a dated evidence packet and teammate clean-clone review exist. |
 
 ## Next checkpoint

@@ -3,11 +3,14 @@ import logging
 import os
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI
+from fastapi.openapi.docs import get_swagger_ui_html
+from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 
-from app.routers import alerts, analytics, cameras, gap_analysis, hls_proxy, pipeline, sightings, watchlist
+from app.auth_service import AuthContext, ensure_seed_super_admin, get_current_auth
+from app.routers import alerts, analytics, auth, cameras, gap_analysis, hls_proxy, pipeline, sightings, watchlist
 
 logging.basicConfig(level=logging.INFO)
 
@@ -19,6 +22,7 @@ async def lifespan(_app: FastAPI):
     # kill it rather than trying to reattach, then let the supervisor start
     # fresh ones for analytics_enabled cameras.
     analytics.kill_orphans_from_previous_run()
+    await ensure_seed_super_admin()
     # ANPR is focus-driven and single-camera now, so nothing should be
     # running before an operator asks for it -- see clear_persisted_intent.
     await analytics.clear_persisted_intent()
@@ -29,7 +33,14 @@ async def lifespan(_app: FastAPI):
         supervisor_task.cancel()
 
 
-app = FastAPI(title="Sentinel Camera Registry", version="0.1.0", lifespan=lifespan)
+app = FastAPI(
+    title="Sentinel Camera Registry",
+    version="0.1.0",
+    lifespan=lifespan,
+    docs_url=None,
+    redoc_url=None,
+    openapi_url=None,
+)
 
 # Dev-only, and specifically for connection-pool sharding rather than for
 # general cross-origin access. A browser allows only ~6 concurrent
@@ -50,11 +61,13 @@ app.add_middleware(
         "http://localhost:5173", "http://127.0.0.1:5173",
         "http://localhost:8000", "http://127.0.0.1:8000",
     ],
-    allow_methods=["GET"],
+    allow_credentials=True,
+    allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
     allow_headers=["*"],
 )
 
 app.include_router(cameras.router, prefix="/api", tags=["cameras"])
+app.include_router(auth.router, prefix="/api", tags=["authentication", "authorisation"])
 app.include_router(pipeline.router, prefix="/api", tags=["pipeline"])
 app.include_router(gap_analysis.router, prefix="/api", tags=["gap-analysis"])
 app.include_router(sightings.router, prefix="/api", tags=["sightings"])
@@ -65,23 +78,26 @@ app.include_router(hls_proxy.router, prefix="/api", tags=["hls-proxy"])
 
 
 @app.get("/api/health")
-async def health():
+async def health(_auth: AuthContext = Depends(get_current_auth)):
     return {"status": "ok"}
 
 
+@app.get("/openapi.json", include_in_schema=False)
+async def protected_openapi(_auth: AuthContext = Depends(get_current_auth)):
+    return JSONResponse(app.openapi())
+
+
+@app.get("/docs", include_in_schema=False)
+async def protected_docs(_auth: AuthContext = Depends(get_current_auth)):
+    return get_swagger_ui_html(openapi_url="/openapi.json", title=f"{app.title} - API docs")
+
+
 _REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(__file__)))
-_LEGACY_FRONTEND_DIR = os.path.join(_REPO_ROOT, "frontend")
 _REACT_DIST_DIR = os.path.join(_REPO_ROOT, "frontend-v2", "dist")
 
-# Vanilla Model 1 UI stays reachable at /legacy for the length of the React
-# migration -- the fallback if the migration stalls (see docs/model2-ui-build-spec.md).
-if os.path.isdir(_LEGACY_FRONTEND_DIR):
-    app.mount("/legacy", StaticFiles(directory=_LEGACY_FRONTEND_DIR, html=True), name="legacy-frontend")
-
+# Static assets are public so the login page can load; all data/media APIs
+# called by the React application enforce authentication. The old vanilla UI
+# is deliberately not mounted because it has no login flow and would present
+# a misleading unauthenticated application shell.
 if os.path.isdir(_REACT_DIST_DIR):
     app.mount("/", StaticFiles(directory=_REACT_DIST_DIR, html=True), name="frontend")
-elif os.path.isdir(_LEGACY_FRONTEND_DIR):
-    # No production React build yet (dev workflow uses `npm run dev` on its
-    # own port instead) -- serve the vanilla app at "/" too, so a plain
-    # `uvicorn` run alone still has a usable UI.
-    app.mount("/", StaticFiles(directory=_LEGACY_FRONTEND_DIR, html=True), name="frontend-fallback")
