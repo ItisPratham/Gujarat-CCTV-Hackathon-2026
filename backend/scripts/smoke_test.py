@@ -213,28 +213,70 @@ def test_bulk_import(ctx):
     r = ctx.client.post("/api/cameras", json={
         "name": f"{MARKER} bulk target", "location_text": f"{MARKER} bulk location",
     })
+    if r.status_code != 201:
+        return False, f"bulk target create -> HTTP {r.status_code}"
     cam_id = r.json()["camera_id"]
+    created_id = None
     try:
         buf = io.StringIO()
         writer = csv.writer(buf)
-        writer.writerow(["camera_id", "department", "ownership", "metadata_confidence"])
-        writer.writerow([cam_id, "GSRTC", "government", "confirmed"])
-        writer.writerow(["does-not-exist", "Police", "government", "confirmed"])
-        writer.writerow([cam_id, "NotReal", "government", "confirmed"])
+        writer.writerow([
+            "camera_id", "name", "location_text", "department", "ownership",
+            "metadata_confidence", "latitude", "longitude",
+        ])
+        writer.writerow([cam_id, "", "", "GSRTC", "government", "confirmed", "", ""])
+        writer.writerow([
+            "", f"{MARKER} bulk created", f"{MARKER} bulk created location",
+            "Police", "government", "confirmed", "23.03", "72.58",
+        ])
+        writer.writerow(["", "", f"{MARKER} missing name", "Police", "government", "confirmed", "", ""])
+        writer.writerow(["does-not-exist", "", "", "Police", "government", "confirmed", "", ""])
+        writer.writerow([cam_id, "", "", "NotReal", "government", "confirmed", "", ""])
         files = {"file": ("bulk.csv", buf.getvalue(), "text/csv")}
         r = ctx.client.post("/api/cameras/bulk", files=files)
         if r.status_code != 200:
             return False, f"HTTP {r.status_code}"
         result = r.json()
-        # row 1 succeeds, row 2 (unknown id) fails, row 3 (bad dept, same id
-        # as row 1) fails -- net: 1 updated, 2 failed, of 3 total.
-        ok = result["total_rows"] == 3 and result["updated"] == 1 and result["failed"] == 2
+        # Existing ids update in place. A blank id creates a server-assigned
+        # manual-N camera; blank required creation fields, an unknown supplied
+        # id, and an invalid department each fail independently.
+        created_rows = [row for row in result["results"] if row["status"] == "created"]
+        if len(created_rows) != 1:
+            return False, f"expected one created row, got {created_rows}"
+        created_id = created_rows[0]["camera_id"]
+        ok = (
+            result["total_rows"] == 5
+            and result["created"] == 1
+            and result["updated"] == 1
+            and result["failed"] == 3
+            and created_id.startswith("manual-")
+        )
+        created = ctx.client.get(f"/api/cameras/{created_id}")
+        if created.status_code != 200:
+            return False, f"created bulk camera detail -> HTTP {created.status_code}"
+        created_camera = created.json()
+        if (
+            created_camera["name"] != f"{MARKER} bulk created"
+            or created_camera["department"] != "Police"
+            or created_camera["geocode_confidence"] != "exact"
+        ):
+            return False, f"created bulk camera fields wrong: {created_camera}"
         audit = ctx.current_run_audit_events()
-        if not any(event["action"] == "camera.bulk_updated" and event["result"] == "partial" for event in audit):
+        if not any(
+            event["action"] == "camera.bulk_updated"
+            and event["result"] == "partial"
+            and event["details"] == {"total_rows": 5, "created": 1, "updated": 1, "failed": 3}
+            for event in audit
+        ):
             return False, "partial bulk-update audit event missing"
-        return ok, f"{result['updated']} updated, {result['failed']} failed of {result['total_rows']}"
+        return ok, (
+            f"{result['created']} created, {result['updated']} updated, "
+            f"{result['failed']} failed of {result['total_rows']}"
+        )
     finally:
-        ctx.sql("DELETE FROM cameras WHERE camera_id = %s", (cam_id,))
+        for camera_id in (created_id, cam_id):
+            if camera_id:
+                ctx.sql("DELETE FROM cameras WHERE camera_id = %s", (camera_id,))
 
 
 @check("catalogue sync (idempotent)")

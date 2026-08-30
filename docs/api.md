@@ -13,7 +13,7 @@ GET  /api/cameras                 list + filter (department, anpr_viable, is_liv
 POST /api/cameras                 manual onboarding -- register a camera not in the sandbox catalogue
 GET  /api/cameras/:id             single camera
 PUT  /api/cameras/:id             operator field updates
-POST /api/cameras/bulk            CSV import
+POST /api/cameras/bulk            validated CSV create/update import
 POST /api/sync                    re-run catalogue sync (Stage 1)
 POST /api/probe                   re-run stream probe (Stage 2; all or one via ?camera_id=)
 POST /api/geocode                 re-run geocoding (Stage 4; all or one via ?camera_id=, ?force=)
@@ -106,6 +106,17 @@ The registration password hash is transferred to the approved user and removed f
 scope is applied, so it does not disclose the number of hidden events.
 
 **Manual onboarding (`POST /api/cameras`).** camera_id and camera_number are assigned server-side, never supplied by the caller: camera_id is `manual-<n>`, guaranteed disjoint from any catalogue-sourced id so a later `POST /api/sync` can never collide with or silently overwrite a manually-registered row (Stage 1's disappeared-camera check also explicitly excludes `manual-*` ids for the same reason). `rtsp_url`/`hls_url`/`webrtc_url` are nullable on this table specifically to allow metadata-only registration -- a camera can be onboarded before its stream is wired up, and Stage 2/3 already skip cameras with no URL safely.
+
+**Bulk onboarding (`POST /api/cameras/bulk`).** The upload must be UTF-8 CSV and
+include a `camera_id` column. A known, nonblank `camera_id` updates the allowed
+operator metadata fields. A blank `camera_id` creates a metadata-first camera
+with a server-assigned `manual-<n>` id; such rows must include `name` and
+`location_text`. A supplied unknown ID is rejected rather than becoming a new
+catalogue-looking ID: leave it blank to create a manual record. Rows are
+validated independently, so a partial import commits valid rows and returns
+`total_rows`, `created`, `updated`, `failed`, and a per-row result. The current
+endpoint is super-admin-only and records a `camera.bulk_updated` audit event
+with those totals.
 
 **Model 2 vertical slice (`sightings`/`watchlist`/`alerts`/`analytics`).** See `docs/model2-build-spec.md` for the full design: why `seen_at` is anchored to the HLS playlist's `EXT-X-PROGRAM-DATE-TIME` rather than wall-clock-at-processing, the `epoch_id` discontinuity counter, why a sighting is only reported once a track's plate is `confirmed` (not per accepted OCR read), and the alert dedup window. `POST /api/sightings` is meant to be called by `multi-object-tracking/observation_worker.py`, not by browser clients.
 

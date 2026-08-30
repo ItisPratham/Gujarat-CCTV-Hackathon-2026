@@ -54,7 +54,7 @@ Linked requirements: `GOV-ING-001` through `GOV-ING-015`.
 
 Linked requirements: `GOV-M1-001` through `GOV-M1-008`.
 
-Current state: implementation exists for the registry, manual/catalogue onboarding, CSV updates, basic GIS, current health fields, gap-report generation, and department RBAC/state-change audit. The repaired current-revision RBAC workflow and 11/11 non-ML API run are recorded in `artifacts/public/checkpoint-c3/rbac-smoke-2026-08-31.md`. This checkpoint remains open because bulk creation, complete GIS layers, health/maintenance history, registry search/export, complete read/denial audit coverage, a committed synthetic camera fixture, and teammate reproduction are incomplete.
+Current state: implementation exists for the registry, manual/catalogue onboarding, CSV create/update onboarding, basic GIS, current health fields, gap-report generation, and department RBAC/state-change audit. The synthetic current-revision runs are recorded in `artifacts/public/checkpoint-c3/rbac-smoke-2026-08-31.md` and `artifacts/public/checkpoint-c3/bulk-camera-create-2026-08-31.md`. This checkpoint remains open because complete GIS layers, health/maintenance history, registry search/export, complete read/denial audit coverage, a committed synthetic camera fixture, and teammate reproduction are incomplete.
 
 - [ ] Registry schema and migrations cover mandatory metadata.
 - [ ] Bulk, manual, and API onboarding work with validation.

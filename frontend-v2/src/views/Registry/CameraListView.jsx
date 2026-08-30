@@ -51,7 +51,7 @@ export default function CameraListView() {
     fd.append("file", file);
     try {
       const result = await api("/cameras/bulk", { method: "POST", body: fd });
-      showToast(`Import: ${result.updated} updated, ${result.failed} failed (of ${result.total_rows})`);
+      showToast(`Import: ${result.created} created, ${result.updated} updated, ${result.failed} failed (of ${result.total_rows})`);
       await refresh();
     } catch (err) {
       showToast("Import failed: " + err.message);
