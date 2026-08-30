@@ -28,8 +28,8 @@ export default function CameraTile({ camera, active, focused, paused, onFocus, o
 
   if (!camera.stream_available) {
     return (
-      <div ref={visRef} className={`camera-tile camera-tile-empty${focused ? " focused" : ""}`}>
-        <div className="camera-tile-placeholder">no stream URL</div>
+      <div ref={visRef} className={`camera-tile camera-tile-empty camera-tile-nostream${focused ? " focused" : ""}`}>
+        <div className="camera-tile-placeholder">no stream endpoint</div>
         <div className="camera-tile-overlay">
           <span className="camera-tile-name">{camera.name}</span>
           <LiveBadge value={camera.is_live} />
@@ -50,7 +50,7 @@ export default function CameraTile({ camera, active, focused, paused, onFocus, o
           {stalled && <div className="tile-reconnecting">reconnecting…</div>}
         </>
       ) : (
-        <div className="camera-tile-placeholder">
+        <div className="camera-tile-placeholder camera-tile-capped">
           {/* Distinguishes the two reasons a tile isn't playing. "Paused"
               is a deliberate choice made on this tile's behalf so the
               focused camera gets the connection budget; "waiting for a

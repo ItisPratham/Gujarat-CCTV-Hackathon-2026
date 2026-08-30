@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { Fragment, useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 
 import { api } from "../../api.js";
@@ -7,6 +7,22 @@ import { usePageTitle } from "../../hooks/usePageTitle.js";
 
 function fmtTime(iso) {
   return new Date(iso).toLocaleString();
+}
+
+// The interval between two consecutive sightings is the most
+// investigatively interesting number on this screen -- it's what says
+// "this vehicle took 40 minutes to cross town" or "these two reads are 3
+// seconds apart, so one of them is probably wrong" -- and it was previously
+// left for the reader to compute from two wall-clock timestamps.
+function fmtGap(fromIso, toIso) {
+  const seconds = Math.round((new Date(toIso) - new Date(fromIso)) / 1000);
+  if (!Number.isFinite(seconds)) return null;
+  if (seconds < 0) return "out of order";
+  if (seconds < 60) return `${seconds}s later`;
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60) return `${minutes}m ${seconds % 60}s later`;
+  const hours = Math.floor(minutes / 60);
+  return `${hours}h ${minutes % 60}m later`;
 }
 
 function toCsv(journey) {
@@ -145,8 +161,14 @@ export default function JourneyView() {
                   </thead>
                   <tbody>
                     {journey.stops.map((s, i) => (
+                      <Fragment key={s.sighting_id}>
+                        {i > 0 && (
+                          <tr className="timeline-gap" aria-hidden="true">
+                            <td />
+                            <td colSpan={5}>{fmtGap(journey.stops[i - 1].seen_at, s.seen_at)}</td>
+                          </tr>
+                        )}
                       <tr
-                        key={s.sighting_id}
                         className={hoveredIndex === i ? "row-hover" : ""}
                         onMouseEnter={() => setHoveredIndex(i)}
                         onMouseLeave={() => setHoveredIndex(null)}
@@ -175,6 +197,7 @@ export default function JourneyView() {
                           )}
                         </td>
                       </tr>
+                      </Fragment>
                     ))}
                   </tbody>
                 </table>

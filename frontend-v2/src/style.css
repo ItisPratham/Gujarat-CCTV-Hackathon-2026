@@ -468,6 +468,20 @@ tr.row-flash td {
 .route-map { height: 560px; width: 100%; border-radius: 8px; border: 1px solid var(--border); }
 tr.row-hover td { background: var(--accent-bg); }
 
+/* Elapsed time between consecutive stops, in the gutter that was blank.
+   Deliberately quiet -- it's connective tissue between two stops, not a
+   stop itself, so it must never compete with the rows it sits between. */
+.timeline-gap td {
+  padding: 2px 12px; border-bottom: none;
+  font-family: var(--font-mono); font-size: 10.5px; color: var(--haze-400);
+}
+.timeline-gap td:first-child {
+  /* A vertical rule in the number column, continuing the numbered sequence
+     down through the gap so the stops read as one connected trail. */
+  border-left: 1px dashed var(--ink-600); margin-left: 12px;
+}
+.timeline-gap:hover td { background: none; }
+
 /* Marker fill uses --entity (a journey stop is a clickable point in a
    plate's identity trail); the active stop brightens rather than turning
    red, since being selected isn't an urgent state -- see DESIGN.md §4. The
@@ -522,6 +536,25 @@ tr.row-hover td { background: var(--accent-bg); }
 .camera-tile-placeholder {
   width: 100%; height: 100%; display: flex; align-items: center; justify-content: center;
   color: var(--muted); font-size: 12px; text-align: center; padding: 8px;
+}
+
+/* Absence grid (DESIGN.md §3.2): a camera the console can't show keeps its
+   place on the wall with a texture naming *why*, rather than vanishing or
+   rendering as one more identical grey box. The operator reads the shape of
+   the estate's blindness straight off the grid.
+   Both textures are deliberately low-contrast against the tile ground --
+   absence should be quiet, present and countable, never alarming. If one
+   ever draws the eye before a live tile does, it is too strong. */
+/* --ink-600, not --ink-700: this texture sits on the lighter --ink-800
+   empty-tile ground while the dots below sit on --ink-900, so matching the
+   token would leave the hatch visibly fainter than the dots. Matched by
+   contrast against their own grounds, not by token name. */
+.camera-tile-nostream {
+  background-image: repeating-linear-gradient(45deg, var(--ink-600) 0 2px, transparent 2px 9px);
+}
+.camera-tile-capped {
+  background-image: radial-gradient(var(--ink-600) 1px, transparent 1px);
+  background-size: 10px 10px;
 }
 .camera-tile-overlay {
   position: absolute; left: 0; right: 0; bottom: 0; padding: 6px 8px;
