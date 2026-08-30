@@ -1,6 +1,8 @@
 import { useEffect } from "react";
-import { MapContainer, Marker, Polyline, Popup, TileLayer, useMap } from "react-leaflet";
+import { MapContainer, Marker, Polyline, Popup, useMap } from "react-leaflet";
 import L from "leaflet";
+
+import DarkTileLayer from "./DarkTileLayer.jsx";
 
 function numberedIcon(n, highlighted) {
   return L.divIcon({
@@ -36,10 +38,7 @@ export default function RouteMap({ stops, hoveredIndex, onHover }) {
 
   return (
     <MapContainer center={[22.6, 71.6]} zoom={7} className="route-map">
-      <TileLayer
-        attribution="&copy; OpenStreetMap contributors"
-        url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
-      />
+      <DarkTileLayer />
       <FitBounds positions={positions} />
       {positions.length > 1 && <Polyline positions={positions} color="#1c5cb8" weight={3} />}
       {placed.map((s, i) => (

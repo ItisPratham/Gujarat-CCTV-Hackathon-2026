@@ -1,52 +1,207 @@
+/* ============================================================================
+   Sentinel design tokens -- see /DESIGN.md for the full rationale.
+
+   Section 1 of the adoption order (DESIGN.md §13): the HSL colour ramp, the
+   rem type scale, and depth tokens. The seven pre-existing variable names
+   (--bg, --panel, --border, --text, --muted, --accent, --accent-bg, --ok*,
+   --bad*, --warn*) are kept as aliases into the new ramp below, so every
+   existing var(--x) call site in this file, auth.css, and JSX inline styles
+   repaints automatically. Renaming call sites to the new semantic names
+   (--ink-*, --haze-*, --nominal, --degraded, --critical, --entity) happens
+   incrementally as each component is rebuilt in later sections -- Badge.jsx
+   and the certainty grammar (step 2), then tables/forms/map (step 4).
+
+   Likewise: most px sizes below are left as px for this pass. px and rem are
+   visually identical at default zoom; the scale tokens exist now so later
+   sections can consume them without a second token migration.
+   ========================================================================== */
+
 :root {
-  --bg: #f5f6f8;
-  --panel: #ffffff;
-  --border: #dfe3e8;
-  --text: #1a1f27;
-  --muted: #667085;
-  --accent: #1c5cb8;
-  --accent-bg: #e8f0fb;
-  --ok: #1b7a3d;
-  --ok-bg: #e6f6ea;
-  --bad: #b3261e;
-  --bad-bg: #fdecea;
-  --warn: #9a6700;
-  --warn-bg: #fff6e0;
+  color-scheme: dark;
+
+  /* --- Neutral ramp: true black, no hue cast. ----------------------------
+     Revised from an earlier green-grey graphite per youtube.com/@whosajid's
+     "The Easy Way to Pick UI Colors": H and S at 0 so hue can't leak into
+     the neutrals, lightness does all the work. Three-step system from that
+     video -- base 0%, elevated (cards) 5%, raised/most-important 10% --
+     plus a fourth step for borders, which the video treats separately
+     ("clearly visible but not distracting"). Text at 95% for headings /
+     70% for muted, exactly as given -- never 100%, which reads as harsh. */
+  --ground-h: 0;
+  --ground-s: 0%;
+  --ink-900: hsl(var(--ground-h) var(--ground-s) 0%);
+  --ink-800: hsl(var(--ground-h) var(--ground-s) 5%);
+  --ink-700: hsl(var(--ground-h) var(--ground-s) 10%);
+  --ink-600: hsl(var(--ground-h) var(--ground-s) 16%);
+  --haze-400: hsl(var(--ground-h) var(--ground-s) 48%);
+  --haze-300: hsl(var(--ground-h) var(--ground-s) 70%);
+  --haze-100: hsl(var(--ground-h) var(--ground-s) 95%);
+
+  /* --- Urgency: the only colours in the system. -------------------------
+     Never used for confidence/provenance -- that's texture, see DESIGN.md
+     §3.1. Pushed more saturated/vivid than the first pass, which read as
+     muted pastel against true black. --entity (blue) and --degraded (gold)
+     read as a deliberate two-hue duo, echoing the reference's blue/gold
+     accent pairing -- not a borrowed palette, since --nominal and
+     --critical still have to mean green/red by convention (DESIGN.md §4),
+     but the same instinct: confident saturation, not washed out. */
+  --nominal: hsl(152 62% 48%);
+  --degraded: hsl(45 88% 58%);
+  --critical: hsl(4 84% 60%);
+  --entity: hsl(221 75% 65%);
+  --entity-bright: hsl(221 85% 74%);
+
+  /* Low-alpha fills for the pastel-badge shapes that exist today. Bridge
+     tokens -- retired when Badge.jsx becomes the texture+label certainty
+     component in step 2. */
+  --nominal-soft: hsl(152 62% 48% / 0.16);
+  --degraded-soft: hsl(45 88% 58% / 0.18);
+  --critical-soft: hsl(4 84% 60% / 0.16);
+
+  /* --- Depth: interactive surfaces only. Content (tables, video, map)
+     stays flat -- a one-step ground change plus a hairline. See §6.3.
+     The video's four tools, all used together: a border (--ink-600), a
+     subtle top-to-bottom gradient standing in for the panel's flat fill
+     (light appears to come from above), a highlight -- a lighter inset
+     top edge, cheaper than a real border-top since it doesn't touch the
+     box model -- and two shadows, a short dark one plus a longer soft
+     one. Deliberately modest: of the three sizes the video tries on
+     screen, the small one is the one it calls out as reading natural, so
+     --depth-1 stays close to that rather than the wider, darker version
+     the first pass used. --depth-2 is the same idea "bumped a few px" for
+     a genuinely elevated surface (a modal), not a second, heavier system. */
+  --depth-1: inset 0 1px 0 hsl(0 0% 100% / 0.07), 0 1px 2px hsl(0 0% 0% / 0.45), 0 4px 8px hsl(0 0% 0% / 0.3);
+  --depth-2: inset 0 1px 0 hsl(0 0% 100% / 0.09), 0 2px 5px hsl(0 0% 0% / 0.5), 0 8px 18px hsl(0 0% 0% / 0.35);
+  /* A white top-inset highlight is the "light source from above" cue on a
+     dark surface, but it's invisible on one already near-maximum lightness
+     -- white-on-white shows nothing, which is why .primary read flatter
+     than every dark card even though it carries the same --depth-1. A
+     surface that bright can't get a brighter highlight, so the cue moves
+     to the shadow side instead: a dark inset line at the *bottom* edge,
+     standing in for the same light source's falloff lower on the surface. */
+  --depth-1-light: inset 0 -1px 0 hsl(0 0% 0% / 0.1), 0 1px 2px hsl(0 0% 0% / 0.45), 0 4px 8px hsl(0 0% 0% / 0.3);
+  --surface-1: linear-gradient(180deg, hsl(var(--ground-h) var(--ground-s) 7%), var(--ink-800));
+  --surface-2: linear-gradient(180deg, hsl(var(--ground-h) var(--ground-s) 12%), var(--ink-700));
+
+  /* --- Spacing (4px baseline) and radius, available for later sections. */
+  --sp-1: 0.25rem;
+  --sp-2: 0.5rem;
+  --sp-3: 0.75rem;
+  --sp-4: 1rem;
+  --sp-5: 1.25rem;
+  --sp-6: 1.5rem;
+  --sp-8: 2rem;
+  --sp-12: 3rem;
+  --radius: 0.375rem;
+  --radius-video: 0.25rem;
+  /* Height of the status strip. The rail subtracts it so the rail's own
+     bottom content (the session block) can't end up underneath it. */
+  --status-h: 31px;
+
+  /* --- Type scale, rem on a 16px root. ----------------------------------
+     display/label: IBM Plex Sans Condensed. body: IBM Plex Sans.
+     data: IBM Plex Mono, tabular, for every machine identifier. */
+  --font-display: "IBM Plex Sans Condensed", "IBM Plex Sans", sans-serif;
+  --font-body: "IBM Plex Sans", -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, "SF Mono", Consolas, monospace;
+
+  /* --- Legacy aliases: every pre-existing var(--x) resolves into the new
+     ramp above. Do not add new call sites against these names -- use the
+     tokens directly instead. */
+  --bg: var(--ink-900);
+  --panel: var(--ink-800);
+  --border: var(--ink-600);
+  --text: var(--haze-100);
+  --muted: var(--haze-300);
+  --accent: var(--entity);
+  --accent-bg: hsl(221 75% 65% / 0.16);
+  --ok: var(--nominal);
+  --ok-bg: var(--nominal-soft);
+  --bad: var(--critical);
+  --bad-bg: var(--critical-soft);
+  --warn: var(--degraded);
+  --warn-bg: var(--degraded-soft);
 }
 
 * { box-sizing: border-box; }
 
 body {
   margin: 0;
-  font-family: -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
+  font-family: var(--font-body);
   background: var(--bg);
   color: var(--text);
 }
 
-header {
-  background: var(--panel);
-  border-bottom: 1px solid var(--border);
-  padding: 12px 20px;
-  display: flex;
-  align-items: center;
-  gap: 24px;
+/* Shell (DESIGN.md §6.1): fixed left rail, full-bleed work area, and a
+   persistent status strip along the bottom. Replaces a top header over a
+   centred 1400px column, which wasted the width a control-room screen has
+   and gave the operator nowhere to read overall system state. */
+.app-shell {
+  display: grid;
+  grid-template-columns: 208px 1fr;
+  grid-template-rows: 1fr auto;
+  /* The strip spans the full width beneath both columns, not just the work
+     area -- it reports the whole system's state, not this view's. */
+  grid-template-areas: "rail main" "status status";
+  min-height: 100vh;
 }
 
-header h1 { font-size: 16px; margin: 0; font-weight: 700; }
-header h1 .sub { font-weight: 400; color: var(--muted); margin-left: 8px; }
+.app-rail {
+  grid-area: rail;
+  background: var(--surface-1);
+  border-right: 1px solid var(--border);
+  box-shadow: var(--depth-1);
+  padding: 16px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+  position: sticky;
+  top: 0;
+  align-self: start;
+  /* Full column height, not just content height: at content height the
+     rail's surface stopped partway down and the page ground showed through
+     below it, reading as an unfinished panel rather than a rail. Minus the
+     strip, or the session block at the rail's foot lands under it. */
+  height: calc(100vh - var(--status-h));
+  overflow-y: auto;
+}
+
+.app-rail h1 { font-family: var(--font-display); font-size: 16px; margin: 0 0 0 8px; font-weight: 700; }
+/* Stacked under the wordmark rather than trailing it: the rail is narrow,
+   and "Operator Console" set inline would either wrap awkwardly or force
+   the rail wider than its content needs. */
+.app-rail h1 .sub { display: block; font-weight: 400; font-size: 11.5px; color: var(--muted); margin: 2px 0 0; letter-spacing: 0.03em; }
+
+/* The session block sits at the rail's foot -- "who am I signed in as" is
+   reference information, not a primary action, so it shouldn't compete with
+   the nav for the top of the column. */
+.app-rail .session-summary {
+  margin-top: auto;
+  display: grid;
+  gap: 8px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
+}
+.app-rail .session-summary span { display: grid; font-size: 12px; text-align: left; padding: 0 8px; }
+.app-rail .session-summary button { width: 100%; }
 
 nav { display: flex; gap: 4px; }
+.app-rail nav { flex-direction: column; gap: 2px; }
+/* Full-width rows in a vertical rail: the active pill should read as a
+   selected row, not a floating tag sized to its own text. */
+.app-rail nav .nav-btn { justify-content: flex-start; width: 100%; }
 nav button {
   background: none;
   border: none;
   padding: 8px 14px;
   border-radius: 6px;
   cursor: pointer;
+  font-family: var(--font-display);
   font-size: 13.5px;
   color: var(--muted);
 }
 nav button.active { background: var(--accent-bg); color: var(--accent); font-weight: 600; }
-nav button:hover:not(.active) { background: #f0f1f3; }
+nav button:hover:not(.active) { background: var(--ink-700); }
 
 /* React Router NavLink renders <a>, not <button>; same look, .nav-btn class
    instead of the vanilla app's bare element selector. */
@@ -59,12 +214,13 @@ nav .nav-btn {
   padding: 8px 14px;
   border-radius: 6px;
   cursor: pointer;
+  font-family: var(--font-display);
   font-size: 13.5px;
   color: var(--muted);
   text-decoration: none;
 }
 nav .nav-btn.active { background: var(--accent-bg); color: var(--accent); font-weight: 600; }
-nav .nav-btn:hover:not(.active) { background: #f0f1f3; }
+nav .nav-btn:hover:not(.active) { background: var(--ink-700); }
 
 .nav-count-badge {
   display: inline-flex;
@@ -75,71 +231,197 @@ nav .nav-btn:hover:not(.active) { background: #f0f1f3; }
   padding: 0 5px;
   border-radius: 9px;
   background: var(--bad);
-  color: white;
+  color: var(--ink-900);
+  font-family: var(--font-mono);
   font-size: 11px;
   font-weight: 700;
 }
+/* Right-aligned in the rail so counts line up in a column down the edge
+   instead of sitting at a different x-position after each label's text. */
+.app-rail .nav-count-badge { margin-left: auto; }
 
-main { padding: 20px; max-width: 1400px; margin: 0 auto; }
+main { grid-area: main; padding: 20px; min-width: 0; }
+
+/* Status strip: what's true regardless of view (DESIGN.md §6.1), so every
+   screenshot and every frame of the demo recording is self-documenting. */
+.status-strip {
+  grid-area: status;
+  position: sticky;
+  bottom: 0;
+  /* Above the rail: the rail is a sticky 100vh block, so without this the
+     strip would be painted over at the bottom-left corner. */
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 20px;
+  background: var(--surface-1);
+  border-top: 1px solid var(--border);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  color: var(--haze-300);
+  font-variant-numeric: tabular-nums;
+}
+.status-item b { color: var(--haze-100); font-weight: 500; }
+.status-item-alert b { color: var(--critical); }
+.status-unknown { color: var(--haze-400); }
+.status-sep { color: var(--ink-600); }
+.status-spacer { flex: 1; }
+.status-poll { color: var(--haze-400); }
+.status-poll-stale { color: var(--degraded); }
 .view { display: none; }
 .view.active { display: block; }
 
 .toolbar { display: flex; gap: 10px; align-items: center; margin-bottom: 14px; flex-wrap: wrap; }
 .toolbar select, .toolbar input[type=file] {
-  padding: 6px 10px; border: 1px solid var(--border); border-radius: 6px; background: white; font-size: 13px;
+  padding: 6px 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--ink-700); color: var(--text); font-size: 13px;
 }
 .stream-limit-control { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: 12px; }
 .toolbar .spacer { flex: 1; }
-button.primary {
-  background: var(--accent); color: white; border: none; padding: 7px 14px;
-  border-radius: 6px; font-size: 13px; cursor: pointer; font-weight: 600;
+/* Primary is light-on-dark, not a coloured fill -- colour is reserved for
+   urgency (DESIGN.md §7 Forms). Depth signals it's actionable.
+   Plain class selectors, not button-qualified: a couple of call sites
+   (the CSV import control) apply these classes to a <label>, and a
+   button-tag-qualified rule silently never matched there at all. */
+.primary {
+  /* Widened from a 2-point spread (97%->haze-100's 95%) to this: near-white
+     lightness is perceptually compressed, so the same small spread that
+     reads clearly on a dark surface was nearly invisible up here. */
+  background: linear-gradient(180deg, hsl(var(--ground-h) var(--ground-s) 98%), hsl(var(--ground-h) var(--ground-s) 90%));
+  color: var(--ink-900); border: none; padding: 7px 14px;
+  border-radius: 6px; font-size: 13px; cursor: pointer; font-weight: 600; box-shadow: var(--depth-1-light);
 }
-button.primary:hover { background: #164a92; }
-button.secondary {
-  background: white; border: 1px solid var(--border); padding: 7px 14px;
-  border-radius: 6px; font-size: 13px; cursor: pointer;
+.primary:hover {
+  background: linear-gradient(180deg, hsl(var(--ground-h) var(--ground-s) 99%), hsl(var(--ground-h) var(--ground-s) 93%));
 }
-button.secondary:hover { background: #f0f1f3; }
+.secondary {
+  background: var(--surface-2); border: 1px solid var(--border); color: var(--text); padding: 7px 14px;
+  border-radius: 6px; font-size: 13px; cursor: pointer; box-shadow: var(--depth-1);
+}
+.secondary:hover { background: var(--ink-600); }
 
-table { width: 100%; border-collapse: collapse; background: var(--panel); border-radius: 8px; overflow: hidden; box-shadow: 0 1px 2px rgba(0,0,0,0.04); }
+/* A disabled button must look and behave inert -- no hover feedback, no
+   pointer cursor -- or it reads as clickable when it silently does nothing.
+   pointer-events:none is the one rule that kills :hover outright, so the
+   hover rules above never need a :not(:disabled) guard. */
+button:disabled { cursor: not-allowed; opacity: 0.5; pointer-events: none; }
+
+table { width: 100%; border-collapse: collapse; background: var(--surface-1); border-radius: 8px; overflow: hidden; box-shadow: var(--depth-1); }
 th, td { text-align: left; padding: 9px 12px; border-bottom: 1px solid var(--border); font-size: 13px; }
-th { background: #fafbfc; color: var(--muted); font-weight: 600; font-size: 11.5px; text-transform: uppercase; letter-spacing: 0.02em; }
+th { background: var(--ink-700); color: var(--muted); font-family: var(--font-display); font-weight: 600; font-size: 11.5px; text-transform: uppercase; letter-spacing: 0.04em; }
 tr:last-child td { border-bottom: none; }
-tr:hover td { background: #fafbfc; }
+tr:hover td { background: var(--ink-700); }
 
 .badge { display: inline-block; padding: 2px 8px; border-radius: 10px; font-size: 11.5px; font-weight: 600; }
 .badge-ok { background: var(--ok-bg); color: var(--ok); }
 .badge-bad { background: var(--bad-bg); color: var(--bad); }
 .badge-warn { background: var(--warn-bg); color: var(--warn); }
-.badge-muted { background: #eef0f2; color: var(--muted); }
-.badge-inferred { background: var(--warn-bg); color: var(--warn); border: 1px dashed #d8a93b; }
-.badge-confirmed { background: var(--ok-bg); color: var(--ok); }
+.badge-muted { background: var(--ink-700); color: var(--muted); }
+
+/* Certainty grammar (DESIGN.md §3.1/§7) -- texture for how a fact is known,
+   never colour. A left rule for confirmed/inferred/unknown, a hatch swatch
+   for withheld; every state but confirmed always carries a plain-word label
+   alongside it, so nothing here depends on a legend. */
+.certainty { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; line-height: 1.3; }
+.certainty-confirmed { color: var(--haze-100); }
+.certainty-inferred, .certainty-unknown { padding-left: 7px; border-left: 2px solid var(--haze-400); }
+.certainty-inferred { border-left-style: dashed; border-left-color: var(--haze-300); }
+.certainty-inferred .certainty-value { color: var(--haze-300); }
+.certainty-unknown .certainty-value { color: var(--haze-400); font-family: var(--font-mono); }
+.certainty-label {
+  color: var(--haze-400); font-family: var(--font-display); font-size: 10.5px;
+  letter-spacing: 0.03em; white-space: nowrap;
+}
+.certainty-inferred .certainty-label { cursor: help; }
+.certainty-withheld { padding-left: 0; }
+.certainty-hatch {
+  width: 14px; height: 12px; border-radius: 2px; flex: 0 0 auto;
+  background-color: var(--ink-800);
+  background-image: repeating-linear-gradient(45deg, var(--ink-600) 0 2px, transparent 2px 5px);
+  border: 1px solid var(--ink-600);
+}
 
 .link-btn { background: none; border: none; color: var(--accent); cursor: pointer; font-size: 13px; padding: 0; }
 .link-btn:hover { text-decoration: underline; }
 
+/* Marks the field a failed constraint landed on. Applied by
+   useFormValidationTheme, which suppresses the browser's own light-mode
+   validation bubble and routes the message to the themed toast instead.
+   Colour is legitimate here: a blocked submit is something to act on. */
+.field-invalid,
+.modal .field-invalid,
+.auth-card .field-invalid,
+.admin-view .field-invalid,
+/* Also on :focus -- the first bad field gets focused, and without this the
+   focus ring replaced the very state it was drawing attention to. */
+.field-invalid:focus,
+.modal .field-invalid:focus,
+.auth-card .field-invalid:focus,
+.admin-view .field-invalid:focus {
+  border-color: var(--critical);
+  box-shadow: 0 0 0 2px hsl(4 84% 60% / 0.25);
+  outline-color: var(--critical);
+}
+.hint-warn { color: var(--degraded); }
+
 #map { height: 620px; border-radius: 8px; border: 1px solid var(--border); }
 .map-layout { display: flex; gap: 16px; }
 .map-layout #map { flex: 1; }
-.unplaced-panel { width: 280px; background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 12px; max-height: 620px; overflow-y: auto; }
-.unplaced-panel h3 { margin-top: 0; font-size: 13px; color: var(--muted); text-transform: uppercase; }
+
+/* DarkTileLayer.jsx: standard OSM tiles inverted and re-tuned in CSS rather
+   than a third-party dark-tile service (see that file for why). Applied to
+   the tile pane only, never markers/popups/controls, which sit in their own
+   layers above it. */
+.dark-tiles { filter: invert(100%) hue-rotate(200deg) brightness(88%) contrast(85%) saturate(65%); }
+
+/* Leaflet's own chrome (leaflet.css) ships light by default -- popups,
+   zoom control, attribution bar -- which would sit as bright cutouts on the
+   dark basemap (DarkTileLayer.jsx) otherwise. */
+.leaflet-popup-content-wrapper, .leaflet-popup-tip {
+  background: var(--surface-2); color: var(--text); box-shadow: var(--depth-2);
+}
+.leaflet-popup-content { color: var(--text); }
+.leaflet-popup-close-button { color: var(--muted) !important; }
+.leaflet-container a.leaflet-popup-close-button:hover { color: var(--text) !important; }
+.leaflet-bar, .leaflet-bar a {
+  background: var(--surface-1); border-color: var(--border) !important; color: var(--text);
+}
+.leaflet-bar a:hover { background: var(--ink-600); color: var(--text); }
+.leaflet-control-attribution {
+  background: hsl(var(--ground-h) var(--ground-s) 0% / 0.7) !important; color: var(--haze-400);
+}
+.leaflet-control-attribution a { color: var(--haze-300); }
+.unplaced-panel { width: 280px; background: var(--surface-1); border: 1px solid var(--border); border-radius: 8px; padding: 12px; max-height: 620px; overflow-y: auto; box-shadow: var(--depth-1); }
+.unplaced-panel summary {
+  font-family: var(--font-display); font-size: 13px; color: var(--muted); text-transform: uppercase;
+  letter-spacing: 0.04em; cursor: pointer; user-select: none;
+}
+.unplaced-panel[open] summary { margin-bottom: 8px; }
 .unplaced-panel .cam-row { padding: 6px 0; border-bottom: 1px solid var(--border); font-size: 13px; }
 .unplaced-panel .cam-row .loc { color: var(--muted); font-size: 12px; }
 
-.modal-backdrop {
-  display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.35);
-  align-items: center; justify-content: center; z-index: 1000;
+/* Modal.jsx renders a native <dialog>; ::backdrop replaces the old
+   .modal-backdrop div, and positioning/centring is the browser's UA
+   stylesheet, not ours -- only the panel's own look needs setting here. */
+dialog.modal::backdrop {
+  background: hsl(var(--ground-h) var(--ground-s) 0% / 0.6);
 }
-.modal-backdrop.active { display: flex; }
 .modal {
-  background: white; border-radius: 10px; padding: 24px; width: 480px; max-width: 92vw;
-  max-height: 88vh; overflow-y: auto;
+  background: var(--surface-2); border: 1px solid var(--border); border-radius: 10px; padding: 24px; width: 480px; max-width: 92vw;
+  max-height: 88vh; overflow-y: auto; box-shadow: var(--depth-2); color: var(--text);
 }
-.modal h2 { margin-top: 0; font-size: 16px; }
+.modal h2 { margin-top: 0; font-family: var(--font-display); font-size: 16px; }
 .modal .field { margin-bottom: 12px; }
 .modal label { display: block; font-size: 12.5px; color: var(--muted); margin-bottom: 4px; font-weight: 600; }
 .modal input, .modal select, .modal textarea {
-  width: 100%; padding: 7px 9px; border: 1px solid var(--border); border-radius: 6px; font-size: 13.5px;
+  width: 100%; padding: 7px 9px; border: 1px solid var(--border); border-radius: 6px; background: var(--ink-700); color: var(--text); font-size: 13.5px;
+}
+/* The rule above is written for text-shaped fields; a checkbox/radio caught
+   by the same selector was getting stretched to full width with a padded,
+   bordered, dark-filled box around it -- the actual control lost inside its
+   own oversized hit area. Native rendering, sized to sit next to its label. */
+.modal input[type="checkbox"], .modal input[type="radio"] {
+  width: auto; padding: 0; border: none; background: none; flex: 0 0 auto;
 }
 .modal .row2 { display: flex; gap: 10px; }
 .modal .row2 > div { flex: 1; }
@@ -154,14 +436,14 @@ tr:hover td { background: #fafbfc; }
   border-radius: 6px;
   border: 1px solid var(--border);
   margin-top: 6px;
-  background: #eef0f2;
+  background: var(--ink-700);
 }
 .location-picker .leaflet-popup-content { font-size: 12px; }
 
 .location-search { position: relative; }
 .location-search input {
   width: 100%; box-sizing: border-box; padding: 6px 8px; font-size: 13px;
-  border: 1px solid var(--border); border-radius: 6px;
+  border: 1px solid var(--border); border-radius: 6px; background: var(--ink-700); color: var(--text);
 }
 .location-search-status {
   position: absolute; right: 8px; top: 7px; font-size: 11px; color: var(--muted);
@@ -169,21 +451,21 @@ tr:hover td { background: #fafbfc; }
 .location-search-results {
   position: absolute; z-index: 1000; top: 100%; left: 0; right: 0; margin: 2px 0 0;
   padding: 4px 0; list-style: none; max-height: 180px; overflow-y: auto;
-  background: var(--panel); border: 1px solid var(--border); border-radius: 6px;
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
+  background: var(--surface-2); border: 1px solid var(--border); border-radius: 6px;
+  box-shadow: var(--depth-2);
 }
 .location-search-results li {
   padding: 6px 10px; font-size: 12.5px; cursor: pointer;
 }
-.location-search-results li:hover { background: var(--accent-soft, rgba(0, 0, 0, 0.06)); }
+.location-search-results li:hover { background: var(--ink-700); }
 
-.gap-embed { width: 100%; height: 78vh; border: 1px solid var(--border); border-radius: 8px; background: white; }
+.gap-embed { width: 100%; height: 78vh; border: 1px solid var(--border); border-radius: 8px; background: var(--panel); }
 .gap-actions { margin-bottom: 12px; display: flex; gap: 10px; }
 
 .toast {
-  position: fixed; bottom: 20px; right: 20px; background: #1a1f27; color: white;
-  padding: 10px 16px; border-radius: 8px; font-size: 13px; opacity: 0; transition: opacity 0.2s;
-  pointer-events: none; z-index: 2000;
+  position: fixed; bottom: 20px; right: 20px; background: var(--surface-2); color: var(--text);
+  border: 1px solid var(--border); padding: 10px 16px; border-radius: 8px; font-size: 13px; opacity: 0;
+  transition: opacity 0.2s; pointer-events: none; z-index: 2000; box-shadow: var(--depth-2);
 }
 .toast.show { opacity: 1; }
 
@@ -195,6 +477,9 @@ tr:hover td { background: #fafbfc; }
 tr.row-flash td {
   animation: row-flash-fade 2.5s ease-out;
 }
+@media (prefers-reduced-motion: reduce) {
+  tr.row-flash td { animation: none; }
+}
 
 /* Journey view */
 .journey-layout { display: flex; gap: 16px; align-items: flex-start; }
@@ -203,14 +488,35 @@ tr.row-flash td {
 .route-map { height: 560px; width: 100%; border-radius: 8px; border: 1px solid var(--border); }
 tr.row-hover td { background: var(--accent-bg); }
 
+/* Elapsed time between consecutive stops, in the gutter that was blank.
+   Deliberately quiet -- it's connective tissue between two stops, not a
+   stop itself, so it must never compete with the rows it sits between. */
+.timeline-gap td {
+  padding: 2px 12px; border-bottom: none;
+  font-family: var(--font-mono); font-size: 10.5px; color: var(--haze-400);
+}
+.timeline-gap td:first-child {
+  /* A vertical rule in the number column, continuing the numbered sequence
+     down through the gap so the stops read as one connected trail. */
+  border-left: 1px dashed var(--ink-600); margin-left: 12px;
+}
+.timeline-gap:hover td { background: none; }
+
+/* Marker fill uses --entity (a journey stop is a clickable point in a
+   plate's identity trail); the active stop brightens rather than turning
+   red, since being selected isn't an urgent state -- see DESIGN.md §4. The
+   white ring stays white on purpose now that step 4 has landed: against
+   DarkTileLayer's dark basemap it's the highest-contrast, cheapest way to
+   separate a marker from the tiles underneath it -- not a deferred
+   compromise, an actual answer. */
 .route-marker-inner {
   width: 26px; height: 26px; border-radius: 50%;
-  background: var(--accent); color: white; font-size: 12px; font-weight: 700;
+  background: var(--entity); color: var(--ink-900); font-family: var(--font-mono); font-size: 12px; font-weight: 700;
   display: flex; align-items: center; justify-content: center;
-  border: 2px solid white; box-shadow: 0 1px 3px rgba(0,0,0,0.3);
+  border: 2px solid white; box-shadow: 0 1px 3px hsl(var(--ground-h) 20% 2% / 0.45);
 }
 .route-marker-active .route-marker-inner {
-  background: var(--bad); transform: scale(1.15);
+  background: var(--entity-bright); transform: scale(1.15);
 }
 
 /* Live view */
@@ -222,11 +528,11 @@ tr.row-hover td { background: var(--accent-bg); }
      one thing an operator most wants to look at. Scales with the viewport so
      a large screen gets a large detector view without starving the grid. */
   width: clamp(320px, 32vw, 560px);
-  flex-shrink: 0; background: var(--panel); border: 1px solid var(--border);
-  border-radius: 8px; padding: 14px;
+  flex-shrink: 0; background: var(--surface-1); border: 1px solid var(--border);
+  border-radius: 8px; padding: 14px; box-shadow: var(--depth-1);
 }
-.live-panel h3 { margin: 0 0 4px; font-size: 15px; }
-.live-panel h4 { margin: 16px 0 6px; font-size: 12px; color: var(--muted); text-transform: uppercase; }
+.live-panel h3 { margin: 0 0 4px; font-family: var(--font-display); font-size: 15px; }
+.live-panel h4 { margin: 16px 0 6px; font-family: var(--font-display); font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
 .live-panel .hint { font-size: 12px; color: var(--muted); margin: 2px 0; }
 
 .live-grid, .live-strip {
@@ -240,41 +546,60 @@ tr.row-hover td { background: var(--accent-bg); }
 .live-strip { grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); margin-top: 10px; }
 
 .camera-tile {
-  position: relative; aspect-ratio: 16/9; background: #10131a; border-radius: 8px;
+  position: relative; aspect-ratio: 16/9; background: var(--ink-900); border-radius: var(--radius-video);
   overflow: hidden; cursor: pointer; border: 2px solid transparent;
 }
 .camera-tile:hover { border-color: var(--accent); }
-.camera-tile.camera-tile-empty { cursor: default; background: #1a1e26; }
+.camera-tile.camera-tile-empty { cursor: default; background: var(--ink-800); }
 .camera-tile.camera-tile-empty:hover { border-color: transparent; }
 .camera-tile video { width: 100%; height: 100%; object-fit: cover; display: block; }
 .camera-tile-placeholder {
   width: 100%; height: 100%; display: flex; align-items: center; justify-content: center;
   color: var(--muted); font-size: 12px; text-align: center; padding: 8px;
 }
+
+/* Absence grid (DESIGN.md §3.2): a camera the console can't show keeps its
+   place on the wall with a texture naming *why*, rather than vanishing or
+   rendering as one more identical grey box. The operator reads the shape of
+   the estate's blindness straight off the grid.
+   Both textures are deliberately low-contrast against the tile ground --
+   absence should be quiet, present and countable, never alarming. If one
+   ever draws the eye before a live tile does, it is too strong. */
+/* --ink-600, not --ink-700: this texture sits on the lighter --ink-800
+   empty-tile ground while the dots below sit on --ink-900, so matching the
+   token would leave the hatch visibly fainter than the dots. Matched by
+   contrast against their own grounds, not by token name. */
+.camera-tile-nostream {
+  background-image: repeating-linear-gradient(45deg, var(--ink-600) 0 2px, transparent 2px 9px);
+}
+.camera-tile-capped {
+  background-image: radial-gradient(var(--ink-600) 1px, transparent 1px);
+  background-size: 10px 10px;
+}
 .camera-tile-overlay {
   position: absolute; left: 0; right: 0; bottom: 0; padding: 6px 8px;
-  background: linear-gradient(to top, rgba(0,0,0,0.75), transparent);
+  background: linear-gradient(to top, hsl(var(--ground-h) 20% 2% / 0.85), transparent);
   display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
 }
-.camera-tile-name { color: white; font-size: 12px; font-weight: 600; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.camera-tile-name { color: var(--haze-100); font-size: 12px; font-weight: 600; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 .focused-player {
-  position: relative; width: 100%; aspect-ratio: 16/9; background: #10131a;
-  border-radius: 8px; overflow: hidden;
+  position: relative; width: 100%; aspect-ratio: 16/9; background: var(--ink-900);
+  border-radius: var(--radius-video); overflow: hidden;
 }
 .focused-player.empty { display: flex; align-items: center; justify-content: center; color: var(--muted); font-size: 13px; }
 .focused-player video { width: 100%; height: 100%; object-fit: contain; display: block; background: black; }
 .live-lag-indicator {
-  position: absolute; top: 10px; right: 10px; background: rgba(0,0,0,0.6); color: white;
-  font-size: 11.5px; padding: 3px 8px; border-radius: 10px; font-variant-numeric: tabular-nums;
+  position: absolute; top: 10px; right: 10px; background: hsl(var(--ground-h) 20% 2% / 0.7); color: var(--haze-100);
+  font-family: var(--font-mono); font-size: 11.5px; padding: 3px 8px; border-radius: 10px; font-variant-numeric: tabular-nums;
 }
-.live-lag-indicator.reconnecting { background: rgba(154,103,0,0.85); }
+.live-lag-indicator.reconnecting { background: hsl(36 72% 57% / 0.9); color: var(--ink-900); }
 .reconnect-count {
-  position: absolute; top: 10px; left: 10px; background: rgba(0,0,0,0.55); color: #ddd;
-  font-size: 11px; padding: 3px 8px; border-radius: 10px;
+  position: absolute; top: 10px; left: 10px; background: hsl(var(--ground-h) 20% 2% / 0.65); color: var(--haze-300);
+  font-family: var(--font-mono); font-size: 11px; padding: 3px 8px; border-radius: 10px;
 }
 .tile-reconnecting {
-  position: absolute; top: 6px; right: 6px; background: rgba(154,103,0,0.85); color: white;
+  position: absolute; top: 6px; right: 6px; background: hsl(36 72% 57% / 0.9); color: var(--ink-900);
   font-size: 10.5px; padding: 2px 6px; border-radius: 8px;
 }
 
@@ -283,9 +608,9 @@ tr.row-hover td { background: var(--accent-bg); }
 .analytics-row span { flex: 1; }
 
 .status-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--border); flex: 0 0 auto; }
-.status-dot-running { background: var(--ok); box-shadow: 0 0 0 2px var(--ok-bg); }
-.status-dot-queued { background: var(--warn); box-shadow: 0 0 0 2px var(--warn-bg); }
-.status-dot-stopped { background: #c8ccd2; }
+.status-dot-running { background: var(--nominal); box-shadow: 0 0 0 2px var(--nominal-soft); }
+.status-dot-queued { background: var(--degraded); box-shadow: 0 0 0 2px var(--degraded-soft); }
+.status-dot-stopped { background: var(--ink-600); }
 .analytics-note { color: var(--warn); font-size: 11.5px; font-style: normal; }
 
 /* Detector view -- the worker's own annotated frames */
@@ -295,7 +620,7 @@ tr.row-hover td { background: var(--accent-bg); }
 .detector-mode-note { font-weight: 400; text-transform: none; letter-spacing: 0; }
 .detector-frame {
   width: 100%; border-radius: 6px; border: 1px solid var(--border);
-  background: #10131a; display: block;
+  background: var(--ink-900); display: block;
 }
 .detector-stats {
   display: grid; grid-template-columns: 1fr 1fr; gap: 2px 10px; margin: 8px 0 0;
@@ -303,21 +628,38 @@ tr.row-hover td { background: var(--accent-bg); }
 }
 .detector-stats > div { display: flex; justify-content: space-between; gap: 6px; }
 .detector-stats dt { color: var(--muted); }
-.detector-stats dd { margin: 0; font-weight: 600; font-variant-numeric: tabular-nums; }
+.detector-stats dd { margin: 0; font-family: var(--font-mono); font-weight: 500; font-variant-numeric: tabular-nums; }
 .detector-stale { color: var(--warn); }
 .detector-warn { color: var(--warn); }
+
+/* Native <meter> for bounded ratios (DESIGN.md §8) -- backlog vs. capacity,
+   per-stop plate-read confidence. The browser already colours these via
+   low/high/optimum; only track sizing and the dark-theme track colour need
+   setting. Firefox and WebKit use different pseudo-elements, so both are
+   covered; unstyled browsers still get correct native semantics and colour. */
+meter { width: 60px; height: 10px; vertical-align: middle; }
+meter::-webkit-meter-bar { background: var(--ink-600); border-radius: 4px; border: none; }
+meter::-moz-meter-bar { border-radius: 4px; }
+meter { color-scheme: dark; }
 
 .switch { position: relative; display: inline-block; width: 34px; height: 19px; flex: 0 0 auto; }
 .switch input { opacity: 0; width: 0; height: 0; }
 .switch::before {
-  content: ""; position: absolute; inset: 0; background: #c8ccd2; border-radius: 19px; transition: background 0.15s;
+  content: ""; position: absolute; inset: 0; background: var(--ink-600); border-radius: 19px; transition: background 0.15s;
 }
 .switch::after {
-  content: ""; position: absolute; width: 15px; height: 15px; left: 2px; top: 2px; background: white;
-  border-radius: 50%; transition: transform 0.15s; box-shadow: 0 1px 2px rgba(0,0,0,0.3);
+  content: ""; position: absolute; width: 15px; height: 15px; left: 2px; top: 2px; background: var(--haze-100);
+  border-radius: 50%; transition: transform 0.15s; box-shadow: 0 1px 2px hsl(var(--ground-h) 20% 2% / 0.4);
 }
-.switch:has(input:checked)::before { background: var(--accent); }
+/* A running toggle is the same "in progress" idea as status-dot-running, so
+   it takes the same --nominal green rather than the old undifferentiated
+   brand blue. */
+.switch:has(input:checked)::before { background: var(--nominal); }
 .switch:has(input:checked)::after { transform: translateX(15px); }
+
+/* "Back to grid" was butting straight up against the sightings list above
+   it, reading as part of that block rather than an action on the panel. */
+.live-back { margin-top: 16px; width: 100%; }
 
 .recent-sightings { list-style: none; margin: 0; padding: 0; font-size: 12.5px; }
 .recent-sightings li { padding: 5px 0; border-bottom: 1px solid var(--border); }

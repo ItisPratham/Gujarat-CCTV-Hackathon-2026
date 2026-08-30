@@ -1,18 +1,24 @@
 import { useState } from "react";
-import { CircleMarker, MapContainer, Popup, TileLayer } from "react-leaflet";
+import { CircleMarker, MapContainer, Popup } from "react-leaflet";
 
+import DarkTileLayer from "../../components/DarkTileLayer.jsx";
 import { useCameras } from "../../context/CamerasContext.jsx";
 import { useDepartments } from "../../context/DepartmentsContext.jsx";
+import { usePageTitle } from "../../hooks/usePageTitle.js";
 
 const GUJARAT_CENTER = [22.6, 71.6];
 
+// Leaflet draws these as canvas/SVG fills, outside the CSS cascade, so they
+// can't reference the token custom properties -- kept as literals matching
+// --nominal/--critical/--haze-400 in style.css.
 function anprColor(v) {
-  if (v === true) return "#1b7a3d";
-  if (v === false) return "#b3261e";
-  return "#8a8f98";
+  if (v === true) return "#2fc67f";
+  if (v === false) return "#ef4f43";
+  return "#7a7a7a";
 }
 
 export default function MapView() {
+  usePageTitle("Registry · GIS map");
   const { cameras } = useCameras();
   const { names: departments } = useDepartments();
   const [dept, setDept] = useState("");
@@ -53,10 +59,7 @@ export default function MapView() {
       </div>
       <div className="map-layout">
         <MapContainer center={GUJARAT_CENTER} zoom={7} id="map">
-          <TileLayer
-            attribution="&copy; OpenStreetMap contributors"
-            url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
-          />
+          <DarkTileLayer />
           {placed.map((c) => (
             <CircleMarker
               key={c.camera_id}
@@ -83,8 +86,12 @@ export default function MapView() {
             </CircleMarker>
           ))}
         </MapContainer>
-        <div className="unplaced-panel">
-          <h3>Unplaced cameras</h3>
+        {/* <details>, not a div -- and open by default, so this behaves
+            exactly as before (always visible) unless the operator chooses
+            to collapse it. This is new capability, not a JS-toggle it
+            replaced; the list had no collapse state previously. */}
+        <details className="unplaced-panel" open>
+          <summary>Unplaced cameras</summary>
           {unplaced.length === 0 ? (
             <div className="cam-row loc">None — every filtered camera is placed.</div>
           ) : (
@@ -97,7 +104,7 @@ export default function MapView() {
               </div>
             ))
           )}
-        </div>
+        </details>
       </div>
     </>
   );

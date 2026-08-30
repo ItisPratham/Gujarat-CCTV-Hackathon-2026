@@ -1,17 +1,28 @@
 # Sentinel — Operator Console Design Direction
 
-Status: **Proposed. Not implemented, not merged, not evidence.**
+Status: **Implemented on `feat/operator-console-redesign`. Not merged to
+`main`. Not checkpoint evidence.**
 
-Date: 2026-08-30
+Date: 2026-08-30 (direction accepted); implementation recorded 2026-08-30
 
 Owners: Team
 
-This document states the intended visual and interaction direction for the
-React operator console (`frontend-v2/`), the token system that expresses it,
-and the rules for the components that recur across every view. It is a target,
-not a description of the shipped UI. The console currently in the repository
-looks nothing like this. Nothing here may be cited as checkpoint evidence, and
-implementation is deliberately unscheduled — see [Adoption](#13-adoption).
+This document states the visual and interaction direction for the React
+operator console (`frontend-v2/`), the token system that expresses it, and the
+rules for the components that recur across every view.
+
+All six adoption steps in §13 are implemented on the branch above. Three
+items specified here could **not** be built as written, for reasons recorded
+inline — §3.1's `withheld` state and §3.2's "outside your grants" tile (the
+API never sends the frontend the data), and §6.1's "queued workers" figure
+(the API doesn't report it). Where this document and the code disagree, the
+code is right and the gap is noted in place.
+
+No browser evidence is recorded. Every section was verified against static
+harnesses built from the real compiled CSS, because this environment has no
+credentials to reach the authenticated views. Redacted browser evidence and a
+teammate clean-clone review are still required before any of this is cited at
+a checkpoint. `PROJECT_STATE.md` remains the authority on what exists.
 
 Implementation follows the `frontend-standards` skill: HSL tokens, a `rem`
 scale on a 4px baseline, dual-shadow depth on interactive surfaces, optical
@@ -52,28 +63,33 @@ than silently dropping either.
 That commitment is the design brief. **The console's job is to make the limits
 of the system's knowledge as legible as its knowledge.**
 
-## 2. The problem with the current console
+## 2. The problem this replaced
 
-The shipped look was ported like-for-like from the vanilla Model 1 UI and has
+*(The state of `main` before this direction was implemented. Retained because
+the amber collision below is the reason the certainty grammar exists.)*
+
+The look was ported like-for-like from the vanilla Model 1 UI and had
 no point of view: a `#f5f6f8` ground, a default `#1c5cb8` blue, the system font
-stack, 6–8px radii, and pastel pill badges. It reads as generic administrative
+stack, 6–8px radii, and pastel pill badges. It read as generic administrative
 CRUD. Under `GOV-SUB-003` the judged artifact is a screen recording of the real
 software, so the console's appearance is a submission deliverable, not polish.
 
-It also carries one substantive defect. In
-[`style.css`](frontend-v2/src/style.css), amber (`--warn`) currently means
-three unrelated things at once:
+It also carried one substantive defect. In
+[`style.css`](frontend-v2/src/style.css), amber (`--warn`) meant three
+unrelated things at once:
 
-| Amber currently means | Kind of statement |
+| Amber meant | Kind of statement |
 |---|---|
 | `approximate` geocode, `inferred` metadata | how well we know a fact |
 | `medium` alert severity | how urgent a situation is |
 | stream reconnecting, worker queued | how the machinery is behaving |
 
-An operator scanning a wall cannot tell which meaning a given amber mark
-carries. The same collision affects green (`live` / `viable` / `resolved`) and
-red (`offline` / `high severity` / `unplaced`). This is not a palette problem;
-it is a missing distinction, and resolving it is the spine of this direction.
+An operator scanning a wall could not tell which meaning a given amber mark
+carried. The same collision affected green (`live` / `viable` / `resolved`) and
+red (`offline` / `high severity` / `unplaced`). This was not a palette problem;
+it was a missing distinction, and resolving it is the spine of this direction.
+Fixed in step 2: the epistemic senses moved to texture, leaving each colour one
+meaning.
 
 ## 3. Direction
 
@@ -88,11 +104,11 @@ Two independent channels, each with one job:
   for nothing else. When something on screen is red, it is because a person
   must act.
 
-The console is a single dark instrument surface. Video is the primary content
-and is currently framed by a near-white page, which fights it; CCTV footage,
-much of it at night, belongs on a dark ground. Dark also lets the four urgency
-hues sit at low saturation and still read, which keeps the wall calm until
-something is genuinely wrong.
+The console is a single dark instrument surface. Video is the primary content,
+and the page it had been framed by was near-white, which fought it; CCTV
+footage, much of it at night, belongs on a dark ground. Dark also lets the four
+urgency hues sit at low saturation and still read, which keeps the wall calm
+until something is genuinely wrong.
 
 ### 3.1 The signature: the certainty ledger
 
@@ -122,6 +138,11 @@ Rules that make it a system rather than a decoration:
   never collapsed. The operator sees that something exists there and that they
   are not cleared for it. This is already true in the API (`restricted_stops`)
   and must be true on screen.
+  > **Built, but unused.** `CertaintyMark`'s `withheld` variant exists and is
+  > styled. No call site renders it, because no endpoint currently marks a
+  > *field* as hidden-by-grant rather than merely absent — `/journey`'s
+  > `restricted_stops` is a row-level count, not a per-field signal. Wiring it
+  > needs a backend change, not a frontend one.
 - **Inferred is never louder than confirmed.** Same size, same colour, dashed
   rule and slightly reduced strength. An inference is a real fact about a real
   camera; it is simply held with less confidence.
@@ -154,6 +175,22 @@ present, and countable, never alarming. If a texture ever draws the eye before
 a live tile does, it is too strong.
 
 Spend the boldness here. Everything else stays disciplined.
+
+> **Two of the four shipped.** `no stream endpoint` (diagonal hatch) and
+> `beyond the concurrency cap` (dot grid) are live.
+>
+> `outside your grants` is **not buildable as specified**. `GET /api/cameras`
+> filters at the query level — `Camera.department.in_(allowed)` — so cameras
+> outside a grant never reach the browser and the frontend cannot know they
+> exist. It needs the backend to return a hidden count, the way `/journey`
+> already returns `restricted_stops`. This is the single most demo-valuable
+> gap left in the console (`GOV-NFR-001`, RBAC visibly enforced).
+>
+> `live, cannot read plates` is **deliberately not** a tile texture. A camera
+> that is streaming should show its video; covering working footage with a
+> texture hides the one thing a video wall exists for. That state is carried
+> by the `AnprBadge` in the tile overlay instead, which renders both surveyed
+> outcomes.
 
 ## 4. Colour
 
@@ -314,15 +351,29 @@ strip.
 │ R. Patel   │                                                      │
 │ Traffic    │                                                      │
 ├────────────┴──────────────────────────────────────────────────────┤
-│ 24/30 live · 6 workers (2 queued) · 3 open · 5 depts · polled 2s  │
+│ 24/30 live · 6 workers · 3 open · 5 depts ·           polled 2s ago │
 └───────────────────────────────────────────────────────────────────┘
 ```
 
 The **status strip** carries what is true regardless of view: cameras live over
-total, workers running and queued against the cap, open alerts, the operator's
-grant scope, and time since the last poll. It makes every screenshot and every
-frame of the recording self-documenting, and it gives polling a quiet heartbeat
-so individual views do not need spinners.
+total, running analytics workers, open alerts, the operator's grant scope, and
+time since the last poll. It makes every screenshot and every frame of the
+recording self-documenting, and it gives polling a quiet heartbeat so
+individual views do not need spinners.
+
+Every figure is one the API actually reports. An earlier draft of this section
+showed `6 workers (2 queued)` **against the cap** — neither is available:
+`_handle_status` hardcodes `queue_position: None`, `/analytics/status` returns
+only started workers, and the concurrency caps are server-side config that is
+never sent to the client. A console whose whole thesis is making the limits of
+its own knowledge legible cannot open by displaying a number it invented. For
+the same reason the worker count renders as an em-rule, not `0`, when the
+status call fails: unknown is not none.
+
+The poll age reads `AlertsContext`'s existing 4s poll rather than running a
+second timer, and is only advanced on a *successful* poll — so when the
+backend goes away the age climbs and turns amber, instead of a frozen number
+reading as healthy.
 
 ### 6.2 Spacing scale
 
@@ -468,14 +519,22 @@ Three replacements, each a net reduction in code and an accessibility gain:
   so background scroll and screen-reader content are both sealed off. Focus
   trapping, Esc-to-close, and the backdrop come free and currently do not exist
   at all. Used by the create/edit camera and watchlist-entry modals.
-- **`<details>`/`<summary>`** for disclosure that currently needs state: the
-  unplaced-cameras panel in the Registry map and the per-user grant lists in
-  Admin. No JS.
-- **`<meter>`** for genuinely metered quantities: ANPR confidence per sighting,
-  worker slots used against the concurrency cap, and gap-analysis coverage.
+- **`<details>`/`<summary>`** for disclosure: the unplaced-cameras panel in the
+  Registry map, and the Admin department directory. No JS.
+  > The directory needed **restructuring**, not a swap: its expand/collapse was
+  > a second `<tr>` toggled by a button, and `<details>` cannot validly wrap
+  > table rows. It is now a list of `<details>` cards, and `expandedDepartments`
+  > state is gone entirely. Note that `display:flex` on a `<summary>` suppresses
+  > the native disclosure marker — it has to be redrawn by hand.
+- **`<meter>`** for genuinely metered quantities: per-stop plate-read confidence
+  in Journey, and the detector's decode backlog against its queue capacity.
   These are bounded ratios with a known maximum, which is exactly what `<meter>`
   is for, and it carries its value to assistive technology without an ARIA
   dance. Style it to the palette; the semantics are the point.
+  > An earlier draft also listed *gap-analysis coverage* and *worker slots
+  > against the cap*. Neither is meterable client-side: the gap-analysis report
+  > is a server-rendered iframe with no number in the React app, and the worker
+  > cap is never sent to the client (see §6.1).
 
 Where form fields are typed, give them `inputmode` (`email` on the sign-in
 field, `numeric` on coordinate and threshold inputs) so a tablet in the field
@@ -528,40 +587,64 @@ scopes; `inert` on the shell whenever a dialog is open.
   `prefers-color-scheme` guidance in `frontend-standards`: there is no light
   design to switch to.
 - No component library or CSS framework. The console's entire design layer is
-  ~380 lines of hand-written CSS; a framework would be larger than the thing it
-  replaces.
-- No routing changes, and no change to any data-fetching or state logic.
-  Markup changes are confined to five places: the shell (§6.1), the absence
-  grid (§3.2), the timeline connectors (§7), the certainty component (§7), and
-  the native-element swaps (§8).
+  ~760 lines of hand-written CSS across `style.css` and `auth.css` (up from
+  ~380 before this direction, roughly half of that growth being comments
+  recording *why* a rule is the way it is); a framework would be larger than
+  the thing it replaces.
+- No routing changes. Markup changes are confined to the shell (§6.1), the
+  absence grid (§3.2), the timeline connectors (§7), the certainty component
+  (§7), the native-element swaps (§8), and the Admin department directory
+  (§8). One deliberate exception to "no state logic changes": `AlertsContext`
+  gained a `lastPolledAt` timestamp, because the status strip's poll age has
+  to come from the real poll rather than a second timer invented to display it.
 - No new dependency except self-hosted font files.
 
 ## 13. Adoption
 
-Implementation is **not scheduled**. The RBAC branch should land first. When it
-is picked up, the order that front-loads the visible return is:
+All six steps are implemented on `feat/operator-console-redesign`, one commit
+per step, in this order. **Not merged to `main`.**
 
-1. **Tokens and type** — rewrite the `:root` block in
-   [`style.css`](frontend-v2/src/style.css) with the HSL ramp, the `rem` scale,
-   and the depth tokens; self-host the fonts. Touches no markup.
-2. **Certainty component** — replace
-   [`Badge.jsx`](frontend-v2/src/components/Badge.jsx) and resolve the amber
-   collision in §2. Contained; highest correctness value.
-3. **Native elements** — `<dialog>` + `inert` in
-   [`Modal.jsx`](frontend-v2/src/components/Modal.jsx), then `<details>` and
-   `<meter>` (§8). Net code reduction; independently testable.
-4. **Tables, forms, buttons, map** — token- and depth-driven, no structural
-   change.
-5. **Shell** — left rail and status strip (§6.1).
-6. **Absence grid and timeline connectors** (§3.2, §7) — the only genuinely new
-   markup, and the two items to cut first if time runs short.
+| # | Step | Commit |
+|---|---|---|
+| 1 | **Tokens and type** — HSL ramp, `rem` scale, depth tokens, self-hosted IBM Plex, favicon, per-view tab titles | `04052d0` |
+| 2 | **Certainty component** — replaces `Badge.jsx`, resolves §2's amber collision | `eb9a265` |
+| 3 | **Native elements** — `<dialog>` + `inert`, `<details>`, `<meter>` | `8a37eed` |
+| 3b | **Department directory** restructured to `<details>` cards | `0c68310` |
+| 4 | **Map** — dark tiles and Leaflet chrome (tables/forms/buttons landed in 1–2) | `c8c5a9b` |
+| 5 | **Shell** — left rail, full-bleed work area, status strip | `fb114fb` |
+| 6 | **Absence grid and timeline connectors** | `25bf7e5` |
 
-Steps 1–4 are a retheme and carry little regression risk. Steps 5–6 are a
-redesign and need a working demo re-verified afterward.
+Two fix commits sit between them: `1d77de1` (four bugs found clicking through
+the running app — a white-on-white CSV control that had never matched its own
+CSS rule, a Leaflet map mis-measuring itself inside the new `<dialog>`, a
+checkbox stretched by the text-input rule, and buttons with no `:disabled`
+styling at all) and `7f5c3d6` (light surfaces were getting a white top-inset
+highlight that is invisible on a near-white fill, so `.primary` alone read as
+flat).
 
-When any of this is implemented, record it here with a date, and record browser
-evidence separately under `artifacts/`. Until then this document describes an
-intention, and `PROJECT_STATE.md` remains the authority on what actually exists.
+Steps 1–4 were a retheme and carried little regression risk. Steps 5–6 changed
+layout and need the demo re-verified.
+
+**Still required before this is citable as checkpoint evidence:** redacted
+browser evidence under `artifacts/`, captured against the authenticated app —
+every section here was verified against static harnesses built from the real
+compiled CSS, because the implementing environment had no credentials.
+A teammate clean-clone review is also outstanding. `PROJECT_STATE.md` remains
+the authority on what exists.
+
+### Not done, and why
+
+| Item | Blocker |
+|---|---|
+| `withheld` certainty state (§3.1) | No per-field redaction signal in the API |
+| `outside your grants` tile (§3.2) | `GET /api/cameras` filters those rows out entirely |
+| Queued-worker count and cap (§6.1) | Not reported by `/analytics/status`; cap is server-side config |
+| Gap-analysis coverage `<meter>` (§8) | Server-rendered iframe; no client-side number |
+
+The first three all point at the same backend gap: **the API tells the console
+what it may see, but never how much it is not seeing.** Adding hidden-counts
+the way `/journey` already does for `restricted_stops` would unlock all three
+and is the highest-value remaining work in this direction (`GOV-NFR-001`).
 
 ## 14. Standards conformance
 
@@ -571,10 +654,10 @@ This document follows the `frontend-standards` skill except where noted:
 |---|---|
 | HSL over hex/RGB | Followed — §4, neutral ramp generated from two variables |
 | 4-colour rotation formula | **Partial, deliberate.** Applied to the neutral ramp; not to the urgency hues, because red-means-danger is a convention a formula would break. §4 states the reasoning and notes where rotation and semantics happen to agree. |
-| Dual-shadow depth | Followed on interactive surfaces (§6.3), with alphas adapted for a dark ground. Content surfaces stay flat by design. |
+| Dual-shadow depth | Followed on interactive surfaces (§6.3), with alphas adapted for a dark ground. Content surfaces stay flat by design. In implementation this needed a second token, `--depth-1-light`: the skill's inset *white* top highlight is invisible on a near-white fill, so light surfaces take a dark **bottom** inset instead — same "light from above" cue, opposite end of the lightness ramp. |
 | `rem` on a 4px baseline | Followed — §5.2, §6.2 |
 | Optical button padding | Followed — §6.2 |
 | Conventions over novelty | **Partial, deliberate.** The certainty textures are novel, so every one of them is paired with a plain word (§3.1) and none requires a legend. The novelty is a second, faster channel over a conventional one — not a replacement for it. `withheld` has no convention to use because no comparable product shows redaction at all. |
 | Shortest path to the goal | Followed — §6.1 puts grant scope, alert count, and system health permanently on screen rather than behind navigation |
-| Native HTML over JS | Followed — §8 |
+| Native HTML over JS | Followed — §8. `<dialog>` removed a hand-rolled backdrop and added focus trapping the old version never had; `<details>` deleted the `expandedDepartments` state outright. |
 | `prefers-color-scheme` dark mode | **Not applicable, deliberate.** Single dark theme; see §12. |

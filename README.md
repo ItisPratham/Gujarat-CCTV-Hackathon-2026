@@ -22,10 +22,11 @@ Read these files in order before starting work:
 2. [docs/requirements.md](docs/requirements.md) - authoritative requirement ledger and traceability matrix.
 3. [docs/approach.md](docs/approach.md) - recommended execution plan for a three-person team.
 4. [docs/architecture.md](docs/architecture.md) - accepted Phase 1 system shape and data flow.
-5. [docs/checkpoints.md](docs/checkpoints.md) - dated milestones and exit criteria.
-6. [docs/context-management.md](docs/context-management.md) - cross-machine and cross-LLM collaboration protocol.
-7. [docs/sandbox-access.md](docs/sandbox-access.md) - redacted local sandbox access checks, limits, and safe diagnostic commands.
-8. [AGENTS.md](AGENTS.md) - operating rules for coding agents.
+5. [DESIGN.md](DESIGN.md) - operator console visual direction, tokens, and component rules; implemented on `feat/operator-console-redesign`, not merged to `main`.
+6. [docs/checkpoints.md](docs/checkpoints.md) - dated milestones and exit criteria.
+7. [docs/context-management.md](docs/context-management.md) - cross-machine and cross-LLM collaboration protocol.
+8. [docs/sandbox-access.md](docs/sandbox-access.md) - redacted local sandbox access checks, limits, and safe diagnostic commands.
+9. [AGENTS.md](AGENTS.md) - operating rules for coding agents.
 
 ## Current state
 

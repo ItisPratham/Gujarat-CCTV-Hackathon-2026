@@ -1,38 +1,42 @@
-import { Fragment, useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 
 import { api } from "../../api.js";
 import { useToast } from "../../components/Toast.jsx";
 import { isSuperAdmin, useAuth } from "../../context/AuthContext.jsx";
 import { useDepartments } from "../../context/DepartmentsContext.jsx";
+import { usePageTitle } from "../../hooks/usePageTitle.js";
 
 function title(value) {
   return value.replaceAll("_", " ");
 }
 
+const AUDIT_PAGE_SIZE = 25;
+
 export default function AdminView() {
+  usePageTitle("Access admin");
   const { user } = useAuth();
   const { departments, refresh: refreshDepartments } = useDepartments();
   const superAdmin = isSuperAdmin(user);
   const showToast = useToast();
   const [requests, setRequests] = useState([]);
   const [users, setUsers] = useState([]);
-  const [events, setEvents] = useState([]);
+  const [audit, setAudit] = useState({ total: 0, events: [] });
+  const [auditOffset, setAuditOffset] = useState(0);
   const [clearances, setClearances] = useState({});
   const [newDepartment, setNewDepartment] = useState("");
   const [newGrants, setNewGrants] = useState({});
-  const [expandedDepartments, setExpandedDepartments] = useState({});
   const [busy, setBusy] = useState(false);
 
   const load = useCallback(async () => {
-    const [requestRows, userRows, eventRows] = await Promise.all([
+    const [requestRows, userRows, auditPage] = await Promise.all([
       api("/admin/registration-requests?request_status=pending"),
       api("/admin/users"),
-      api("/admin/audit-events?limit=40"),
+      api(`/admin/audit-events?limit=${AUDIT_PAGE_SIZE}&offset=${auditOffset}`),
     ]);
     setRequests(requestRows);
     setUsers(userRows);
-    setEvents(eventRows);
-  }, []);
+    setAudit(auditPage);
+  }, [auditOffset]);
 
   useEffect(() => {
     load().catch((error) => showToast("Admin data failed: " + error.message));
@@ -97,7 +101,12 @@ export default function AdminView() {
   }
 
   function addGrant(account, draft) {
-    if (!draft?.department) return;
+    // Never silently no-op: if the draft somehow has no department the
+    // operator gets told, rather than clicking a button that does nothing.
+    if (!draft?.department) {
+      showToast("Pick a department to grant first.");
+      return;
+    }
     setGrant(account, draft.department, draft.clearance ?? "viewer");
   }
 
@@ -121,10 +130,6 @@ export default function AdminView() {
       setNewDepartment("");
       await refreshDepartments();
     }, `Created ${name}`);
-  }
-
-  function toggleDepartment(name) {
-    setExpandedDepartments((current) => ({ ...current, [name]: !current[name] }));
   }
 
   return (
@@ -181,53 +186,41 @@ export default function AdminView() {
       {superAdmin && (
         <>
           <h3>Departments</h3>
-          <div className="table-scroll"><table className="department-directory">
-            <thead><tr><th>Department</th><th>Admins</th><th>Users</th><th /></tr></thead>
-            <tbody>{departments.map((department) => {
+          <div className="department-list">
+            {departments.map((department) => {
               const members = users.filter((account) => account.home_department === department.name);
               const admins = members.filter((account) => account.role === "department_admin");
               const departmentUsers = members.filter((account) => account.role === "department_user");
-              const expanded = expandedDepartments[department.name];
               return (
-                <Fragment key={department.name}>
-                  <tr>
-                    <td><strong>{department.name}</strong></td>
-                    <td>{admins.length}</td>
-                    <td>{departmentUsers.length}</td>
-                    <td className="row-actions">
-                      <button
-                        className="link-btn"
-                        aria-expanded={Boolean(expanded)}
-                        onClick={() => toggleDepartment(department.name)}
-                      >{expanded ? "Hide" : "View"}</button>
-                    </td>
-                  </tr>
-                  {expanded && (
-                    <tr className="department-members">
-                      <td colSpan="4">
-                        {members.length === 0 ? <span className="hint">No approved members yet.</span> : (
-                          <table className="department-members-table">
-                            <thead><tr><th>Name</th><th>Role</th><th>Home clearance</th><th>Status</th></tr></thead>
-                            <tbody>{members.map((account) => {
-                              const homeGrant = account.grants.find((grant) => grant.is_home);
-                              return (
-                                <tr key={account.id}>
-                                  <td><strong>{account.full_name}</strong><br /><small>{account.email}</small></td>
-                                  <td>{title(account.role)}</td>
-                                  <td>{homeGrant?.clearance ?? "—"}</td>
-                                  <td><span className={`badge ${account.status === "active" ? "badge-ok" : "badge-bad"}`}>{account.status}</span></td>
-                                </tr>
-                              );
-                            })}</tbody>
-                          </table>
-                        )}
-                      </td>
-                    </tr>
+                <details className="department-card" key={department.name}>
+                  <summary>
+                    <strong>{department.name}</strong>
+                    <span className="department-card-counts">
+                      {admins.length} admin{admins.length === 1 ? "" : "s"} · {departmentUsers.length} user{departmentUsers.length === 1 ? "" : "s"}
+                    </span>
+                  </summary>
+                  {members.length === 0 ? (
+                    <p className="hint">No approved members yet.</p>
+                  ) : (
+                    <table className="department-members-table">
+                      <thead><tr><th>Name</th><th>Role</th><th>Home clearance</th><th>Status</th></tr></thead>
+                      <tbody>{members.map((account) => {
+                        const homeGrant = account.grants.find((grant) => grant.is_home);
+                        return (
+                          <tr key={account.id}>
+                            <td><strong>{account.full_name}</strong><br /><small>{account.email}</small></td>
+                            <td>{title(account.role)}</td>
+                            <td>{homeGrant?.clearance ?? "—"}</td>
+                            <td><span className={`badge ${account.status === "active" ? "badge-ok" : "badge-bad"}`}>{account.status}</span></td>
+                          </tr>
+                        );
+                      })}</tbody>
+                    </table>
                   )}
-                </Fragment>
+                </details>
               );
-            })}</tbody>
-          </table></div>
+            })}
+          </div>
         </>
       )}
 
@@ -235,42 +228,119 @@ export default function AdminView() {
       <div className="admin-user-list">
         {users.map((account) => {
           const available = departments.filter((department) => !account.grants.some((grant) => grant.department === department.name));
-          const draft = newGrants[account.id] ?? { department: available[0]?.name ?? "", clearance: "viewer" };
+          // Merged over the defaults, not substituted for them. Previously
+          // `newGrants[account.id] ?? {defaults}` meant that touching the
+          // *clearance* dropdown first stored {clearance} with no department
+          // key -- the department <select> then had value={undefined}, went
+          // uncontrolled, and still *looked* like the first option was
+          // chosen while the state said otherwise. Add grant then read an
+          // undefined department and returned silently. That was the
+          // "Add grant doesn't work" bug: it depended on which dropdown you
+          // touched first.
+          const draft = { department: available[0]?.name ?? "", clearance: "viewer", ...newGrants[account.id] };
           return (
-            <article className="admin-user-card" key={account.id}>
-              <div className="admin-user-title">
-                <div><strong>{account.full_name}</strong> <span className="badge badge-muted">{title(account.role)}</span><br /><small>{account.email}</small></div>
-                <button
-                  className="secondary" disabled={busy || account.id === user.id}
-                  onClick={() => perform(
-                    () => api(`/admin/users/${account.id}/status`, {
-                      method: "PUT", headers: { "Content-Type": "application/json" },
-                      body: JSON.stringify({ status: account.status === "active" ? "disabled" : "active" }),
-                    }),
-                    `${account.full_name} is now ${account.status === "active" ? "disabled" : "active"}`,
-                  )}
-                >{account.status === "active" ? "Disable" : "Enable"}</button>
-              </div>
-              <div className="grant-list">
-                {account.grants.map((grant) => (
-                  <div className="grant-row" key={grant.department}>
-                    <span>{grant.department}{grant.is_home && <small> · home</small>}</span>
-                    <select value={grant.clearance} disabled={busy} onChange={(event) => setGrant(account, grant.department, event.target.value)}>
-                      <option value="viewer">viewer</option><option value="operator">operator</option>
-                    </select>
-                    {superAdmin && !grant.is_home && <button className="link-btn danger" onClick={() => revokeGrant(account, grant.department)}>Revoke</button>}
+            <article
+              className={`admin-user-card${account.status === "active" ? "" : " admin-user-card-off"}`}
+              key={account.id}
+            >
+              {/* Identity band. Role sits in the label face rather than a
+                  grey pill: it's the most consequential thing about an
+                  account, and colour isn't available to mark it (colour is
+                  reserved for urgency -- DESIGN.md §4). */}
+              <header className="admin-user-title">
+                <div className="admin-user-ident">
+                  <strong>{account.full_name}</strong>
+                  <span className="admin-user-role">{title(account.role)}</span>
+                  <small>{account.email}</small>
+                </div>
+                <div className="admin-user-state">
+                  {/* Status was previously only inferable from the button's
+                      label, so a disabled account looked identical to an
+                      active one when scanning the list. Stated outright, and
+                      matching how the department directory already shows it. */}
+                  {account.status !== "active" && <span className="badge badge-bad">disabled</span>}
+                  <button
+                    className="secondary" disabled={busy || account.id === user.id}
+                    title={account.id === user.id ? "You cannot change your own account status" : undefined}
+                    onClick={() => perform(
+                      () => api(`/admin/users/${account.id}/status`, {
+                        method: "PUT", headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({ status: account.status === "active" ? "disabled" : "active" }),
+                      }),
+                      `${account.full_name} is now ${account.status === "active" ? "disabled" : "active"}`,
+                    )}
+                  >{account.status === "active" ? "Disable" : "Enable"}</button>
+                </div>
+              </header>
+
+              <div className="grant-block">
+                <h4 className="grant-heading">Department access</h4>
+                {account.grants.length === 0 ? (
+                  /* A super admin holds no per-department grants -- their
+                     access is global -- so this rendered as an empty gap
+                     that read like a control which had failed to load. */
+                  <p className="hint grant-empty">
+                    {account.role === "super_admin"
+                      ? "Global — every department, by role."
+                      : "None yet."}
+                  </p>
+                ) : (
+                  <div className="grant-list">
+                    {account.grants.map((grant) => (
+                      /* display:contents on the row, so every cell joins the
+                         one grid on .grant-list and the clearance selects line
+                         up down the card. Each row was its own flex container
+                         before, so the selects landed wherever the department
+                         name happened to end. */
+                      <div className="grant-row" key={grant.department}>
+                        <span className="grant-dept">
+                          {grant.department}
+                          {grant.is_home && <span className="grant-home">home</span>}
+                        </span>
+                        <select
+                          aria-label={`${grant.department} clearance`}
+                          value={grant.clearance} disabled={busy}
+                          onChange={(event) => setGrant(account, grant.department, event.target.value)}
+                        >
+                          <option value="viewer">viewer</option><option value="operator">operator</option>
+                        </select>
+                        {superAdmin && !grant.is_home ? (
+                          <button className="link-btn danger" disabled={busy} onClick={() => revokeGrant(account, grant.department)}>
+                            Revoke
+                          </button>
+                        ) : (
+                          /* Holds the column open so a home grant's select
+                             stays aligned with the revocable ones above it. */
+                          <span aria-hidden="true" />
+                        )}
+                      </div>
+                    ))}
                   </div>
-                ))}
+                )}
               </div>
+
               {superAdmin && available.length > 0 && account.role !== "super_admin" && (
                 <div className="grant-add">
-                  <select value={draft.department} onChange={(event) => setGrantDraft(account.id, "department", event.target.value)}>
-                    {available.map((department) => <option key={department.name}>{department.name}</option>)}
-                  </select>
-                  <select value={draft.clearance} onChange={(event) => setGrantDraft(account.id, "clearance", event.target.value)}>
-                    <option value="viewer">viewer</option><option value="operator">operator</option>
-                  </select>
-                  <button className="secondary" disabled={busy} onClick={() => addGrant(account, draft)}>Add grant</button>
+                  <h4 className="grant-heading">Grant another department</h4>
+                  <div className="grant-add-controls">
+                    <select
+                      aria-label="Department to grant"
+                      value={draft.department}
+                      onChange={(event) => setGrantDraft(account.id, "department", event.target.value)}
+                    >
+                      {available.map((department) => (
+                        <option key={department.name} value={department.name}>{department.name}</option>
+                      ))}
+                    </select>
+                    <select
+                      aria-label="Clearance to grant"
+                      value={draft.clearance}
+                      onChange={(event) => setGrantDraft(account.id, "clearance", event.target.value)}
+                    >
+                      <option value="viewer">viewer</option><option value="operator">operator</option>
+                    </select>
+                    <button className="secondary" disabled={busy} onClick={() => addGrant(account, draft)}>Add grant</button>
+                  </div>
                 </div>
               )}
             </article>
@@ -278,16 +348,38 @@ export default function AdminView() {
         })}
       </div>
 
-      <h3>Recent access audit</h3>
+      <h3>Access audit</h3>
+      <p className="hint">
+        {superAdmin
+          ? "Every recorded action, newest first."
+          : `Actions in ${user.home_department}, plus your own — including any that carry no department, such as sign-ins.`}
+      </p>
       <div className="table-scroll"><table>
         <thead><tr><th>Time</th><th>Actor</th><th>Action</th><th>Department</th><th>Result</th></tr></thead>
-        <tbody>{events.map((event) => (
+        <tbody>{audit.events.map((event) => (
           <tr key={event.id}>
             <td>{new Date(event.occurred_at).toLocaleString()}</td><td>{event.actor_email ?? "system"}</td>
-            <td>{event.action}</td><td>{event.department ?? "—"}</td><td>{event.result}</td>
+            <td>{event.action}</td><td>{event.department ?? "—"}</td>
+            <td><span className={`badge ${event.result === "success" ? "badge-ok" : "badge-bad"}`}>{event.result}</span></td>
           </tr>
         ))}</tbody>
       </table></div>
+      {audit.events.length === 0 && <p className="hint">No audit events recorded yet.</p>}
+      {audit.total > AUDIT_PAGE_SIZE && (
+        <div className="audit-pager">
+          <button
+            className="secondary" disabled={auditOffset === 0}
+            onClick={() => setAuditOffset((current) => Math.max(0, current - AUDIT_PAGE_SIZE))}
+          >Newer</button>
+          <span className="hint">
+            {auditOffset + 1}–{Math.min(auditOffset + AUDIT_PAGE_SIZE, audit.total)} of {audit.total}
+          </span>
+          <button
+            className="secondary" disabled={auditOffset + AUDIT_PAGE_SIZE >= audit.total}
+            onClick={() => setAuditOffset((current) => current + AUDIT_PAGE_SIZE)}
+          >Older</button>
+        </div>
+      )}
     </section>
   );
 }

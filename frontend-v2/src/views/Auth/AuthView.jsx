@@ -2,16 +2,24 @@ import { useEffect, useState } from "react";
 
 import { api } from "../../api.js";
 import { useAuth } from "../../context/AuthContext.jsx";
+import { usePageTitle } from "../../hooks/usePageTitle.js";
+
+// Mirrors the server's own rule (auth_schemas.py's RegistrationRequestIn:
+// `min_length=10`). One constant so the input's validation and the hint that
+// explains it can't drift apart -- the backend stays the enforcement point.
+const PASSWORD_MIN_LENGTH = 10;
 
 export default function AuthView() {
   const { login } = useAuth();
   const [mode, setMode] = useState("login");
+  usePageTitle(mode === "login" ? "Sign in" : "Request access");
   const [departments, setDepartments] = useState([]);
   const [form, setForm] = useState({
     full_name: "", email: "", password: "", requested_department: "", requested_role: "department_user",
   });
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
 
   useEffect(() => {
     if (mode !== "register") return;
@@ -76,12 +84,35 @@ export default function AuthView() {
           </div>
           <div className="field">
             <label>Password</label>
-            <input
-              required type="password" minLength={mode === "register" ? 10 : undefined}
-              autoComplete={mode === "login" ? "current-password" : "new-password"}
-              value={form.password} onChange={(e) => set("password", e.target.value)}
-            />
-            {mode === "register" && <div className="hint">Minimum 10 characters.</div>}
+            <div className="password-field">
+              <input
+                required type={showPassword ? "text" : "password"}
+                minLength={mode === "register" ? PASSWORD_MIN_LENGTH : undefined}
+                autoComplete={mode === "login" ? "current-password" : "new-password"}
+                value={form.password} onChange={(e) => set("password", e.target.value)}
+              />
+              <button
+                type="button"
+                className="link-btn password-toggle"
+                onClick={() => setShowPassword((current) => !current)}
+                aria-label={showPassword ? "Hide password" : "Show password"}
+              >
+                {showPassword ? "Hide" : "Show"}
+              </button>
+            </div>
+            {/* Shown only once there is something to judge and it falls
+                short: silent on an untouched field, silent again as soon as
+                the rule is met. Keying this on `mode` alone left it on
+                screen permanently; keying it on length alone still greeted
+                an empty form with a complaint about input nobody had
+                entered yet. */}
+            {mode === "register" && form.password.length > 0
+              && form.password.length < PASSWORD_MIN_LENGTH && (
+              <div className="hint hint-warn">
+                {PASSWORD_MIN_LENGTH - form.password.length} more character
+                {PASSWORD_MIN_LENGTH - form.password.length === 1 ? "" : "s"} needed.
+              </div>
+            )}
           </div>
           {mode === "register" && (
             <>

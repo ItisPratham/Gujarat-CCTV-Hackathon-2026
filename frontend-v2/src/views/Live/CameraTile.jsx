@@ -28,8 +28,8 @@ export default function CameraTile({ camera, active, focused, paused, onFocus, o
 
   if (!camera.stream_available) {
     return (
-      <div ref={visRef} className={`camera-tile camera-tile-empty${focused ? " focused" : ""}`}>
-        <div className="camera-tile-placeholder">no stream URL</div>
+      <div ref={visRef} className={`camera-tile camera-tile-empty camera-tile-nostream${focused ? " focused" : ""}`}>
+        <div className="camera-tile-placeholder">no stream endpoint</div>
         <div className="camera-tile-overlay">
           <span className="camera-tile-name">{camera.name}</span>
           <LiveBadge value={camera.is_live} />
@@ -50,7 +50,7 @@ export default function CameraTile({ camera, active, focused, paused, onFocus, o
           {stalled && <div className="tile-reconnecting">reconnecting…</div>}
         </>
       ) : (
-        <div className="camera-tile-placeholder">
+        <div className="camera-tile-placeholder camera-tile-capped">
           {/* Distinguishes the two reasons a tile isn't playing. "Paused"
               is a deliberate choice made on this tile's behalf so the
               focused camera gets the connection budget; "waiting for a
@@ -62,12 +62,14 @@ export default function CameraTile({ camera, active, focused, paused, onFocus, o
       <div className="camera-tile-overlay">
         <span className="camera-tile-name">{camera.name}</span>
         <LiveBadge value={camera.is_live} />
-        {camera.anpr_viable === false && (
-          <span className="badge badge-bad" title="This camera cannot read plates">
-            no plate reading
-          </span>
+        {/* Both surveyed outcomes render -- an operator relying on this feed
+            for plate reads needs "not viable" as plainly as "viable". An
+            un-surveyed camera stays silent here; the tile overlay isn't the
+            place to raise "not surveyed" for every un-surveyed camera on
+            the wall. */}
+        {camera.anpr_viable !== null && camera.anpr_viable !== undefined && (
+          <AnprBadge value={camera.anpr_viable} />
         )}
-        {camera.anpr_viable === true && <AnprBadge value={camera.anpr_viable} />}
       </div>
     </div>
   );

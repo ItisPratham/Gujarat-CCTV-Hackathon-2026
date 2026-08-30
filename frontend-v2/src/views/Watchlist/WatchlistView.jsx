@@ -4,6 +4,7 @@ import { Link } from "react-router-dom";
 import { api } from "../../api.js";
 import { useToast } from "../../components/Toast.jsx";
 import { isSuperAdmin, useAuth } from "../../context/AuthContext.jsx";
+import { usePageTitle } from "../../hooks/usePageTitle.js";
 import WatchlistEntryModal from "./WatchlistEntryModal.jsx";
 
 function severityBadge(sev) {
@@ -12,6 +13,7 @@ function severityBadge(sev) {
 }
 
 export default function WatchlistView() {
+  usePageTitle("Watchlist");
   const { user } = useAuth();
   const canManage = isSuperAdmin(user);
   const [entries, setEntries] = useState([]);
@@ -66,13 +68,7 @@ export default function WatchlistView() {
         <div className="spacer" />
         {canManage && (
           <>
-            <label
-              className="secondary"
-              style={{
-                display: "inline-flex", alignItems: "center", gap: 6, border: "1px solid var(--border)",
-                padding: "6px 12px", borderRadius: 6, cursor: "pointer", fontSize: 13, background: "white",
-              }}
-            >
+            <label className="secondary" style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
               Bulk import CSV
               <input type="file" accept=".csv" style={{ display: "none" }} onChange={handleBulkImport} />
             </label>
