@@ -61,3 +61,16 @@ export function hlsProxyUrl(camera, viewer = "default") {
     ? `${MEDIA_ORIGIN}${API}/hls/${camera.camera_id}/${viewer}/index.m3u8`
     : null;
 }
+
+// Same cross-origin-in-dev reasoning as hlsProxyUrl -- a plain <video src>
+// or <img src> is a browser-issued subresource fetch, not a fetch() call,
+// so api()'s credentials option never applies to it. The session cookie
+// still rides along because localhost:5173 and localhost:8000 are same-site
+// (SameSite only cares about the registrable domain, not the port).
+export function recordingMediaUrl(recordingId) {
+  return `${MEDIA_ORIGIN}${API}/investigate/recordings/${recordingId}/media`;
+}
+
+export function trackThumbUrl(runId, trackRef) {
+  return `${MEDIA_ORIGIN}${API}/investigate/runs/${runId}/tracks/${trackRef}/thumb`;
+}

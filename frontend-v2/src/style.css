@@ -666,3 +666,40 @@ meter { color-scheme: dark; }
 .recent-sightings li:last-child { border-bottom: none; }
 .recent-sightings a { color: var(--accent); text-decoration: none; font-weight: 600; }
 .recent-sightings a:hover { text-decoration: underline; }
+
+/* Investigate */
+.track-thumb { width: 64px; height: 40px; object-fit: cover; border-radius: 4px; border: 1px solid var(--border); }
+
+.results-grid {
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 14px; margin-top: 10px;
+}
+.result-card {
+  display: flex; gap: 12px; background: var(--surface-1); border: 1px solid var(--border);
+  border-radius: 8px; padding: 10px;
+}
+.result-card-thumb { width: 100px; height: 64px; object-fit: cover; border-radius: 6px; flex-shrink: 0; }
+.result-card-thumb-empty {
+  display: flex; align-items: center; justify-content: center; background: var(--ink-700);
+  color: var(--muted); font-size: 11px; text-align: center;
+}
+.result-card-body { min-width: 0; flex: 1; }
+.result-card-body a { font-weight: 600; text-decoration: none; color: var(--text); font-family: var(--font-display); }
+.result-card-body a:hover { color: var(--accent); }
+.result-card-chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+/* A chip is a certainty mark made clickable -- the link itself carries no
+   colour (colour is urgency-only, DESIGN.md §4), so it's a plain surface
+   and the CertaintyMark inside does all the signalling. */
+.result-chip {
+  display: inline-flex; text-decoration: none; color: inherit; background: var(--ink-700);
+  border: 1px solid var(--border); border-radius: 6px; padding: 4px 8px; font-size: 12px;
+}
+.result-chip:hover { background: var(--ink-600); }
+
+/* Track overlay player -- the app's first non-HLS video. No fixed aspect
+   ratio box: the video sizes to its own natural dimensions and the canvas
+   just matches its rendered box, so there's no letterboxing to reconcile
+   when scaling normalised box coordinates. */
+.track-overlay-player { margin-top: 20px; }
+.track-overlay-frame { position: relative; display: inline-block; max-width: 100%; }
+.track-overlay-frame video { display: block; max-width: 100%; max-height: 70vh; background: var(--ink-900); border-radius: var(--radius-video); }
+.track-overlay-frame canvas { position: absolute; top: 0; left: 0; pointer-events: none; }

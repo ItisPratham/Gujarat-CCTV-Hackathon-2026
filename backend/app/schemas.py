@@ -9,6 +9,7 @@ from app.models.camera import (
     OWNERSHIPS,
     TRANSPORTS,
 )
+from app.models.recording import INGEST_KINDS
 from app.models.watchlist import SEVERITIES
 
 
@@ -387,3 +388,226 @@ class AnalyticsCountOut(BaseModel):
     unique_tracks: int
     peak_concurrent: int
     created_at: datetime
+
+
+# --------------------------------------------------------------------------
+# Investigate: offline recordings, ingest runs, tracks, subjects
+# --------------------------------------------------------------------------
+
+class RecordingOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    original_filename: str
+    content_sha256: str
+    content_type: str | None
+    size_bytes: int
+    duration_seconds: float | None
+    fps_num: int | None
+    fps_den: int | None
+    frame_count: int | None
+    width: int | None
+    height: int | None
+    department: str
+    camera_id: str | None
+    location_text: str | None
+    recorded_at: datetime | None
+    status: str
+    reject_reason: str | None
+    uploaded_by: int | None
+    created_at: datetime
+
+
+class RecordingUploadFields(BaseModel):
+    """Multipart form fields alongside the file. Not the file itself --
+    FastAPI takes that as a separate `UploadFile` parameter."""
+
+    department: str
+    camera_id: str | None = None
+    location_text: str | None = None
+    recorded_at: datetime | None = None
+
+    def validate_choices(self) -> list[str]:
+        errors = []
+        if not self.department.strip():
+            errors.append("department must not be blank")
+        return errors
+
+
+class IngestRunCreate(BaseModel):
+    kind: str = Field(description=f"One of {INGEST_KINDS}")
+    model: str | None = None
+    imgsz: int | None = None
+
+    def validate_choices(self) -> list[str]:
+        errors = []
+        if self.kind not in INGEST_KINDS:
+            errors.append(f"kind must be one of {INGEST_KINDS}")
+        return errors
+
+
+class IngestRunOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    recording_id: int
+    kind: str
+    model: str
+    tracker_config: str
+    imgsz: int
+    frame_stride: int
+    effective_tracker_settings: dict | None
+    status: str
+    progress_pct: float
+    frames_processed: int
+    frames_expected: int | None
+    track_count: int
+    chunk_count_expected: int | None
+    chunk_count_received: int
+    error: str | None
+    started_at: datetime | None
+    finished_at: datetime | None
+    created_at: datetime
+    # Not a DB column -- computed by the router from the same queue the
+    # supervisor tick uses, so "queued behind the concurrency cap" is
+    # distinguishable from "broken", the same reasoning as the live
+    # analytics status endpoint's `queue_position`.
+    queue_position: int | None = None
+
+
+class TrackOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    run_id: int
+    track_ref: int
+    recording_id: int
+    kind: str
+    occurrence_index: int
+    first_frame: int
+    last_frame: int
+    first_ms: int
+    last_ms: int
+    frame_count: int
+    best_conf: float
+    thumb_path: str | None
+    plate_confirmed: str | None
+    plate_tentative: str | None
+    plate_confidence: float | None
+    plate_votes: int | None
+    embedding_model: str | None
+    subject_id: int | None
+    link_method: str | None
+    link_score: float | None
+    created_at: datetime
+
+
+class TrackBoxesOut(BaseModel):
+    """The fixed-rate bbox timeline, served separately from TrackOut so a
+    results list never drags a track's full timeline along with it (see
+    Track.boxes's `deferred()` in the model)."""
+
+    t0_ms: int
+    dt_ms: int
+    w: int
+    h: int
+    b: list[list[int]]
+
+
+class IngestChunkTrack(BaseModel):
+    """One finalised track, as reported by the ingest worker. A track is
+    only ever sent once it has been absent longer than the run's effective
+    track_buffer -- i.e. it is truly final and will not be revised."""
+
+    track_ref: int
+    kind: str
+    first_frame: int
+    last_frame: int
+    first_ms: int
+    last_ms: int
+    frame_count: int
+    best_conf: float
+    boxes: TrackBoxesOut
+    thumb_path: str | None = None
+    plate_confirmed: str | None = None
+    plate_tentative: str | None = None
+    plate_confidence: float | None = None
+    plate_votes: int | None = None
+
+
+class IngestChunkPayload(BaseModel):
+    """POSTed by the worker, worker-token only. `seq` is a monotonic
+    per-run counter the worker also uses as its disk-spool filename, making
+    a replayed chunk (after a network hiccup) an idempotent no-op rather
+    than duplicate rows."""
+
+    seq: int
+    tracks: list[IngestChunkTrack]
+
+
+class IngestHeartbeatPayload(BaseModel):
+    """Sent periodically even when no track has finalised yet -- a quiet
+    stretch of video with nothing to flush must not look identical to a
+    hung worker to the stall reaper."""
+
+    frames_processed: int
+    frames_expected: int | None = None
+    track_count: int = 0
+
+
+class IngestCompletePayload(BaseModel):
+    frames_processed: int
+    track_count: int
+    chunk_count: int
+    error: str | None = None
+
+
+class PlateSearchQuery(BaseModel):
+    plate: str
+    fuzzy: bool = True
+    limit: int = 50
+
+    def validate_choices(self) -> list[str]:
+        errors = []
+        if not self.plate.strip():
+            errors.append("plate must not be blank")
+        if not (1 <= self.limit <= 500):
+            errors.append("limit must be between 1 and 500")
+        return errors
+
+
+class PlateSearchHit(BaseModel):
+    track: TrackOut
+    recording: RecordingOut
+    matched_plate: str
+    match_kind: str  # "exact" | "fuzzy"
+
+
+class SubjectCreate(BaseModel):
+    kind: str = Field(description=f"One of {INGEST_KINDS}")
+    label: str
+    plate: str | None = None
+    notes: str | None = None
+
+    def validate_choices(self) -> list[str]:
+        errors = []
+        if self.kind not in INGEST_KINDS:
+            errors.append(f"kind must be one of {INGEST_KINDS}")
+        if not self.label.strip():
+            errors.append("label must not be blank")
+        return errors
+
+
+class SubjectOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    kind: str
+    label: str
+    plate: str | None
+    notes: str | None
+    created_by: int | None
+    created_at: datetime
+
+
+class TrackLinkRequest(BaseModel):
+    subject_id: int

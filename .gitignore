@@ -47,6 +47,18 @@ backend/survey/*.png
 # Analytics worker runtime logs (operational output, not source)
 multi-object-tracking/worker_logs/
 
+# Uploaded/normalised recordings and their derived thumbnails (Investigate)
+# -- real CCTV footage and vehicle crops, same reasoning as the survey
+# stills above. Only backend/recordings/<sha256>/... paths ever get
+# written here; the DB (recordings.normalised_path, tracks.thumb_path)
+# holds the references, never the bytes -- see the note below.
+backend/recordings/
+
+# Locally generated test fixtures for Investigate (built on demand by
+# backend/scripts/make_test_fixture.py from a real survey still -- not
+# checked in for the same reason).
+/.fixtures/
+
 # IDE and OS
 .DS_Store
 .idea/

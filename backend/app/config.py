@@ -57,6 +57,16 @@ class Settings(BaseSettings):
     # observations/counts. This is separate from human browser sessions.
     worker_api_token: str | None = None
 
+    # Investigate: offline recordings uploaded for forensic search.
+    recordings_dir: str = "recordings"
+    max_upload_mb: int = 2048
+    # Shared cap for ingest_runs in "running" state -- separate from the live
+    # analytics caps above, so a long offline ingest cannot starve live ANPR,
+    # and vice versa. One at a time by default: this backend has one GPU.
+    max_concurrent_ingest_workers: int = 1
+    ingest_heartbeat_stale_seconds: float = 90.0
+    ffmpeg_normalise_timeout_seconds: float = 1800.0
+
 
 @lru_cache
 def get_settings() -> Settings:

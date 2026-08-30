@@ -21,10 +21,29 @@ CCTV footage rather than on clean benchmark images:
 """
 
 import os
+import platform
 import re
 from collections import defaultdict
 
 import numpy as np
+
+
+def _resolve_onnx_providers(device):
+    """Provider priority list for the plate detector, by actual hardware.
+
+    Found via `investigate` planning: this used to be `device == "cuda"
+    else CPUExecutionProvider only`, and separately `build_reader` mapped
+    ANY non-"cpu" device (including "mps") to "cuda" -- so on Apple Silicon
+    the plate reader was told it was on CUDA, requested a provider that does
+    not exist here, and silently fell back to CPU at the ~90ms/crop this
+    module already warns about. CoreMLExecutionProvider was never in the
+    list despite onnxruntime having it available.
+    """
+    if device == "cuda":
+        return ["CUDAExecutionProvider", "CPUExecutionProvider"]
+    if platform.system() == "Darwin":
+        return ["CoreMLExecutionProvider", "CPUExecutionProvider"]
+    return ["CPUExecutionProvider"]
 
 
 def enable_onnx_cuda():
@@ -122,6 +141,14 @@ class PlateVote:
 
     __slots__ = ("reads", "best_width")
 
+    # A live track eventually leaves frame; an offline ingest run can watch
+    # one parked vehicle for the whole recording, re-reading it every `every`
+    # frames forever. consensus()/confirmed() are O(len(reads)) and called
+    # every frame per track, so an unbounded list is a real cost on a long
+    # file. Capped by evicting the lowest-confidence read, which is the one
+    # least likely to change consensus() anyway.
+    MAX_READS = 20
+
     def __init__(self):
         self.reads = []          # (text, confidence, plate_width, edits)
         self.best_width = 0
@@ -140,6 +167,8 @@ class PlateVote:
         self.reads.append((repaired or raw, confidence, width,
                            edits if repaired else 99))
         self.best_width = max(self.best_width, width)
+        if len(self.reads) > self.MAX_READS:
+            self.reads.remove(min(self.reads, key=lambda r: r[1]))
 
     def min_edits(self, text):
         """Fewest repairs any single read needed to produce `text`."""
@@ -219,12 +248,16 @@ class PlateReader:
             enable_onnx_cuda()
         from fast_alpr import ALPR  # imported lazily; heavy and optional
 
-        providers = (["CUDAExecutionProvider", "CPUExecutionProvider"]
-                     if device == "cuda" else ["CPUExecutionProvider"])
+        providers = _resolve_onnx_providers(device)
+        # fast-alpr's OCR stage only understands "cuda"/"cpu"/"auto" for
+        # ocr_device (a Literal, not a provider list); passing "auto" here
+        # makes fast_plate_ocr resolve `ort.get_available_providers()`
+        # itself, which already includes CoreML on this platform -- the
+        # symmetric fix to `providers` above for the detector stage.
         self.alpr = ALPR(
             detector_model=detector_model,
             ocr_model=ocr_model,
-            ocr_device=device,
+            ocr_device="cuda" if device == "cuda" else "auto",
             detector_providers=providers,
         )
         self.min_plate_width = min_plate_width
@@ -322,6 +355,14 @@ class PlateReader:
         for box, track_id in zip(boxes, track_ids):
             if (frame_count + int(track_id)) % every:
                 continue
+            # A confirmed track's reported plate cannot change (callers
+            # report on first confirmation and never again -- see
+            # observation_worker.py's reported_tracks set), so further reads
+            # only cost detector+OCR time. Negligible for a live stream the
+            # vehicle will soon leave; real on a long offline ingest
+            # watching one parked vehicle for the whole file.
+            if self.confirmed(track_id)[0] is not None:
+                continue
             x, y, bw, bh = box
             x1, y1 = max(0, int(x - bw / 2)), max(0, int(y - bh / 2))
             x2, y2 = min(w, int(x + bw / 2)), min(h, int(y + bh / 2))
@@ -380,8 +421,14 @@ def build_reader(args, device, tag):
     if not getattr(args, "plates", False):
         return None
     print(f"[{tag}] Loading plate models (first run downloads ~30MB)...")
+    # Pass the resolved device through UNCHANGED. This used to collapse
+    # anything that wasn't literally "cpu" to "cuda" -- so "mps" (this
+    # Mac's actual device, from resolve_device()) told the plate reader it
+    # was on CUDA, which requested a provider that doesn't exist here and
+    # fell back to CPU. PlateReader/_resolve_onnx_providers now handle
+    # "cuda" vs. everything else correctly on their own.
     reader = PlateReader(
-        device="cuda" if device != "cpu" else "cpu",
+        device=device,
         min_plate_width=args.min_plate_width,
         min_conf=args.min_plate_conf,
     )
@@ -390,9 +437,12 @@ def build_reader(args, device, tag):
     providers = reader.providers()
     print(f"[{tag}] Plate ONNX: {providers} "
           f"(vehicle pre-gate {reader.min_crop_width}px)")
-    if not any("CUDA" in p for p in providers):
-        print(f"[{tag}] NOTE: plate models are on CPU (~90ms/crop). Fix with:")
-        print(f"[{tag}]       pip install onnxruntime-gpu==1.22.0")
+    if providers == ["CPUExecutionProvider"]:
+        print(f"[{tag}] NOTE: plate models are on CPU only (~90ms/crop). "
+              f"On CUDA hardware: pip install onnxruntime-gpu==1.22.0. "
+              f"On Apple Silicon, CoreMLExecutionProvider should already be "
+              f"in the list above -- if it isn't, onnxruntime wasn't built "
+              f"with CoreML support.")
     return reader
 
 

@@ -11,6 +11,7 @@ import { useFormValidationTheme } from "./hooks/useFormValidationTheme.js";
 import AdminView from "./views/Admin/AdminView.jsx";
 import AlertsView from "./views/Alerts/AlertsView.jsx";
 import AuthView from "./views/Auth/AuthView.jsx";
+import InvestigateView from "./views/Investigate/InvestigateView.jsx";
 import JourneyView from "./views/Journey/JourneyView.jsx";
 import LiveView from "./views/Live/LiveView.jsx";
 import RegistryView from "./views/Registry/RegistryView.jsx";
@@ -46,6 +47,7 @@ function AuthenticatedApp() {
                   Alerts <AlertsNavBadge />
                 </NavLink>
                 <NavLink to="/journey" className={navClass}>Journey</NavLink>
+                <NavLink to="/investigate" className={navClass}>Investigate</NavLink>
                 <NavLink to="/watchlist" className={navClass}>Watchlist</NavLink>
                 <NavLink to="/registry" className={navClass}>Registry</NavLink>
                 {canAdminister && <NavLink to="/admin" className={navClass}>Access admin</NavLink>}
@@ -66,6 +68,7 @@ function AuthenticatedApp() {
                 <Route path="/alerts" element={<AlertsView />} />
                 <Route path="/journey" element={<JourneyView />} />
                 <Route path="/journey/:plate" element={<JourneyView />} />
+                <Route path="/investigate/*" element={<InvestigateView />} />
                 <Route path="/watchlist" element={<WatchlistView />} />
                 <Route path="/registry/*" element={<RegistryView />} />
                 <Route path="/admin" element={canAdminister ? <AdminView /> : <Navigate to="/live" replace />} />

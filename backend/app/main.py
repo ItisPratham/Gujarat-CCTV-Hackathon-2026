@@ -10,7 +10,18 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 
 from app.auth_service import AuthContext, ensure_seed_super_admin, get_current_auth
-from app.routers import alerts, analytics, auth, cameras, gap_analysis, hls_proxy, pipeline, sightings, watchlist
+from app.routers import (
+    alerts,
+    analytics,
+    auth,
+    cameras,
+    gap_analysis,
+    hls_proxy,
+    investigate,
+    pipeline,
+    sightings,
+    watchlist,
+)
 
 logging.basicConfig(level=logging.INFO)
 
@@ -26,11 +37,14 @@ async def lifespan(_app: FastAPI):
     # ANPR is focus-driven and single-camera now, so nothing should be
     # running before an operator asks for it -- see clear_persisted_intent.
     await analytics.clear_persisted_intent()
+    await investigate.reconcile_ingest_on_startup()
     supervisor_task = asyncio.create_task(analytics.supervisor_loop())
+    ingest_supervisor_task = asyncio.create_task(investigate.ingest_supervisor_loop())
     try:
         yield
     finally:
         supervisor_task.cancel()
+        ingest_supervisor_task.cancel()
 
 
 app = FastAPI(
@@ -75,6 +89,7 @@ app.include_router(watchlist.router, prefix="/api", tags=["watchlist"])
 app.include_router(alerts.router, prefix="/api", tags=["alerts"])
 app.include_router(analytics.router, prefix="/api", tags=["analytics"])
 app.include_router(hls_proxy.router, prefix="/api", tags=["hls-proxy"])
+app.include_router(investigate.router, prefix="/api", tags=["investigate"])
 
 
 @app.get("/api/health")
