@@ -40,6 +40,26 @@ POST /api/analytics/counts         periodic aggregate from a non-ANPR worker (pe
 GET  /api/analytics/counts         list posted aggregates (?camera_id=)
 GET  /api/vehicles/:plate/journey  ordered, camera-joined movement history for one plate (empty journey if never seen, not a 404)
 
+POST /api/investigate/recordings                        upload (multipart, operator clearance); normalises + hashes; dedups by content
+GET  /api/investigate/recordings                         department-scoped list (?status=)
+GET  /api/investigate/recordings/:id                     detail
+DELETE /api/investigate/recordings/:id                   department admin / super admin; cascades runs/tracks, removes files
+GET  /api/investigate/recordings/:id/media               Range-capable (206) playable file
+POST /api/investigate/recordings/:id/runs                enqueue an ingest run ({"kind": "vehicle"|"person"})
+GET  /api/investigate/recordings/:id/runs                list runs for a recording, newest first (lets a reloaded page recover in-progress state)
+GET  /api/investigate/runs/:id                           status + progress (queue_position while queued)
+POST /api/investigate/runs/:id/cancel
+GET  /api/investigate/runs/:id/tracks                    never includes boxes/embedding (deferred columns)
+GET  /api/investigate/runs/:id/tracks/:track_ref/boxes   fixed 10Hz timeline, normalised 0..1000
+GET  /api/investigate/runs/:id/tracks/:track_ref/thumb   best-confidence crop, JPEG
+POST /api/investigate/runs/:id/tracks/:track_ref/link    operator confirms track -> subject
+POST /api/investigate/subjects                           create a person/vehicle of interest
+POST /api/investigate/search/plate                       exact + pg_trgm fuzzy, department-scoped
+
+POST /api/investigate/runs/:id/chunk                     worker-token only, seq-idempotent finalised-track batch
+POST /api/investigate/runs/:id/heartbeat                 worker-token only, keeps a quiet run from looking stalled
+POST /api/investigate/runs/:id/complete                  worker-token only, chunk-count reconciliation
+
 GET  /api/analytics/telemetry/:camera_id   what the detector is seeing now (?mode=vehicle|person)
 GET  /api/analytics/snapshot/:camera_id    latest annotated frame, boxes drawn (?mode=)
 GET  /api/analytics/stream/:camera_id      continuous MJPEG detector view from worker snapshots (?mode=)
@@ -91,6 +111,8 @@ The registration password hash is transferred to the approved user and removed f
 **Detector telemetry (`/api/analytics/telemetry|snapshot|stream`).** Published by the worker itself as files beside its log (`multi-object-tracking/worker_telemetry.py`), read back by the backend. Exists because a worker previously reported only its end product -- a confirmed plate, or a person-count window -- so on a camera surveyed as unable to resolve plates it could run correctly for an hour and emit nothing at all, which is indistinguishable from being broken. `telemetry` carries rolling detection counts and stream health, and reports `stale: true` rather than presenting an old reading from a dead worker as live. `snapshot` returns the latest JPEG and `stream` pushes those snapshots as MJPEG. Both are detector views, explicitly not synced overlays: the worker holds its own connection to the stream, so its frames are seconds apart from the browser's player by construction.
 
 **Analytics intent and restart behaviour.** `analytics_enabled` is stored on the camera so the supervisor can reconcile the operator's current choice, but backend startup clears every enabled flag before the supervisor starts. This prevents an orphaned or unattended YOLO worker from restarting merely because the prior process stopped while a camera was focused. Vehicle analytics therefore auto-starts after an operator enables it in the current session, not from persisted intent across backend restarts.
+
+**Investigate (`/api/investigate/*`).** Offline forensic search over uploaded recordings: upload → CFR-normalise (fixes VFR drift, unrotated-dimension boxes, and non-browser-playable codecs in one ffmpeg pass) → an ingest run tracks vehicles (Phase 1; person/ReID is Phase 2, not built) → search by plate. `tracks.boxes`/`embedding` are `deferred()` so a track list never drags a timeline along; fetch a timeline via its own `/boxes` endpoint, which returns a fixed-10Hz, 0..1000-normalised encoding regardless of source fps. Ingest results arrive as small worker-token-only chunks (`/chunk`, idempotent on `seq`) rather than one terminal document -- a 10-minute recording is tens of thousands of box samples, and constructing that as one payload would block the backend's single async process for seconds. Frame stride defaults to **1**, not higher, because TRACKTRACK (the tuned tracker) hard-gates association on IoU after the appearance term, so a strided run's larger inter-frame displacement can make fast-moving vehicles unmatchable regardless of ReID; get throughput from `imgsz`/model size instead. Run state (`queued|running|completed|completed_partial|failed|stalled|cancelled`) lives in Postgres, not an in-memory dict, and ingest workers are deliberately **not** registered in the live analytics workers' manifest -- doing so would mean a long ingest gets killed by `kill_orphans_from_previous_run` on every `uvicorn --reload`. The operator UI (`frontend-v2/src/views/Investigate/`) covers recordings/upload, ingest run management, plate search with a results grid, and clip playback with a frame-accurate canvas box overlay -- the console's first non-HLS video player, possible because a recorded file (unlike a live stream) has exact frame timing. See `docs/investigate-testing.md` for the full endpoint/RBAC table, manual test recipes, and `backend/scripts/investigate_smoke_test.py` for automated coverage (21/21 passing).
 
 ## Target `/api/v1` contract rules
 

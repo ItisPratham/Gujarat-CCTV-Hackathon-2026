@@ -1,14 +1,14 @@
 # Project State
 
-Last updated: 2026-08-30
+Last updated: 2026-08-30 (Investigate backend + operator UI merged)
 
 This is the smallest canonical snapshot of the project. Update it in any PR that changes priorities, architecture status, milestone status, or known risks. It should describe merged reality on `main`, not unmerged aspirations.
 
 ## Status
 
-- Phase: Model 1 core implementation, the Model 2 vertical slice, department-scoped demo RBAC, and the operator-console redesign are merged; mandatory checkpoints remain incomplete. Registry/onboarding/GIS/reporting basics and authenticated React operator flows exist on `main`; requirement-ledger gaps remain the source of truth.
+- Phase: Model 1 core implementation, the Model 2 vertical slice, department-scoped demo RBAC, the operator-console redesign, and an offline forensic-search feature (Investigate, vehicle/Phase 1) are merged; mandatory checkpoints remain incomplete. Registry/onboarding/GIS/reporting basics and authenticated React operator flows exist on `main`; requirement-ledger gaps remain the source of truth.
 - Repository branch: `main`
-- Application code: `backend/` (FastAPI + Postgres/PostGIS), `frontend-v2/` (React 19 + Vite authenticated operator console — the only served UI), `frontend/` (unserved vanilla migration reference), and `multi-object-tracking/` (YOLO11+ByteTrack+fast-alpr ANPR worker + person-counting worker, own `.venv` — a teammate's existing code, now wired to the registry via worker-authenticated `POST /api/sightings` and `POST /api/analytics/counts`)
+- Application code: `backend/` (FastAPI + Postgres/PostGIS), `frontend-v2/` (React 19 + Vite authenticated operator console — the only served UI), `frontend/` (unserved vanilla migration reference), and `multi-object-tracking/` (YOLO11+ByteTrack+fast-alpr ANPR worker + person-counting worker + offline recording-ingest worker, own `.venv` — a teammate's existing code, now wired to the registry via worker-authenticated `POST /api/sightings`, `POST /api/analytics/counts`, and the `/api/investigate/runs/*` chunk/heartbeat/complete callbacks)
 - Demo status: runnable instructions, an authenticated general smoke script, and a focused RBAC smoke script exist. `artifacts/public/checkpoint-c3/rbac-smoke-2026-08-30.md` records a historical branch run where the role/grant test passed and the general non-live API suite passed 11/11 with catalogue sync skipped on an upstream 502. On current `main`, migrations are at head and frontend lint/build complete with warnings, but the RBAC script now fails at its final audit assertion because `/api/admin/audit-events` became paginated while the script still expects a list. Current-revision RBAC evidence, a teammate clean-clone rehearsal, and live/ML evidence remain outstanding.
 - Official submission deadline: 2026-09-07
 - Grand Finale dates: 2026-09-10 to 2026-09-11
@@ -48,6 +48,7 @@ Decision records: [ADR 0001](docs/decisions/0001-proposed-integration-shape.md),
 | Watchlist matching and alerts | In progress | CRUD, matching, dedup, and operator-authorised/audited acknowledge/resolve exist; confidence policy and evidence references remain gaps |
 | Cross-camera journey | In progress | Route map, timeline, and CSV exist; evidence links, department search, ambiguity handling, and reconciliation evidence remain gaps |
 | Dashboard / operator console | In progress | `frontend-v2/` implements the merged authenticated main/admin redesign with role-aware controls; current lint/build complete with warnings, but the RBAC smoke regression, redacted browser evidence, and teammate reproduction remain open |
+| Investigate (offline recorded-footage search) | In progress | Phase 1 (vehicle) end to end: upload → CFR-normalise → vehicle ingest → plate search (exact + fuzzy), department-scoped, audited, with an operator UI (`frontend-v2/src/views/Investigate/`) built against the redesign's certainty/token system — recordings list/upload, ingest run management, plate search results grid, and clip playback with a frame-accurate bounding-box overlay. `backend/scripts/investigate_smoke_test.py` 21/21 passing 2026-08-30; frontend walked manually end-to-end against real uploaded footage, no Playwright coverage yet. Person/embedding search, "more like this", and subject-linking UI (Phase 2) are not built — see `docs/investigate-testing.md` and `docs/api.md`'s Investigate section. |
 | Scale, security, and cost narrative | Not started | - |
 | Submission package | Not started | - |
 
