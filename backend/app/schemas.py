@@ -157,12 +157,13 @@ class CameraCreate(BaseModel):
 
 class BulkImportRowResult(BaseModel):
     camera_id: str
-    status: str  # "updated" | "error"
+    status: str  # "created" | "updated" | "error"
     errors: list[str] = []
 
 
 class BulkImportResult(BaseModel):
     total_rows: int
+    created: int
     updated: int
     failed: int
     results: list[BulkImportRowResult]

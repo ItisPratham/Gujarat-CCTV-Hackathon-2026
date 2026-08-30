@@ -160,7 +160,6 @@ every endpoint or the React UI. The historical 2026-08-30 evidence run reports
 502. Historical manual browser observations covered the grid, focus flow, HLS
 proxy, viewport mounting, analytics toggle, and recent sightings, but no
 redacted browser artifact or clean-clone results packet is merged. On current
-`main`, frontend lint/build complete with warnings; the separate RBAC smoke
-script fails at its final audit check because the audit endpoint is now
-paginated while the script still expects a list. Live UI and ML workers were
-not rerun during the current documentation reconciliation.
+`main`, the repaired RBAC smoke script and the general non-ML API suite pass as
+recorded in `artifacts/public/checkpoint-c3/rbac-smoke-2026-08-31.md`. The
+frontend, live UI, and ML workers were not rerun in that evidence pass.

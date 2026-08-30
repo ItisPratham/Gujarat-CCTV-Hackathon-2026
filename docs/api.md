@@ -9,11 +9,12 @@ This document records the implemented unversioned surface and the provider-neutr
 The unversioned implementation below includes Model 1 registry/onboarding/reporting plus a partial Model 2 observation, watchlist, alert, analytics, and journey slice. It is not the same as the target `/api/v1` contract later in this file, and neither surface is complete against the requirement ledger.
 
 ```
-GET  /api/cameras                 list + filter (department, anpr_viable, is_live)
+GET  /api/cameras                 list + filter (q, department, camera_type, anpr_viable, is_live)
+GET  /api/cameras/export          filtered, department-scoped CSV registry download
 POST /api/cameras                 manual onboarding -- register a camera not in the sandbox catalogue
 GET  /api/cameras/:id             single camera
 PUT  /api/cameras/:id             operator field updates
-POST /api/cameras/bulk            CSV import
+POST /api/cameras/bulk            validated CSV create/update import
 POST /api/sync                    re-run catalogue sync (Stage 1)
 POST /api/catalogue-sources       register a named, credentialed camera source -- see note below
 GET  /api/catalogue-sources       list registered sources (super admin, no secrets)
@@ -85,7 +86,7 @@ GET  /api/admin/users                      users within the current admin's auth
 PUT  /api/admin/users/:id/status           enable/disable account
 PUT  /api/admin/users/:id/grants/:department
 DELETE /api/admin/users/:id/grants/:department
-GET  /api/admin/audit-events               role-scoped access/change audit
+GET  /api/admin/audit-events               role-scoped, offset-paginated access/change audit (?limit=1..1000, ?offset>=0)
 ```
 
 The surface is authenticated and department-scoped according to ADR 0003, but still diverges from the target contract's resource names, error shape, pagination, and `/api/v1` base path. Login, registration submission/options, and static login assets are public. Health, OpenAPI/Swagger, application data, media relays, and administration require authentication. A live OpenAPI document is served at `/docs` and `/openapi.json` after login.
@@ -96,7 +97,7 @@ The surface is authenticated and department-scoped according to ADR 0003, but st
 
 | Capability | Viewer grant | Operator grant | Department admin | Super admin | Worker token |
 |---|---:|---:|---:|---:|---:|
-| Read camera/live/sighting/alert/analytics/journey/report data in granted department | Yes | Yes | Home department | All | No |
+| Read/export camera; read live/sighting/alert/analytics/journey/report data in granted department | Yes | Yes | Home department | All | No |
 | Start/stop per-camera analytics; acknowledge/resolve alerts | No | Granted department | Home department | All | No |
 | Edit camera metadata | No | No | Home department | All | No |
 | Approve department users and set home clearance | No | No | Home department | All | No |
@@ -106,7 +107,32 @@ The surface is authenticated and department-scoped according to ADR 0003, but st
 
 The registration password hash is transferred to the approved user and removed from the reviewed request. Disabled accounts have all sessions revoked. Department grants are evaluated on every request, so a grant or clearance change applies without requiring a new login.
 
+`GET /api/admin/audit-events` returns an object, not a bare event list:
+`{"total": <visible-count>, "limit": <page-size>, "offset": <page-start>,
+"events": [...]}`. `total` is calculated after the caller's role/department
+scope is applied, so it does not disclose the number of hidden events.
+
 **Manual onboarding (`POST /api/cameras`).** camera_id and camera_number are assigned server-side, never supplied by the caller: camera_id is `manual-<n>`, guaranteed disjoint from any catalogue-sourced id so a later `POST /api/sync` can never collide with or silently overwrite a manually-registered row (Stage 1's disappeared-camera check also explicitly excludes `manual-*` ids for the same reason). `rtsp_url`/`hls_url`/`webrtc_url` are nullable on this table specifically to allow metadata-only registration -- a camera can be onboarded before its stream is wired up, and Stage 2/3 already skip cameras with no URL safely.
+
+**Bulk onboarding (`POST /api/cameras/bulk`).** The upload must be UTF-8 CSV and
+include a `camera_id` column. A known, nonblank `camera_id` updates the allowed
+operator metadata fields. A blank `camera_id` creates a metadata-first camera
+with a server-assigned `manual-<n>` id; such rows must include `name` and
+`location_text`. A supplied unknown ID is rejected rather than becoming a new
+catalogue-looking ID: leave it blank to create a manual record. Rows are
+validated independently, so a partial import commits valid rows and returns
+`total_rows`, `created`, `updated`, `failed`, and a per-row result. The current
+endpoint is super-admin-only and records a `camera.bulk_updated` audit event
+with those totals.
+
+**Registry search and export.** `GET /api/cameras` accepts case-insensitive
+`q` matching camera ID, name, location text, or department, in addition to
+`department`, `camera_type`, `anpr_viable`, and `is_live`. `GET
+/api/cameras/export` accepts the same filters and returns only matching cameras
+already visible to the caller under ADR 0003; it never exports RTSP/HLS/WebRTC
+source endpoints. The export records a `camera_registry.exported` audit event
+with the filter values and row count. CSV is the implemented export format;
+JSON export and per-read/denial audit remain open requirement gaps.
 
 **Named catalogue sources (`/api/catalogue-sources`).** The original single-source sync above (`POST /api/sync`, against `settings.sandbox_catalogue_url`) is untouched -- it's the one thing GOV-ING-001 actually requires, so nothing here risks it. This is a separate, additive path for onboarding an arbitrary *second* named catalogue (e.g. a department's own feed) without touching that env-configured source. Registering a source and triggering its sync are both super-admin-only; `auth_secret` is accepted on create/update but never returned by any response, and the request is SSRF-hardened -- the hostname is resolved and a loopback/private/link-local address is rejected unless the source's own `allow_private_host` opts in (needed for local/test catalogues). Each source declares an `adapter` validated against a small registry (`app/pipeline/catalogue_sources.py`; only `sentinel_default` -- the one catalogue shape this project has actually seen -- exists today). Cameras synced from a source are namespaced `src{source.id}-{raw_id}` (two different customer catalogues could easily reuse the same small integers) and carry `source_id` for provenance (`NULL` means the original sync or manual onboarding, unchanged); the disappeared-camera check is scoped per source so one source's absence list can never mention another's. A source with cameras still attached can't be deleted (`409`, matching the "registry is durable" philosophy Stage 1 already follows) -- deactivate it instead.
 

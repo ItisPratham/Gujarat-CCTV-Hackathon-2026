@@ -7,6 +7,8 @@ same SUPER_ADMIN_* settings as this process.
 """
 
 import argparse
+import csv
+import io
 import re
 import secrets
 import sys
@@ -71,6 +73,11 @@ def main() -> int:
         assert {row["name"] for row in options} >= {"Police", "Health"}
 
         super_client = login(base_url, settings.super_admin_email, settings.super_admin_password)
+        audit_total_before = require(
+            super_client.get("/api/admin/audit-events", params={"limit": 1}),
+            200,
+            "audit baseline",
+        )["total"]
 
         for payload in (
             {
@@ -141,6 +148,11 @@ def main() -> int:
         cameras = require(viewer.get("/api/cameras"), 200, "viewer camera list")
         assert cameras and all(camera["department"] == "Police" for camera in cameras)
         police_camera, health_camera = camera_ids
+        scoped_export = viewer.get("/api/cameras/export", params={"q": "RBAC"})
+        assert scoped_export.status_code == 200 and "text/csv" in scoped_export.headers.get("content-type", "")
+        scoped_export_rows = list(csv.DictReader(io.StringIO(scoped_export.text)))
+        assert [row["camera_id"] for row in scoped_export_rows] == [police_camera]
+        assert not {"rtsp_url", "hls_url", "webrtc_url"} & set(scoped_export_rows[0])
         require(viewer.get(f"/api/cameras/{police_camera}"), 200, "viewer home camera")
         require(viewer.get(f"/api/cameras/{health_camera}"), 403, "viewer restricted camera")
         require(viewer.put(f"/api/cameras/{police_camera}", json={"connectivity": "test"}), 403, "viewer camera mutation")
@@ -158,6 +170,10 @@ def main() -> int:
             "super cross-department viewer grant",
         )
         require(viewer.get(f"/api/cameras/{health_camera}"), 200, "cross-department read grant")
+        cross_department_export = viewer.get("/api/cameras/export", params={"q": "RBAC"})
+        assert cross_department_export.status_code == 200
+        cross_department_rows = list(csv.DictReader(io.StringIO(cross_department_export.text)))
+        assert {row["camera_id"] for row in cross_department_rows} == set(camera_ids)
         require(
             viewer.post("/api/analytics/stop", params={"camera_id": health_camera, "mode": "vehicle"}),
             403,
@@ -176,11 +192,25 @@ def main() -> int:
             "operator passes authorisation to analytics action",
         )
 
-        audit = require(super_client.get("/api/admin/audit-events"), 200, "audit log")
-        actions = {event["action"] for event in audit}
-        assert {"registration.approved", "department_access.granted", "department_access.clearance_changed"} <= actions
+        audit_page = require(
+            super_client.get("/api/admin/audit-events", params={"limit": 1000}),
+            200,
+            "audit log",
+        )
+        assert audit_page["limit"] == 1000 and audit_page["offset"] == 0
+        assert audit_page["total"] >= len(audit_page["events"])
+        new_event_count = audit_page["total"] - audit_total_before
+        assert 0 < new_event_count <= len(audit_page["events"])
+        actions = {event["action"] for event in audit_page["events"][:new_event_count]}
+        assert {
+            "registration.approved",
+            "department_access.granted",
+            "department_access.clearance_changed",
+            "camera.created",
+            "camera_registry.exported",
+        } <= actions
 
-        print("PASS: authentication, two-level approvals, home scope, cross-department grants, viewer/operator controls, and audit")
+        print("PASS: authentication, approvals, home/cross-department scope, viewer/operator controls, scoped CSV export, and audit")
         return 0
     finally:
         for client in (viewer, department_admin, super_client, public):

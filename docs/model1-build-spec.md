@@ -145,7 +145,7 @@ Minimal. React or server-rendered — whichever is faster to build.
 
 - **Camera list** — all cameras, with live status, ANPR viability, and geocode status visible at a glance.
 - **Edit form** — the operator-supplied columns (`department`, `ownership`, `camera_type`, `connectivity`, `storage_location`, `retention_days`, `metadata_confidence`) plus manual lat/lng override. Department and ownership as fixed dropdowns, not free text.
-- **Bulk import** — the current CSV endpoint updates operator columns on existing rows keyed by `camera_id`. It does not yet create unknown cameras and therefore does not fully satisfy bulk onboarding.
+- **Bulk import** — the CSV endpoint updates operator columns when `camera_id` names an existing row. A blank `camera_id` creates a metadata-first, server-assigned `manual-<n>` camera and requires `name` and `location_text`; a supplied unknown ID is rejected so an operator cannot accidentally claim a current or future catalogue ID. Row-level validation returns created, updated, and failed totals.
 - **GIS map** — React Leaflet, OpenStreetMap tiles, one marker per geocoded camera, current department/ANPR/live filters, and an explicit unplaced list. Camera-type filtering, coverage layers, and health-layer semantics remain mandatory gaps.
 
 ---
@@ -177,11 +177,12 @@ Export as HTML and PDF. Runs on: `latitude`, `longitude`, `anpr_viable`, `width`
 ## 7. API surface
 
 ```
-GET  /api/cameras                 list + filter (department, anpr_viable, is_live)
+GET  /api/cameras                 list + filter (q, department, camera_type, anpr_viable, is_live)
+GET  /api/cameras/export          filtered, department-scoped CSV export
 POST /api/cameras                 manual metadata-first onboarding
 GET  /api/cameras/:id             single camera
 PUT  /api/cameras/:id             operator field updates
-POST /api/cameras/bulk            CSV update of known camera IDs
+POST /api/cameras/bulk            validated CSV create/update onboarding
 POST /api/sync                    re-run catalogue sync
 POST /api/probe                   re-run stream probe (all or one)
 POST /api/survey/capture          capture one authorised survey still (all or one)
@@ -205,15 +206,15 @@ Do not build the following speculative infrastructure for this increment:
 - Vehicle re-identification or appearance embeddings
 - Central video storage or recording (that is Model 4; this build is Model 1 + 2)
 
-Department authentication/RBAC and application-append-only state-change audit events are implemented under ADR 0003. Per-read/denial audit, database-level immutable retention, health/maintenance history, registry search/export, and the missing GIS layers remain mandatory Model 1 work. They are not out of scope and cannot be deferred solely by this build spec.
+Department authentication/RBAC, registry text/type filtering, a department-scoped CSV export, and application-append-only state-change/export audit events are implemented under ADR 0003. Per-read/denial audit, database-level immutable retention, health/maintenance history, JSON export, and the missing GIS layers remain mandatory Model 1 work. They are not out of scope and cannot be deferred solely by this build spec.
 
 ---
 
 ## 9a. Amendment (2026-08-29): manual onboarding + map picker
 
-The spec's schema table marks `rtsp_url`/`hls_url`/`webrtc_url` as never-null, sourced verbatim from the catalogue. That's still true for catalogue-synced cameras. A gap surfaced once §4's "manual entry" onboarding path was actually built: there was no way to register a camera that isn't in the sandbox catalogue at all (only bulk-CSV *update* of existing rows and catalogue sync existed). Fixing that required a small, deliberate deviation:
+The spec's schema table marks `rtsp_url`/`hls_url`/`webrtc_url` as never-null, sourced verbatim from the catalogue. That's still true for catalogue-synced cameras. A gap surfaced once §4's manual-entry onboarding path was built: a camera outside the sandbox catalogue needed a metadata-first path. The form and CSV onboarding now share that safe manual namespace:
 
-- `POST /api/cameras` registers a camera that isn't in the catalogue. `camera_id`/`camera_number` are assigned server-side (`manual-<n>`) so a manual row can never collide with a future catalogue id.
+- `POST /api/cameras` registers a camera that isn't in the catalogue. `POST /api/cameras/bulk` does the same when its `camera_id` cell is blank, while retaining update-by-known-ID behaviour for populated cells. `camera_id`/`camera_number` are assigned server-side (`manual-<n>`) so a manual row can never collide with a future catalogue id; a supplied unknown CSV ID is rejected rather than being created.
 - `rtsp_url`/`hls_url`/`webrtc_url` are now nullable on the table, so a camera can be registered metadata-only (name, location, department, etc.) before its stream is wired up. This only relaxes the constraint -- catalogue-synced cameras still always get real values from the API, verbatim, as originally specified.
 - §4's edit form (and the new manual-entry form) got an interactive Leaflet map below the lat/lng fields: click or drag a pin to set coordinates instead of typing them, wired bidirectionally with the manual-override inputs. Setting both fields (by map or by hand) still marks `geocode_confidence = 'exact'`, unchanged from the original spec.
 
@@ -227,7 +228,8 @@ Code inspection confirms:
 - [x] Probe, survey-capture, and geocoding stages are implemented and independently callable.
 - [x] Failed geocodes remain visibly unplaced.
 - [x] The active map renders geocoded cameras with department, ANPR, and live filters.
-- [x] CSV updates of existing operator rows are implemented with row-level validation.
+- [x] CSV creation of metadata-first manual rows and updates of existing operator rows are implemented with row-level validation; the current smoke evidence covers success and independent invalid-row failures.
+- [x] Text/type registry filtering and a department-scoped CSV export are implemented; the CSV contains no source endpoints and creates an export audit event.
 - [x] Gap-analysis JSON/HTML/PDF generation is implemented.
 - [x] `metadata_confidence` badges are implemented.
 
@@ -235,8 +237,7 @@ Checkpoint completion still requires:
 
 - [ ] A dated, redacted result proving catalogue counts and per-camera probe/survey/geocode outcomes.
 - [ ] A synthetic/protocol-compatible camera fixture and sample dataset.
-- [ ] Bulk creation/onboarding, not only updates of existing IDs.
 - [ ] Camera-type and coverage GIS layers.
 - [ ] Health reasons/history, maintenance state/history, and an offline transition test.
-- [ ] Registry search/export and complete immutable audit coverage. Department RBAC and state-change audit are implemented under ADR 0003; `artifacts/public/checkpoint-c3/rbac-smoke-2026-08-30.md` is historical branch evidence, and current-revision evidence requires repairing the smoke script's paginated-audit handling and rerunning it.
+- [ ] JSON export and complete immutable audit coverage. Department RBAC, text/type filtering, CSV export, and state-change/export audit are implemented under ADR 0003; the current verification is recorded in `artifacts/public/checkpoint-c3/registry-search-export-2026-08-31.md`. Per-read/denial audit, database-level immutability/retention, and teammate review remain open.
 - [ ] Clean-clone reproduction and teammate review.

@@ -68,6 +68,10 @@ class Ctx:
         )
         if login.status_code != 200:
             raise RuntimeError(f"super-admin login failed with HTTP {login.status_code}: {login.text[:200]}")
+        audit_page = self.client.get("/api/admin/audit-events", params={"limit": 1})
+        if audit_page.status_code != 200:
+            raise RuntimeError(f"audit baseline failed with HTTP {audit_page.status_code}: {audit_page.text[:200]}")
+        self.audit_total_at_start = audit_page.json()["total"]
         self.db = psycopg2.connect(_pg_dsn(settings.sync_database_url))
         self.db.autocommit = True
 
@@ -81,6 +85,18 @@ class Ctx:
             if cur.description:
                 return cur.fetchall()
             return None
+
+    def current_run_audit_events(self):
+        response = self.client.get("/api/admin/audit-events", params={"limit": 1000})
+        if response.status_code != 200:
+            raise RuntimeError(f"audit log failed with HTTP {response.status_code}: {response.text[:200]}")
+        page = response.json()
+        new_event_count = page["total"] - self.audit_total_at_start
+        if not 0 <= new_event_count <= len(page["events"]):
+            raise RuntimeError(
+                f"current run produced {new_event_count} audit events, but the page contains {len(page['events'])}"
+            )
+        return page["events"][:new_event_count]
 
 
 RESULTS = []
@@ -172,7 +188,8 @@ def test_manual_camera_lifecycle(ctx):
             return False, f"lat/lng at create should imply geocode_confidence=exact, got {cam2['geocode_confidence']!r}"
 
         r3 = ctx.client.put(f"/api/cameras/{cam['camera_id']}", json={
-            "department": "Police", "ownership": "government", "metadata_confidence": "confirmed",
+            "department": "Police", "ownership": "government", "camera_type": "fixed",
+            "metadata_confidence": "confirmed",
         })
         if r3.status_code != 200 or r3.json()["department"] != "Police":
             return False, f"PUT operator fields -> HTTP {r3.status_code}"
@@ -181,7 +198,41 @@ def test_manual_camera_lifecycle(ctx):
         if r_bad.status_code != 422:
             return False, f"invalid department should 422, got {r_bad.status_code}"
 
-        return True, f"created {created_ids}, PUT/validation all correct"
+        searched = ctx.client.get("/api/cameras", params={"q": "SMOKETEST camera", "camera_type": "fixed"})
+        if searched.status_code != 200:
+            return False, f"camera search -> HTTP {searched.status_code}"
+        if [row["camera_id"] for row in searched.json()] != [cam["camera_id"]]:
+            return False, f"camera search/type filter returned wrong rows: {searched.json()}"
+
+        exported = ctx.client.get("/api/cameras/export", params={"q": "SMOKETEST camera", "camera_type": "fixed"})
+        if exported.status_code != 200 or "text/csv" not in exported.headers.get("content-type", ""):
+            return False, f"camera CSV export -> HTTP {exported.status_code}"
+        export_rows = list(csv.DictReader(io.StringIO(exported.text)))
+        if len(export_rows) != 1 or export_rows[0]["camera_id"] != cam["camera_id"]:
+            return False, f"camera CSV export contained wrong rows: {export_rows}"
+        if {"rtsp_url", "hls_url", "webrtc_url"} & set(export_rows[0]):
+            return False, "camera CSV export exposes source endpoint fields"
+
+        audit = ctx.current_run_audit_events()
+        audited = {(event["action"], event["target_id"]) for event in audit}
+        if ("camera.created", cam["camera_id"]) not in audited or ("camera.updated", cam["camera_id"]) not in audited:
+            return False, "camera create/update audit events missing"
+        if not any(
+            event["action"] == "camera_registry.exported"
+            and event["result"] == "success"
+            and event["details"] == {
+                "rows": 1,
+                "department": None,
+                "camera_type": "fixed",
+                "anpr_viable": None,
+                "is_live": None,
+                "q": "SMOKETEST camera",
+            }
+            for event in audit
+        ):
+            return False, "camera CSV export audit event missing"
+
+        return True, f"created {created_ids}, search/type-filter/CSV export/audit all correct"
     finally:
         for cid in created_ids:
             ctx.sql("DELETE FROM cameras WHERE camera_id = %s", (cid,))
@@ -192,25 +243,70 @@ def test_bulk_import(ctx):
     r = ctx.client.post("/api/cameras", json={
         "name": f"{MARKER} bulk target", "location_text": f"{MARKER} bulk location",
     })
+    if r.status_code != 201:
+        return False, f"bulk target create -> HTTP {r.status_code}"
     cam_id = r.json()["camera_id"]
+    created_id = None
     try:
         buf = io.StringIO()
         writer = csv.writer(buf)
-        writer.writerow(["camera_id", "department", "ownership", "metadata_confidence"])
-        writer.writerow([cam_id, "GSRTC", "government", "confirmed"])
-        writer.writerow(["does-not-exist", "Police", "government", "confirmed"])
-        writer.writerow([cam_id, "NotReal", "government", "confirmed"])
+        writer.writerow([
+            "camera_id", "name", "location_text", "department", "ownership",
+            "metadata_confidence", "latitude", "longitude",
+        ])
+        writer.writerow([cam_id, "", "", "GSRTC", "government", "confirmed", "", ""])
+        writer.writerow([
+            "", f"{MARKER} bulk created", f"{MARKER} bulk created location",
+            "Police", "government", "confirmed", "23.03", "72.58",
+        ])
+        writer.writerow(["", "", f"{MARKER} missing name", "Police", "government", "confirmed", "", ""])
+        writer.writerow(["does-not-exist", "", "", "Police", "government", "confirmed", "", ""])
+        writer.writerow([cam_id, "", "", "NotReal", "government", "confirmed", "", ""])
         files = {"file": ("bulk.csv", buf.getvalue(), "text/csv")}
         r = ctx.client.post("/api/cameras/bulk", files=files)
         if r.status_code != 200:
             return False, f"HTTP {r.status_code}"
         result = r.json()
-        # row 1 succeeds, row 2 (unknown id) fails, row 3 (bad dept, same id
-        # as row 1) fails -- net: 1 updated, 2 failed, of 3 total.
-        ok = result["total_rows"] == 3 and result["updated"] == 1 and result["failed"] == 2
-        return ok, f"{result['updated']} updated, {result['failed']} failed of {result['total_rows']}"
+        # Existing ids update in place. A blank id creates a server-assigned
+        # manual-N camera; blank required creation fields, an unknown supplied
+        # id, and an invalid department each fail independently.
+        created_rows = [row for row in result["results"] if row["status"] == "created"]
+        if len(created_rows) != 1:
+            return False, f"expected one created row, got {created_rows}"
+        created_id = created_rows[0]["camera_id"]
+        ok = (
+            result["total_rows"] == 5
+            and result["created"] == 1
+            and result["updated"] == 1
+            and result["failed"] == 3
+            and created_id.startswith("manual-")
+        )
+        created = ctx.client.get(f"/api/cameras/{created_id}")
+        if created.status_code != 200:
+            return False, f"created bulk camera detail -> HTTP {created.status_code}"
+        created_camera = created.json()
+        if (
+            created_camera["name"] != f"{MARKER} bulk created"
+            or created_camera["department"] != "Police"
+            or created_camera["geocode_confidence"] != "exact"
+        ):
+            return False, f"created bulk camera fields wrong: {created_camera}"
+        audit = ctx.current_run_audit_events()
+        if not any(
+            event["action"] == "camera.bulk_updated"
+            and event["result"] == "partial"
+            and event["details"] == {"total_rows": 5, "created": 1, "updated": 1, "failed": 3}
+            for event in audit
+        ):
+            return False, "partial bulk-update audit event missing"
+        return ok, (
+            f"{result['created']} created, {result['updated']} updated, "
+            f"{result['failed']} failed of {result['total_rows']}"
+        )
     finally:
-        ctx.sql("DELETE FROM cameras WHERE camera_id = %s", (cam_id,))
+        for camera_id in (created_id, cam_id):
+            if camera_id:
+                ctx.sql("DELETE FROM cameras WHERE camera_id = %s", (camera_id,))
 
 
 @check("catalogue sync (idempotent)")
@@ -381,7 +477,16 @@ def test_sighting_matching_and_dedup(ctx):
         if r_res.status_code != 200 or r_res.json()["status"] != "resolved":
             return False, f"resolve HTTP {r_res.status_code}"
 
-        return True, f"match+dedup+search+acknowledge+resolve all correct (alert {alert_id})"
+        audit = ctx.current_run_audit_events()
+        alert_actions = {
+            event["action"]
+            for event in audit
+            if event["target_type"] == "alert" and event["target_id"] == str(alert_id)
+        }
+        if {"alert.acknowledged", "alert.resolved"} - alert_actions:
+            return False, f"alert lifecycle audit events missing: {sorted(alert_actions)}"
+
+        return True, f"match+dedup+search+acknowledge+resolve+audit all correct (alert {alert_id})"
     finally:
         ctx.sql("DELETE FROM alerts WHERE dedup_key LIKE %s", (f"{plate}%",))
         ctx.sql("DELETE FROM sightings WHERE plate = %s", (plate,))

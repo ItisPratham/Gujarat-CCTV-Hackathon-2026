@@ -77,7 +77,7 @@ Append `?camera_id=<id>` to re-run any stage against a single camera. `/api/geoc
 
 Stages 1-3 access the configured sandbox; Stages 2/3 open live streams per camera (RTSP with a TCP-forced timeout, falling back to HLS). They can take 20-30s per camera when RTSP is blocked on the current network, so a full catalogue run can take several minutes. Do not run these stages without authorised endpoint configuration and an explicit need for live evidence.
 
-Stage 3 (`anpr_viable` / `anpr_notes`) and department/ownership/type/connectivity/storage/retention are then set per camera through the UI edit form, the `PUT /api/cameras/:id` endpoint, or a CSV bulk import (`POST /api/cameras/bulk`) -- there is no automated ANPR-viability judgement, per the build spec.
+Stage 3 (`anpr_viable` / `anpr_notes`) and department/ownership/type/connectivity/storage/retention are then set per camera through the UI edit form, the `PUT /api/cameras/:id` endpoint, or a CSV bulk import (`POST /api/cameras/bulk`). In CSV, a known nonblank `camera_id` updates a record; a blank ID creates a metadata-first `manual-N` record and requires `name` plus `location_text`; a supplied unknown ID is rejected. There is no automated ANPR-viability judgement, per the build spec.
 
 ## Migrations
 
@@ -90,9 +90,9 @@ cd backend
 
 ## Tests
 
-`scripts/smoke_test.py` exercises a useful API slice against a running backend: authenticated camera CRUD/bulk update, catalogue sync, gap-analysis export, watchlist CRUD/bulk import, worker-authenticated sighting ingestion, watchlist matching, alert deduplication/lifecycle, and journey lookup. Its created rows use a `SMOKETEST` marker and are cleaned up afterward. The test process must have the same `SUPER_ADMIN_*` and `WORKER_API_TOKEN` settings as the backend.
+`scripts/smoke_test.py` exercises a useful API slice against a running backend: authenticated camera CRUD and CSV create/update validation, catalogue sync, gap-analysis export, watchlist CRUD/bulk import, worker-authenticated sighting ingestion, watchlist matching, alert deduplication/lifecycle, and journey lookup. Its created rows use a `SMOKETEST` marker and are cleaned up afterward. The test process must have the same `SUPER_ADMIN_*` and `WORKER_API_TOKEN` settings as the backend.
 
-`scripts/rbac_smoke_test.py` uses synthetic accounts/cameras to verify unauthenticated denial, the two-level approval flow, viewer/operator boundaries, home and cross-department grants, and audit events. It cleans up those synthetic rows afterward. On current `main`, it reaches the final audit check and fails because `/api/admin/audit-events` now returns a paginated object while the script still expects the former list response; repair that contract handling before using this command as current evidence.
+`scripts/rbac_smoke_test.py` uses synthetic accounts/cameras to verify unauthenticated denial, the two-level approval flow, viewer/operator boundaries, home and cross-department grants, and the paginated audit-event response. It cleans up those synthetic rows afterward. The 2026-08-31 candidate run is recorded in `artifacts/public/checkpoint-c3/rbac-smoke-2026-08-31.md`.
 
 ```bash
 cd backend

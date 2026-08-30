@@ -1,15 +1,17 @@
 import csv
 import io
+from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, UploadFile
+from fastapi.responses import Response
 from geoalchemy2.elements import WKTElement
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth_service import AuthContext, add_audit_event, authorised_departments, get_current_auth, require_super_admin
 from app.db import get_session
 from app.models.auth import Department
-from app.models.camera import Camera
+from app.models.camera import CAMERA_TYPES, Camera
 from app.schemas import (
     BulkImportResult,
     BulkImportRowResult,
@@ -54,28 +56,156 @@ _OPERATOR_CSV_COLUMNS = (
     "anpr_notes",
 )
 
+# This is intentionally the same safe metadata surface as CameraOut. In
+# particular, source endpoints remain server-side and never enter an operator
+# download, even for a super admin.
+_CAMERA_EXPORT_COLUMNS = (
+    "camera_id",
+    "camera_number",
+    "name",
+    "location_text",
+    "department",
+    "ownership",
+    "camera_type",
+    "connectivity",
+    "storage_location",
+    "retention_days",
+    "metadata_confidence",
+    "latitude",
+    "longitude",
+    "geocode_confidence",
+    "is_live",
+    "transport_ok",
+    "last_successful_connect",
+    "anpr_viable",
+    "anpr_notes",
+    "last_surveyed_at",
+    "analytics_enabled",
+    "created_at",
+    "updated_at",
+)
 
-@router.get("/cameras", response_model=list[CameraOut])
-async def list_cameras(
-    department: str | None = None,
-    anpr_viable: bool | None = None,
-    is_live: bool | None = None,
-    auth: AuthContext = Depends(get_current_auth),
-    session: AsyncSession = Depends(get_session),
+
+def _camera_list_statement(
+    *,
+    auth: AuthContext,
+    department: str | None,
+    camera_type: str | None,
+    anpr_viable: bool | None,
+    is_live: bool | None,
+    q: str | None,
 ):
+    """Build the common, department-scoped registry query for list/export."""
+    if camera_type is not None and camera_type not in CAMERA_TYPES:
+        raise HTTPException(status_code=422, detail=f"camera_type must be one of {CAMERA_TYPES}")
+
     stmt = select(Camera)
     allowed = authorised_departments(auth)
     if allowed is not None:
         stmt = stmt.where(Camera.department.in_(allowed))
     if department is not None:
         stmt = stmt.where(Camera.department == department)
+    if camera_type is not None:
+        stmt = stmt.where(Camera.camera_type == camera_type)
     if anpr_viable is not None:
         stmt = stmt.where(Camera.anpr_viable == anpr_viable)
     if is_live is not None:
         stmt = stmt.where(Camera.is_live == is_live)
-    stmt = stmt.order_by(Camera.camera_number)
+    if q and q.strip():
+        pattern = f"%{q.strip()}%"
+        stmt = stmt.where(
+            or_(
+                Camera.camera_id.ilike(pattern),
+                Camera.name.ilike(pattern),
+                Camera.location_text.ilike(pattern),
+                Camera.department.ilike(pattern),
+            )
+        )
+    return stmt.order_by(Camera.camera_number)
+
+
+def _csv_value(value):
+    if value is None:
+        return ""
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, datetime):
+        return value.astimezone(timezone.utc).isoformat()
+    return value
+
+
+@router.get("/cameras", response_model=list[CameraOut])
+async def list_cameras(
+    department: str | None = None,
+    camera_type: str | None = None,
+    anpr_viable: bool | None = None,
+    is_live: bool | None = None,
+    q: str | None = None,
+    auth: AuthContext = Depends(get_current_auth),
+    session: AsyncSession = Depends(get_session),
+):
+    stmt = _camera_list_statement(
+        auth=auth,
+        department=department,
+        camera_type=camera_type,
+        anpr_viable=anpr_viable,
+        is_live=is_live,
+        q=q,
+    )
     result = await session.execute(stmt)
     return result.scalars().all()
+
+
+@router.get("/cameras/export")
+async def export_cameras(
+    department: str | None = None,
+    camera_type: str | None = None,
+    anpr_viable: bool | None = None,
+    is_live: bool | None = None,
+    q: str | None = None,
+    auth: AuthContext = Depends(get_current_auth),
+    session: AsyncSession = Depends(get_session),
+):
+    """Download only the caller's filtered registry metadata as CSV."""
+    stmt = _camera_list_statement(
+        auth=auth,
+        department=department,
+        camera_type=camera_type,
+        anpr_viable=anpr_viable,
+        is_live=is_live,
+        q=q,
+    )
+    cameras = (await session.execute(stmt)).scalars().all()
+
+    output = io.StringIO(newline="")
+    writer = csv.writer(output)
+    writer.writerow(_CAMERA_EXPORT_COLUMNS)
+    for camera in cameras:
+        writer.writerow([_csv_value(getattr(camera, column)) for column in _CAMERA_EXPORT_COLUMNS])
+
+    add_audit_event(
+        session,
+        actor=auth.user,
+        action="camera_registry.exported",
+        target_type="camera_registry",
+        result="success",
+        details={
+            "rows": len(cameras),
+            "department": department,
+            "camera_type": camera_type,
+            "anpr_viable": anpr_viable,
+            "is_live": is_live,
+            "q": q.strip() if q else None,
+        },
+    )
+    await session.commit()
+
+    filename = f"sentinel-camera-registry-{datetime.now(timezone.utc).date().isoformat()}.csv"
+    return Response(
+        content=output.getvalue(),
+        media_type="text/csv",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
 
 
 @router.get("/cameras/{camera_id}", response_model=CameraOut)
@@ -104,6 +234,35 @@ async def _next_manual_camera_id(session: AsyncSession) -> str:
     return f"manual-{(max(nums) + 1) if nums else 1}"
 
 
+async def _new_manual_camera(
+    session: AsyncSession,
+    *,
+    name: str,
+    location_text: str,
+    rtsp_url: str | None = None,
+    hls_url: str | None = None,
+    webrtc_url: str | None = None,
+) -> Camera:
+    """Allocate a metadata-first camera in the manual-id namespace.
+
+    Both the form and CSV onboarding paths use this helper. Keeping generated
+    IDs in the ``manual-N`` namespace prevents an operator spreadsheet from
+    colliding with a current or future catalogue-assigned camera id.
+    """
+    camera_id = await _next_manual_camera_id(session)
+    max_number = (await session.execute(select(func.max(Camera.camera_number)))).scalar() or 0
+    return Camera(
+        camera_id=camera_id,
+        camera_number=max_number + 1,
+        name=name.strip(),
+        location_text=location_text.strip(),
+        rtsp_url=rtsp_url,
+        hls_url=hls_url,
+        webrtc_url=webrtc_url,
+        is_live=None,  # unknown for a manually-registered camera; no catalogue signal
+    )
+
+
 @router.post("/cameras", response_model=CameraOut, status_code=201)
 async def create_camera(
     payload: CameraCreate,
@@ -125,18 +284,13 @@ async def create_camera(
     if payload.department is not None and await session.get(Department, payload.department) is None:
         raise HTTPException(status_code=422, detail="department must reference an existing department")
 
-    camera_id = await _next_manual_camera_id(session)
-    max_number = (await session.execute(select(func.max(Camera.camera_number)))).scalar() or 0
-
-    camera = Camera(
-        camera_id=camera_id,
-        camera_number=max_number + 1,
-        name=payload.name.strip(),
-        location_text=payload.location_text.strip(),
+    camera = await _new_manual_camera(
+        session,
+        name=payload.name,
+        location_text=payload.location_text,
         rtsp_url=payload.rtsp_url,
         hls_url=payload.hls_url,
         webrtc_url=payload.webrtc_url,
-        is_live=None,  # unknown for a manually-registered camera; no catalogue signal
     )
 
     # Reuse the same operator-field application (and manual-lat/lng ->
@@ -167,7 +321,7 @@ async def create_camera(
         actor=auth.user,
         action="camera.created",
         target_type="camera",
-        target_id=camera_id,
+        target_id=camera.camera_id,
         department=camera.department,
         result="success",
     )
@@ -283,6 +437,7 @@ async def bulk_import(
     valid_departments = set((await session.execute(select(Department.name))).scalars().all())
 
     row_results: list[BulkImportRowResult] = []
+    created = 0
     updated = 0
     failed = 0
     total = 0
@@ -290,19 +445,6 @@ async def bulk_import(
     for row in reader:
         total += 1
         camera_id = (row.get("camera_id") or "").strip()
-        if not camera_id:
-            failed += 1
-            row_results.append(BulkImportRowResult(camera_id="", status="error", errors=["missing camera_id"]))
-            continue
-
-        camera = await session.get(Camera, camera_id)
-        if camera is None:
-            failed += 1
-            row_results.append(
-                BulkImportRowResult(camera_id=camera_id, status="error", errors=["camera_id not found in registry"])
-            )
-            continue
-
         requested_department = (row.get("department") or "").strip()
         if requested_department and requested_department not in valid_departments:
             failed += 1
@@ -311,6 +453,43 @@ async def bulk_import(
                     camera_id=camera_id,
                     status="error",
                     errors=["department must reference an existing department"],
+                )
+            )
+            continue
+
+        if not camera_id:
+            name = (row.get("name") or "").strip()
+            location_text = (row.get("location_text") or "").strip()
+            creation_errors = []
+            if not name:
+                creation_errors.append("name is required when camera_id is blank")
+            if not location_text:
+                creation_errors.append("location_text is required when camera_id is blank")
+            if creation_errors:
+                failed += 1
+                row_results.append(BulkImportRowResult(camera_id="", status="error", errors=creation_errors))
+                continue
+
+            camera = await _new_manual_camera(session, name=name, location_text=location_text)
+            errors = _apply_operator_row(camera, row)
+            if errors:
+                failed += 1
+                row_results.append(BulkImportRowResult(camera_id="", status="error", errors=errors))
+                continue
+
+            session.add(camera)
+            created += 1
+            row_results.append(BulkImportRowResult(camera_id=camera.camera_id, status="created"))
+            continue
+
+        camera = await session.get(Camera, camera_id)
+        if camera is None:
+            failed += 1
+            row_results.append(
+                BulkImportRowResult(
+                    camera_id=camera_id,
+                    status="error",
+                    errors=["camera_id not found in registry; leave camera_id blank to create a manual camera"],
                 )
             )
             continue
@@ -329,8 +508,8 @@ async def bulk_import(
         action="camera.bulk_updated",
         target_type="camera_registry",
         result="success" if failed == 0 else "partial",
-        details={"total_rows": total, "updated": updated, "failed": failed},
+        details={"total_rows": total, "created": created, "updated": updated, "failed": failed},
     )
     await session.commit()
 
-    return BulkImportResult(total_rows=total, updated=updated, failed=failed, results=row_results)
+    return BulkImportResult(total_rows=total, created=created, updated=updated, failed=failed, results=row_results)
