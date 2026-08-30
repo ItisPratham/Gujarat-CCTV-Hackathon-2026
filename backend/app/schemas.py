@@ -4,7 +4,6 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from app.models.camera import (
     CAMERA_TYPES,
-    DEPARTMENTS,
     GEOCODE_CONFIDENCES,
     METADATA_CONFIDENCES,
     OWNERSHIPS,
@@ -21,9 +20,9 @@ class CameraOut(BaseModel):
     name: str
     location_text: str
 
-    rtsp_url: str | None
-    hls_url: str | None
-    webrtc_url: str | None
+    # Raw source URLs remain server-side. Browser playback uses the
+    # authenticated HLS relay and only needs to know if one is available.
+    stream_available: bool
 
     codec: str | None
     width: int | None
@@ -65,8 +64,8 @@ def _validate_choice_fields(
     geocode_confidence: str | None,
 ) -> list[str]:
     errors = []
-    if department is not None and department not in DEPARTMENTS:
-        errors.append(f"department must be one of {DEPARTMENTS}")
+    # Department existence is validated asynchronously against the dynamic
+    # departments table in the camera router.
     if ownership is not None and ownership not in OWNERSHIPS:
         errors.append(f"ownership must be one of {OWNERSHIPS}")
     if camera_type is not None and camera_type not in CAMERA_TYPES:
@@ -81,7 +80,7 @@ def _validate_choice_fields(
 class CameraOperatorUpdate(BaseModel):
     """Fields an operator may set. All optional; only provided fields are applied."""
 
-    department: str | None = Field(default=None, description=f"One of {DEPARTMENTS}")
+    department: str | None = Field(default=None, description="Existing department name")
     ownership: str | None = Field(default=None, description=f"One of {OWNERSHIPS}")
     camera_type: str | None = Field(default=None, description=f"One of {CAMERA_TYPES}")
     connectivity: str | None = None
@@ -123,7 +122,7 @@ class CameraCreate(BaseModel):
     hls_url: str | None = None
     webrtc_url: str | None = None
 
-    department: str | None = Field(default=None, description=f"One of {DEPARTMENTS}")
+    department: str | None = Field(default=None, description="Existing department name")
     ownership: str | None = Field(default=None, description=f"One of {OWNERSHIPS}")
     camera_type: str | None = Field(default=None, description=f"One of {CAMERA_TYPES}")
     connectivity: str | None = None
@@ -334,6 +333,9 @@ class VehicleJourney(BaseModel):
     # silently dropped from sighting_count/stops -- same provenance rule as
     # geocode_confidence elsewhere in the registry.
     unplaced_stops: int
+    # Authorised users receive visible stops plus an explicit count of stops
+    # omitted because their camera belongs to another department.
+    restricted_stops: int = 0
 
 
 class AlertOut(BaseModel):

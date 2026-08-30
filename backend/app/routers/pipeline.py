@@ -6,6 +6,7 @@ from fastapi.responses import FileResponse
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.auth_service import AuthContext, get_authorised_camera, get_current_auth, require_super_admin
 from app.config import get_settings
 from app.db import get_session
 from app.models.camera import Camera
@@ -19,7 +20,10 @@ router = APIRouter()
 
 
 @router.post("/sync", response_model=SyncResult)
-async def sync_catalogue(session: AsyncSession = Depends(get_session)):
+async def sync_catalogue(
+    auth: AuthContext = Depends(get_current_auth), session: AsyncSession = Depends(get_session)
+):
+    require_super_admin(auth)
     try:
         return await run_catalogue_sync(session)
     except httpx.HTTPError as exc:
@@ -34,7 +38,15 @@ async def sync_catalogue(session: AsyncSession = Depends(get_session)):
 
 
 @router.post("/probe", response_model=ProbeRunResult)
-async def probe_streams(camera_id: str | None = None, session: AsyncSession = Depends(get_session)):
+async def probe_streams(
+    camera_id: str | None = None,
+    auth: AuthContext = Depends(get_current_auth),
+    session: AsyncSession = Depends(get_session),
+):
+    if camera_id is None:
+        require_super_admin(auth)
+    else:
+        await get_authorised_camera(session, auth, camera_id, "operator")
     try:
         return await run_stream_probe(session, camera_id=camera_id)
     except ValueError as exc:
@@ -43,8 +55,15 @@ async def probe_streams(camera_id: str | None = None, session: AsyncSession = De
 
 @router.post("/geocode", response_model=GeocodeRunResult)
 async def geocode_cameras(
-    camera_id: str | None = None, force: bool = False, session: AsyncSession = Depends(get_session)
+    camera_id: str | None = None,
+    force: bool = False,
+    auth: AuthContext = Depends(get_current_auth),
+    session: AsyncSession = Depends(get_session),
 ):
+    if camera_id is None:
+        require_super_admin(auth)
+    else:
+        await get_authorised_camera(session, auth, camera_id, "operator")
     try:
         return await run_geocoding(session, camera_id=camera_id, force=force)
     except ValueError as exc:
@@ -52,7 +71,7 @@ async def geocode_cameras(
 
 
 @router.get("/geocode/search", response_model=list[GeocodeSearchResult])
-async def geocode_search(q: str):
+async def geocode_search(q: str, _auth: AuthContext = Depends(get_current_auth)):
     """Free-text place search for the registry's map-picker search box (not
     part of the onboarding pipeline -- see search_locations's docstring)."""
     if not q.strip():
@@ -61,7 +80,15 @@ async def geocode_search(q: str):
 
 
 @router.post("/survey/capture")
-async def capture_survey(camera_id: str | None = None, session: AsyncSession = Depends(get_session)):
+async def capture_survey(
+    camera_id: str | None = None,
+    auth: AuthContext = Depends(get_current_auth),
+    session: AsyncSession = Depends(get_session),
+):
+    if camera_id is None:
+        require_super_admin(auth)
+    else:
+        await get_authorised_camera(session, auth, camera_id, "operator")
     stmt = select(Camera)
     if camera_id is not None:
         stmt = stmt.where(Camera.camera_id == camera_id)
@@ -77,7 +104,12 @@ async def capture_survey(camera_id: str | None = None, session: AsyncSession = D
 
 
 @router.get("/survey/{camera_id}/frame")
-async def get_survey_frame(camera_id: str):
+async def get_survey_frame(
+    camera_id: str,
+    auth: AuthContext = Depends(get_current_auth),
+    session: AsyncSession = Depends(get_session),
+):
+    await get_authorised_camera(session, auth, camera_id, "viewer")
     settings = get_settings()
     path = os.path.join(settings.survey_dir, f"cam{camera_id}.jpg")
     if not os.path.exists(path):

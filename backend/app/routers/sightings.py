@@ -5,6 +5,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import plate_format
+from app.auth_service import AuthContext, authorised_departments, get_current_auth, require_worker_token
 from app.db import get_session
 from app.models.alert import Alert
 from app.models.camera import Camera, Sighting
@@ -22,7 +23,11 @@ ALERT_DEDUP_WINDOW = timedelta(minutes=15)
 
 
 @router.post("/sightings", response_model=SightingIngestResult, status_code=201)
-async def create_sighting(payload: SightingCreate, session: AsyncSession = Depends(get_session)):
+async def create_sighting(
+    payload: SightingCreate,
+    _worker: None = Depends(require_worker_token),
+    session: AsyncSession = Depends(get_session),
+):
     camera = await session.get(Camera, payload.camera_id)
     if camera is None:
         raise HTTPException(status_code=404, detail=f"Camera {payload.camera_id!r} not found")
@@ -95,9 +100,13 @@ async def list_sightings(
     since: datetime | None = None,
     until: datetime | None = None,
     limit: int = 200,
+    auth: AuthContext = Depends(get_current_auth),
     session: AsyncSession = Depends(get_session),
 ):
-    stmt = select(Sighting)
+    stmt = select(Sighting).join(Camera, Camera.camera_id == Sighting.camera_id)
+    allowed = authorised_departments(auth)
+    if allowed is not None:
+        stmt = stmt.where(Camera.department.in_(allowed))
     if plate is not None:
         stmt = stmt.where(Sighting.plate == plate_format.normalise(plate))
     if camera_id is not None:
@@ -111,7 +120,11 @@ async def list_sightings(
 
 
 @router.get("/vehicles/{plate}/journey", response_model=VehicleJourney)
-async def vehicle_journey(plate: str, session: AsyncSession = Depends(get_session)):
+async def vehicle_journey(
+    plate: str,
+    auth: AuthContext = Depends(get_current_auth),
+    session: AsyncSession = Depends(get_session),
+):
     """Ordered, camera-joined movement history for one plate.
 
     A plate with no sightings is not an error -- returns an empty journey,
@@ -124,7 +137,10 @@ async def vehicle_journey(plate: str, session: AsyncSession = Depends(get_sessio
         .where(Sighting.plate == normalised)
         .order_by(Sighting.seen_at.asc())
     )
-    rows = (await session.execute(stmt)).all()
+    all_rows = (await session.execute(stmt)).all()
+    allowed = authorised_departments(auth)
+    rows = all_rows if allowed is None else [(s, c) for s, c in all_rows if c.department in allowed]
+    restricted = len(all_rows) - len(rows)
 
     stops: list[JourneyStop] = []
     camera_ids: set[str] = set()
@@ -158,4 +174,5 @@ async def vehicle_journey(plate: str, session: AsyncSession = Depends(get_sessio
         last_seen=stops[-1].seen_at if stops else None,
         stops=stops,
         unplaced_stops=unplaced,
+        restricted_stops=restricted,
     )

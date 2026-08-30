@@ -18,12 +18,13 @@ catalogue-sourced registry rows, so run this only against an intended test
 database and configured environment.
 
 Usage (from backend/, using the backend's own .venv):
-    ../.venv/bin/python scripts/smoke_test.py                        # fast tests only
-    ../.venv/bin/python scripts/smoke_test.py --live                 # + live camera pipeline
-    ../.venv/bin/python scripts/smoke_test.py --live --camera-id 10  # pin a camera instead of probing
-    ../.venv/bin/python scripts/smoke_test.py --base-url http://127.0.0.1:8000
+    <venv>/bin/python scripts/smoke_test.py                        # fast tests only
+    <venv>/bin/python scripts/smoke_test.py --live                 # + live camera pipeline
+    <venv>/bin/python scripts/smoke_test.py --live --camera-id 10  # pin a camera instead of probing
+    <venv>/bin/python scripts/smoke_test.py --base-url http://127.0.0.1:8000
 
-Assumes the backend is already running and Postgres is reachable.
+Assumes the backend is already running, Postgres is reachable, and the
+SUPER_ADMIN_* and WORKER_API_TOKEN values match the backend process.
 """
 
 import argparse
@@ -56,6 +57,17 @@ class Ctx:
         self.base_url = base_url.rstrip("/")
         self.client = httpx.Client(base_url=self.base_url, timeout=30.0)
         settings = get_settings()
+        if not settings.super_admin_email or not settings.super_admin_password:
+            raise RuntimeError("SUPER_ADMIN_EMAIL and SUPER_ADMIN_PASSWORD are required for smoke tests")
+        if not settings.worker_api_token:
+            raise RuntimeError("WORKER_API_TOKEN is required for smoke tests")
+        self.worker_headers = {"X-Sentinel-Worker-Token": settings.worker_api_token}
+        login = self.client.post(
+            "/api/auth/login",
+            json={"email": settings.super_admin_email, "password": settings.super_admin_password},
+        )
+        if login.status_code != 200:
+            raise RuntimeError(f"super-admin login failed with HTTP {login.status_code}: {login.text[:200]}")
         self.db = psycopg2.connect(_pg_dsn(settings.sync_database_url))
         self.db.autocommit = True
 
@@ -100,8 +112,11 @@ def check(name):
 
 @check("health check")
 def test_health(ctx):
+    unauthenticated = httpx.get(f"{ctx.base_url}/api/health", timeout=10.0)
+    if unauthenticated.status_code != 401:
+        return False, f"unauthenticated health should 401, got {unauthenticated.status_code}"
     r = ctx.client.get("/api/health")
-    return r.status_code == 200 and r.json().get("status") == "ok", f"HTTP {r.status_code}"
+    return r.status_code == 200 and r.json().get("status") == "ok", f"unauthenticated 401; authenticated HTTP {r.status_code}"
 
 
 @check("camera list")
@@ -142,8 +157,8 @@ def test_manual_camera_lifecycle(ctx):
         created_ids.append(cam["camera_id"])
         if not cam["camera_id"].startswith("manual-"):
             return False, f"expected manual-N id, got {cam['camera_id']!r}"
-        if cam["rtsp_url"] is not None:
-            return False, "metadata-only camera should have rtsp_url=null"
+        if cam["stream_available"] is not False:
+            return False, "metadata-only camera should have stream_available=false"
 
         r2 = ctx.client.post("/api/cameras", json={
             "name": f"{MARKER} camera 2", "location_text": f"{MARKER} location 2",
@@ -307,7 +322,7 @@ def test_sighting_matching_and_dedup(ctx):
     now = datetime.now(timezone.utc)
     try:
         # 1. sighting with no matching watchlist entry yet.
-        r1 = ctx.client.post("/api/sightings", json={
+        r1 = ctx.client.post("/api/sightings", headers=ctx.worker_headers, json={
             "camera_id": camera_id, "plate": plate, "confidence": 0.9,
             "seen_at": now.isoformat(),
         })
@@ -320,7 +335,7 @@ def test_sighting_matching_and_dedup(ctx):
             return False, f"watchlist create HTTP {rw.status_code}"
 
         # 3. same plate again -> should match and create exactly one alert.
-        r2 = ctx.client.post("/api/sightings", json={
+        r2 = ctx.client.post("/api/sightings", headers=ctx.worker_headers, json={
             "camera_id": camera_id, "plate": plate, "confidence": 0.95,
             "seen_at": (now + timedelta(minutes=1)).isoformat(),
         })
@@ -329,7 +344,7 @@ def test_sighting_matching_and_dedup(ctx):
         alert_id = r2.json()["alert_id"]
 
         # 4. same plate again immediately -> deduped, no new alert.
-        r3 = ctx.client.post("/api/sightings", json={
+        r3 = ctx.client.post("/api/sightings", headers=ctx.worker_headers, json={
             "camera_id": camera_id, "plate": plate, "confidence": 0.9,
             "seen_at": (now + timedelta(minutes=2)).isoformat(),
         })
@@ -392,7 +407,7 @@ def test_analytics_modes_and_counts(ctx):
             "window_start": "2026-08-29T18:00:00Z", "window_end": "2026-08-29T18:00:30Z",
             "unique_tracks": 0, "peak_concurrent": 0,
         }
-        r = ctx.client.post("/api/analytics/counts", json=payload)
+        r = ctx.client.post("/api/analytics/counts", headers=ctx.worker_headers, json=payload)
         if r.status_code != 201 or r.json()["unique_tracks"] != 0:
             return False, f"zero-count POST failed: HTTP {r.status_code} {r.text[:200]}"
         count_id = r.json()["id"]

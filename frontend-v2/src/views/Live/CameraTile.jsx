@@ -26,7 +26,7 @@ export default function CameraTile({ camera, active, focused, paused, onFocus, o
     videoRef,
   );
 
-  if (!camera.hls_url) {
+  if (!camera.stream_available) {
     return (
       <div ref={visRef} className={`camera-tile camera-tile-empty${focused ? " focused" : ""}`}>
         <div className="camera-tile-placeholder">no stream URL</div>

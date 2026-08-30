@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 
 import { api } from "../../api.js";
 import { MetadataBadge } from "../../components/Badge.jsx";
+import { canAccessDepartment, useAuth } from "../../context/AuthContext.jsx";
 import { useCameras } from "../../context/CamerasContext.jsx";
-import { DEPARTMENTS } from "../Registry/constants.js";
+import { useDepartments } from "../../context/DepartmentsContext.jsx";
 import AnalyticsToggle from "./AnalyticsToggle.jsx";
 import CameraTile from "./CameraTile.jsx";
 import DetectorView from "./DetectorView.jsx";
@@ -24,6 +25,8 @@ function initialStreamLimit() {
 
 export default function LiveView() {
   const { cameras, refresh } = useCameras();
+  const { user } = useAuth();
+  const { names: departments } = useDepartments();
   const [dept, setDept] = useState("");
   const [anpr, setAnpr] = useState("");
   const [analyticsFilter, setAnalyticsFilter] = useState("");
@@ -46,7 +49,7 @@ export default function LiveView() {
   );
 
   const focusedCamera = cameras.find((c) => c.camera_id === focusedId) ?? null;
-  const focusedHasStream = Boolean(focusedCamera?.hls_url);
+  const focusedHasStream = Boolean(focusedCamera?.stream_available);
   // "Selecting a tile promotes it and demotes the rest to a strip" -- the
   // focused camera is shown once, large, not duplicated in the strip.
   const stripCameras = filtered.filter((c) => c.camera_id !== focusedId);
@@ -61,7 +64,10 @@ export default function LiveView() {
   const changeFocus = useCallback(
     (nextId) => {
       const leaving = cameras.find((c) => c.camera_id === focusedId);
-      if (leaving && leaving.analytics_enabled && leaving.camera_id !== nextId) {
+      if (
+        leaving && leaving.analytics_enabled && leaving.camera_id !== nextId
+        && canAccessDepartment(user, leaving.department, "operator")
+      ) {
         api(`/cameras/${leaving.camera_id}`, {
           method: "PUT",
           headers: { "Content-Type": "application/json" },
@@ -72,7 +78,7 @@ export default function LiveView() {
       }
       setFocusedId(nextId);
     },
-    [cameras, focusedId, refresh]
+    [cameras, focusedId, refresh, user]
   );
 
   const handleVisibilityChange = useCallback((cameraId, visible) => {
@@ -112,7 +118,7 @@ export default function LiveView() {
 
       const streamableVisible = (id) => {
         const cam = stripCameras.find((c) => c.camera_id === id);
-        return cam && cam.hls_url && visibleIds.has(id);
+        return cam && cam.stream_available && visibleIds.has(id);
       };
 
       // 1. Incumbents that are still visible keep their slots.
@@ -128,7 +134,7 @@ export default function LiveView() {
       for (const c of stripCameras) {
         if (budget <= 0) break;
         if (next.has(c.camera_id)) continue;
-        if (!c.hls_url || !visibleIds.has(c.camera_id)) continue;
+        if (!c.stream_available || !visibleIds.has(c.camera_id)) continue;
         next.add(c.camera_id);
         budget -= 1;
       }
@@ -139,7 +145,7 @@ export default function LiveView() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [visibleIds, focusedId, focusedHasStream, streamLimit, stripIdsKey]);
 
-  const streamable = filtered.filter((c) => c.hls_url);
+  const streamable = filtered.filter((c) => c.stream_available);
   const streamingCount = streamable.filter((c) => activeIds.has(c.camera_id)).length;
   const atCap = streamingCount >= streamLimit;
 
@@ -164,7 +170,7 @@ export default function LiveView() {
       <div className="toolbar">
         <select value={dept} onChange={(e) => setDept(e.target.value)}>
           <option value="">All departments</option>
-          {DEPARTMENTS.map((d) => (
+          {departments.map((d) => (
             <option key={d}>{d}</option>
           ))}
         </select>

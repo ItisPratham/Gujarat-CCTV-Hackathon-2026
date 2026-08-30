@@ -25,6 +25,7 @@ Usage:
 
 import argparse
 import json
+import os
 import time
 import urllib.error
 import urllib.request
@@ -69,10 +70,14 @@ def post_sighting(report_to, payload):
     None on failure (logged, never raised -- a dropped report should not kill
     a worker that is otherwise tracking fine)."""
     data = json.dumps(payload).encode("utf-8")
+    worker_token = os.environ.get("SENTINEL_WORKER_API_TOKEN")
+    headers = {"Content-Type": "application/json"}
+    if worker_token:
+        headers["X-Sentinel-Worker-Token"] = worker_token
     req = urllib.request.Request(
         report_to.rstrip("/") + "/api/sightings",
         data=data,
-        headers={"Content-Type": "application/json"},
+        headers=headers,
         method="POST",
     )
     try:

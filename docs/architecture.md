@@ -213,6 +213,11 @@ Scale assumptions must be quantified in the HLD:
 
 ## Security and privacy boundaries
 
+- The Phase 1 identity and access decision is [ADR 0003](decisions/0003-department-rbac.md): `super_admin`, `department_admin`, and `department_user` roles plus per-department `viewer`/`operator` grants.
+- The API, not the React UI, enforces the boundary. Camera/media access, observations, alerts, analytics, journeys, reports, and survey frames are filtered or rejected before data is returned.
+- Human users authenticate with an opaque HttpOnly session cookie; only a token digest is stored. Worker ingestion uses a separate service token.
+- The home department is granted automatically. Only the super admin may add cross-department access; department admins govern employees in their own home department.
+- Raw camera endpoints remain in the backend/worker trust zone. Browser clients receive a capability flag and use the authenticated HLS relay.
 - Credentials are referenced through environment/secret identifiers, never stored in registry rows or Git.
 - TLS protects service and external connections where supported.
 - Camera/media networks are isolated from public/operator networks.

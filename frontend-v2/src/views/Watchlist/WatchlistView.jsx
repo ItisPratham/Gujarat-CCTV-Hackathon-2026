@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 
 import { api } from "../../api.js";
 import { useToast } from "../../components/Toast.jsx";
+import { isSuperAdmin, useAuth } from "../../context/AuthContext.jsx";
 import WatchlistEntryModal from "./WatchlistEntryModal.jsx";
 
 function severityBadge(sev) {
@@ -11,6 +12,8 @@ function severityBadge(sev) {
 }
 
 export default function WatchlistView() {
+  const { user } = useAuth();
+  const canManage = isSuperAdmin(user);
   const [entries, setEntries] = useState([]);
   const [activeOnly, setActiveOnly] = useState(false);
   const [editing, setEditing] = useState(null);
@@ -61,19 +64,21 @@ export default function WatchlistView() {
           Active only
         </label>
         <div className="spacer" />
-        <label
-          className="secondary"
-          style={{
-            display: "inline-flex", alignItems: "center", gap: 6, border: "1px solid var(--border)",
-            padding: "6px 12px", borderRadius: 6, cursor: "pointer", fontSize: 13, background: "white",
-          }}
-        >
-          Bulk import CSV
-          <input type="file" accept=".csv" style={{ display: "none" }} onChange={handleBulkImport} />
-        </label>
-        <button className="primary" onClick={() => setCreating(true)}>
-          + Add entry
-        </button>
+        {canManage && (
+          <>
+            <label
+              className="secondary"
+              style={{
+                display: "inline-flex", alignItems: "center", gap: 6, border: "1px solid var(--border)",
+                padding: "6px 12px", borderRadius: 6, cursor: "pointer", fontSize: 13, background: "white",
+              }}
+            >
+              Bulk import CSV
+              <input type="file" accept=".csv" style={{ display: "none" }} onChange={handleBulkImport} />
+            </label>
+            <button className="primary" onClick={() => setCreating(true)}>+ Add entry</button>
+          </>
+        )}
       </div>
 
       {entries.length === 0 ? (
@@ -107,12 +112,12 @@ export default function WatchlistView() {
                 </td>
                 <td>{new Date(entry.created_at).toLocaleDateString()}</td>
                 <td>
-                  <button className="link-btn" onClick={() => setEditing(entry)}>
-                    Edit
-                  </button>{" "}
-                  <button className="link-btn" onClick={() => handleDelete(entry)}>
-                    Delete
-                  </button>
+                  {canManage && (
+                    <>
+                      <button className="link-btn" onClick={() => setEditing(entry)}>Edit</button>{" "}
+                      <button className="link-btn" onClick={() => handleDelete(entry)}>Delete</button>
+                    </>
+                  )}
                 </td>
               </tr>
             ))}
@@ -120,8 +125,8 @@ export default function WatchlistView() {
         </table>
       )}
 
-      <WatchlistEntryModal open={!!editing} entry={editing} onClose={() => setEditing(null)} onSaved={load} />
-      <WatchlistEntryModal open={creating} entry={null} onClose={() => setCreating(false)} onSaved={load} />
+      {canManage && <WatchlistEntryModal open={!!editing} entry={editing} onClose={() => setEditing(null)} onSaved={load} />}
+      {canManage && <WatchlistEntryModal open={creating} entry={null} onClose={() => setCreating(false)} onSaved={load} />}
     </section>
   );
 }

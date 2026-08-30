@@ -21,6 +21,7 @@ Usage:
 
 import argparse
 import json
+import os
 import time
 import urllib.error
 import urllib.request
@@ -62,10 +63,14 @@ def post_count(report_to, payload):
     """POST one window's aggregate to the backend. Returns the parsed
     response dict, or None on failure (logged, never raised)."""
     data = json.dumps(payload).encode("utf-8")
+    worker_token = os.environ.get("SENTINEL_WORKER_API_TOKEN")
+    headers = {"Content-Type": "application/json"}
+    if worker_token:
+        headers["X-Sentinel-Worker-Token"] = worker_token
     req = urllib.request.Request(
         report_to.rstrip("/") + "/api/analytics/counts",
         data=data,
-        headers={"Content-Type": "application/json"},
+        headers=headers,
         method="POST",
     )
     try:

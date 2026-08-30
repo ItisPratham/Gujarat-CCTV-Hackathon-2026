@@ -4,14 +4,17 @@
 export const API = "/api";
 
 export async function api(path, opts = {}) {
-  const resp = await fetch(API + path, opts);
+  const resp = await fetch(API + path, { credentials: "same-origin", ...opts });
   if (!resp.ok) {
     let detail = resp.statusText;
     try {
       const body = await resp.json();
       detail = JSON.stringify(body.detail ?? body);
-    } catch (_) {
+    } catch {
       // response wasn't JSON; keep statusText
+    }
+    if (resp.status === 401 && path !== "/auth/login") {
+      window.dispatchEvent(new CustomEvent("sentinel:unauthorised"));
     }
     throw new Error(`${resp.status}: ${detail}`);
   }
@@ -23,7 +26,7 @@ export async function api(path, opts = {}) {
 // The gateway's edge sends a malformed, duplicated Access-Control-Allow-Origin
 // header (confirmed with `curl -v` against the raw stream URL) that every
 // CORS-enforcing browser rejects outright -- so hls.js can never load
-// `camera.hls_url` directly from here. The backend's /hls proxy (see
+// a raw camera URL directly from here. The backend's /hls proxy (see
 // app/routers/hls_proxy.py) relays the same playlist/segments same-origin,
 // sidestepping the browser's CORS check entirely.
 // `viewer` is an opaque per-player token. It scopes the backend's upstream
@@ -49,10 +52,12 @@ export async function api(path, opts = {}) {
 // In a production build the app is served by FastAPI from this same origin,
 // so MEDIA_ORIGIN is empty and these stay same-origin relative URLs exactly
 // as before -- no CORS request is made.
-const MEDIA_ORIGIN = import.meta.env.DEV ? "http://127.0.0.1:8000" : "";
+const MEDIA_ORIGIN = import.meta.env.DEV
+  ? `${window.location.protocol}//${window.location.hostname}:8000`
+  : "";
 
 export function hlsProxyUrl(camera, viewer = "default") {
-  return camera?.hls_url
+  return camera?.stream_available
     ? `${MEDIA_ORIGIN}${API}/hls/${camera.camera_id}/${viewer}/index.m3u8`
     : null;
 }

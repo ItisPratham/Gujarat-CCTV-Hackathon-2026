@@ -2,7 +2,7 @@
 
 FastAPI + PostgreSQL/PostGIS implementation of the camera registry and onboarding pipeline described in [../docs/model1-build-spec.md](../docs/model1-build-spec.md).
 
-The active operator console is `frontend-v2/`. FastAPI serves its production build at `/` when `frontend-v2/dist/` exists; otherwise `/` falls back to the legacy vanilla UI. The legacy UI is always available at `/legacy`.
+The active operator console is `frontend-v2/`. FastAPI serves its production build at `/` when `frontend-v2/dist/` exists. The old vanilla UI remains in the repository as historical migration context but is not served because it has no authentication flow.
 
 ## Prerequisites
 
@@ -26,7 +26,8 @@ psql -d sentinel -c "CREATE EXTENSION IF NOT EXISTS postgis;"
 cd backend
 cp .env.example .env
 # edit database URLs for your local user/socket and obtain sandbox endpoint
-# values through the approved team channel; never commit the populated .env
+# values through the approved team channel. Also set a long demo super-admin
+# password and a distinct worker token; never commit the populated .env.
 ../.venv/bin/alembic upgrade head
 ```
 
@@ -52,14 +53,18 @@ DYLD_LIBRARY_PATH="/opt/homebrew/lib" ../.venv/bin/uvicorn app.main:app --reload
 ```
 
 - UI: http://127.0.0.1:8000/
-- API docs (OpenAPI): http://127.0.0.1:8000/docs
-- Health check: http://127.0.0.1:8000/api/health
+- API docs (after login): http://127.0.0.1:8000/docs
+- Authenticated health check: http://127.0.0.1:8000/api/health
 
 `DYLD_LIBRARY_PATH` is only needed on macOS/Homebrew for WeasyPrint's native libs (cairo/pango/gdk-pixbuf); it's a no-op elsewhere.
 
+At startup the backend idempotently creates the demo super admin from `SUPER_ADMIN_EMAIL`, `SUPER_ADMIN_PASSWORD`, and `SUPER_ADMIN_NAME`. The secret is never embedded in source. Open the UI to sign in or submit a department registration request. Super admins approve department-admin requests; department admins approve employees in their own department. See [ADR 0003](../docs/decisions/0003-department-rbac.md).
+
+Except for login, registration submission/options, and static login assets, routes require the HttpOnly browser session. `POST /api/sightings` and `POST /api/analytics/counts` instead require the separate `X-Sentinel-Worker-Token`; local worker subprocesses receive it from `WORKER_API_TOKEN` without writing it to arguments or logs.
+
 ## Running the onboarding pipeline
 
-Each stage is idempotent and independently re-runnable, matching the build spec:
+Each stage is idempotent and independently re-runnable, matching the build spec. The examples below assume an authenticated cookie jar created through `/api/auth/login`; using the operator UI avoids manually handling the HttpOnly session.
 
 ```bash
 curl -X POST http://127.0.0.1:8000/api/sync              # Stage 1: catalogue sync
@@ -85,16 +90,19 @@ cd backend
 
 ## Tests
 
-`scripts/smoke_test.py` exercises a useful API slice against a running backend: camera CRUD/bulk update, catalogue sync, gap-analysis export, watchlist CRUD/bulk import, sighting ingestion, watchlist matching, alert deduplication and lifecycle, and journey lookup. Its created rows use a `SMOKETEST` marker and are cleaned up afterward.
+`scripts/smoke_test.py` exercises a useful API slice against a running backend: authenticated camera CRUD/bulk update, catalogue sync, gap-analysis export, watchlist CRUD/bulk import, worker-authenticated sighting ingestion, watchlist matching, alert deduplication/lifecycle, and journey lookup. Its created rows use a `SMOKETEST` marker and are cleaned up afterward. The test process must have the same `SUPER_ADMIN_*` and `WORKER_API_TOKEN` settings as the backend.
+
+`scripts/rbac_smoke_test.py` uses synthetic accounts/cameras to verify unauthenticated denial, the two-level approval flow, viewer/operator boundaries, home and cross-department grants, and audit events. It cleans up those synthetic rows afterward.
 
 ```bash
 cd backend
 ../.venv/bin/python scripts/smoke_test.py                        # non-ML API checks; catalogue sync still contacts the configured sandbox
 ../.venv/bin/python scripts/smoke_test.py --live                 # + starts a real analytics worker against a live camera
 ../.venv/bin/python scripts/smoke_test.py --live --camera-id 10  # pin a camera instead of auto-probing
+../.venv/bin/python scripts/rbac_smoke_test.py                    # department RBAC workflow
 ```
 
-The default run is not a complete offline or deterministic test suite: its catalogue-sync check can contact the configured sandbox and skip when unavailable. It does not prove the GIS UI, probe/survey/geocode completion, RBAC/audit, health history, registry export, ML accuracy, or a clean-clone setup. Record the command, revision, environment, redacted output, and skips before treating a run as checkpoint evidence.
+The default run is not a complete offline or deterministic test suite: its catalogue-sync check can contact the configured sandbox and skip when unavailable. Together the two scripts provide API-level RBAC/audit evidence, but they do not prove the GIS UI, browser playback, probe/survey/geocode completion, health history, registry export, ML accuracy, production identity security, or a clean-clone setup. Record the command, revision, environment, redacted output, and skips before treating a run as checkpoint evidence.
 
 The optional `--live` test probes for a currently reachable camera rather than assuming a fixed ID. It reports worker lifecycle separately from whether a plate happened to be confirmed during the run. Do not use `--live` for routine verification, and never retain observed identifiers or footage in Git or shared logs.
 

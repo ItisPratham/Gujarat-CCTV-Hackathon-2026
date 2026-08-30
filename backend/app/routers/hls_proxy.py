@@ -7,6 +7,7 @@ from fastapi.responses import Response
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.auth_service import AuthContext, get_authorised_camera, get_current_auth
 from app.db import get_session
 from app.models.camera import Camera
 
@@ -63,6 +64,7 @@ async def hls_proxy(
     viewer: str,
     filename: str,
     request: Request,
+    auth: AuthContext = Depends(get_current_auth),
     session: AsyncSession = Depends(get_session),
 ):
     """Relays HLS playlists and segments through the backend so the browser
@@ -81,6 +83,7 @@ async def hls_proxy(
     parameter would be dropped the moment the master playlist points at
     `video1_stream.m3u8?session=...`.
     """
+    await get_authorised_camera(session, auth, camera_id, "viewer")
     hls_url = _hls_url_cache.get(camera_id)
     if hls_url is None:
         result = await session.execute(select(Camera.hls_url).where(Camera.camera_id == camera_id))

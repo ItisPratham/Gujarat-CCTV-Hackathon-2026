@@ -61,10 +61,20 @@ export function useHlsPlayer(makeSrc, videoRef, onHlsReady) {
     const video = videoRef.current;
     if (!src || !video) return undefined;
 
+    // Native HLS (Safari) must opt into sending the same host-scoped auth
+    // cookie when dev media is sharded from :5173 to :8000.
+    video.crossOrigin = "use-credentials";
+
     let destroyed = false;
 
     if (Hls.isSupported()) {
       const hls = new Hls({
+        // Dev media is deliberately sharded onto port 8000. The auth cookie
+        // is host-scoped (not port-scoped), and credentialed XHR keeps the
+        // HLS relay protected without giving the browser a raw stream URL.
+        xhrSetup: (xhr) => {
+          xhr.withCredentials = true;
+        },
         // Low-latency mode off on purpose. The gateway publishes LL-HLS
         // parts with PART-TARGET~0.32s, and playback runs through the
         // backend's same-origin relay (hls_proxy.py, required because the

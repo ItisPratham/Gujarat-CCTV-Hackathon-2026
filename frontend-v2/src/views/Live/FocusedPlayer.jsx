@@ -17,7 +17,7 @@ export default function FocusedPlayer({ camera }) {
   const [latency, setLatency] = useState(null);
 
   const { reconnects, stalled } = useHlsPlayer(
-    camera?.hls_url ? (viewer) => hlsProxyUrl(camera, viewer) : null,
+    camera?.stream_available ? (viewer) => hlsProxyUrl(camera, viewer) : null,
     videoRef,
     (hls) => {
       hlsRef.current = hls;
@@ -25,7 +25,7 @@ export default function FocusedPlayer({ camera }) {
   );
 
   useEffect(() => {
-    if (!camera?.hls_url) {
+    if (!camera?.stream_available) {
       setLatency(null);
       return undefined;
     }
@@ -34,13 +34,13 @@ export default function FocusedPlayer({ camera }) {
       if (typeof l === "number" && Number.isFinite(l)) setLatency(l);
     }, 1000);
     return () => clearInterval(interval);
-  }, [camera?.hls_url]);
+  }, [camera?.stream_available]);
 
   if (!camera) {
     return <div className="focused-player empty">Select a camera to focus it.</div>;
   }
 
-  if (!camera.hls_url) {
+  if (!camera.stream_available) {
     return <div className="focused-player empty">{camera.name} has no stream URL — nothing to play.</div>;
   }
 

@@ -42,11 +42,41 @@ GET  /api/vehicles/:plate/journey  ordered, camera-joined movement history for o
 GET  /api/analytics/telemetry/:camera_id   what the detector is seeing now (?mode=vehicle|person)
 GET  /api/analytics/snapshot/:camera_id    latest annotated frame, boxes drawn (?mode=)
 GET  /api/hls/:camera_id/:viewer/:filename same-origin HLS relay for browser playback -- see note below
+
+POST /api/auth/login                       create an HttpOnly browser session
+POST /api/auth/logout                      revoke the current session
+GET  /api/auth/me                          current identity, role, and department grants
+GET  /api/auth/registration-options        public active-department list for registration
+POST /api/registration-requests            public employee/department-admin access request
+GET  /api/departments                      active departments visible to the current user
+POST /api/admin/departments                create department (super admin)
+GET  /api/admin/registration-requests      list requests within the current admin's authority
+POST /api/admin/registration-requests/:id/approve
+POST /api/admin/registration-requests/:id/reject
+GET  /api/admin/users                      users within the current admin's authority
+PUT  /api/admin/users/:id/status           enable/disable account
+PUT  /api/admin/users/:id/grants/:department
+DELETE /api/admin/users/:id/grants/:department
+GET  /api/admin/audit-events               role-scoped access/change audit
 ```
 
-This surface has no authentication yet and diverges from the target contract's resource names, error shape, pagination, and `/api/v1` base path. Authentication/RBAC and audit are mandatory gaps, not out-of-scope work. A live OpenAPI document is served at `/docs` and `/openapi.json` while the backend is running.
+The surface is authenticated and department-scoped according to ADR 0003, but still diverges from the target contract's resource names, error shape, pagination, and `/api/v1` base path. Login, registration submission/options, and static login assets are public. Health, OpenAPI/Swagger, application data, media relays, and administration require authentication. A live OpenAPI document is served at `/docs` and `/openapi.json` after login.
 
-Security gap: the current `CameraOut` schema returns raw RTSP/HLS/WebRTC values. Probe/capture and worker diagnostics were changed to redact endpoints, but this response contract still makes the application unsuitable for hosting outside a trusted local environment until source endpoints are separated from ordinary camera metadata and protected by RBAC.
+`CameraOut` does not return RTSP/HLS/WebRTC values. It exposes `stream_available`; an authorised browser requests media through `/api/hls/...`, where the backend rechecks its department grant before resolving the source endpoint. Camera creation may accept endpoint values from a super admin, but response serialization never echoes them.
+
+### Current access matrix
+
+| Capability | Viewer grant | Operator grant | Department admin | Super admin | Worker token |
+|---|---:|---:|---:|---:|---:|
+| Read camera/live/sighting/alert/analytics/journey/report data in granted department | Yes | Yes | Home department | All | No |
+| Start/stop per-camera analytics; acknowledge/resolve alerts | No | Granted department | Home department | All | No |
+| Edit camera metadata | No | No | Home department | All | No |
+| Approve department users and set home clearance | No | No | Home department | All | No |
+| Create departments, approve department admins, manage cross-department grants | No | No | No | Yes | No |
+| Manage global watchlist and catalogue-wide operations | No | No | No | Yes | No |
+| Post sightings/person-count aggregates | No | No | No | No | Yes |
+
+The registration password hash is transferred to the approved user and removed from the reviewed request. Disabled accounts have all sessions revoked. Department grants are evaluated on every request, so a grant or clearance change applies without requiring a new login.
 
 **Manual onboarding (`POST /api/cameras`).** camera_id and camera_number are assigned server-side, never supplied by the caller: camera_id is `manual-<n>`, guaranteed disjoint from any catalogue-sourced id so a later `POST /api/sync` can never collide with or silently overwrite a manually-registered row (Stage 1's disappeared-camera check also explicitly excludes `manual-*` ids for the same reason). `rtsp_url`/`hls_url`/`webrtc_url` are nullable on this table specifically to allow metadata-only registration -- a camera can be onboarded before its stream is wired up, and Stage 2/3 already skip cameras with no URL safely.
 
@@ -278,7 +308,7 @@ The plate values below are synthetic contract examples, not observed vehicle ide
 ## Open contract decisions
 
 - Final ID format.
-- Authentication and authorisation mechanism.
+- Production identity provider and MFA/session-hardening mechanism (the Phase 1 mechanism is fixed by ADR 0003).
 - Event transport and delivery semantics.
 - Stream epoch creation and source-PTS-to-UTC event-time anchoring.
 - Evidence storage and signed-access policy.

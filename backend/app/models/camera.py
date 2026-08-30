@@ -16,7 +16,6 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db import Base
 
-DEPARTMENTS = ("Health", "Police", "GSRTC", "Panchayat", "Municipal")
 OWNERSHIPS = ("government", "private")
 CAMERA_TYPES = ("fixed", "ptz", "analog", "ip")
 TRANSPORTS = ("rtsp", "hls", "none")
@@ -27,7 +26,6 @@ METADATA_CONFIDENCES = ("confirmed", "inferred")
 class Camera(Base):
     __tablename__ = "cameras"
     __table_args__ = (
-        CheckConstraint(f"department IS NULL OR department IN {DEPARTMENTS}", name="ck_cameras_department"),
         CheckConstraint(f"ownership IS NULL OR ownership IN {OWNERSHIPS}", name="ck_cameras_ownership"),
         CheckConstraint(f"camera_type IS NULL OR camera_type IN {CAMERA_TYPES}", name="ck_cameras_camera_type"),
         CheckConstraint(f"transport_ok IS NULL OR transport_ok IN {TRANSPORTS}", name="ck_cameras_transport_ok"),
@@ -69,6 +67,8 @@ class Camera(Base):
     geocode_confidence: Mapped[str | None] = mapped_column(Text)
     geog: Mapped[str | None] = mapped_column(Geography(geometry_type="POINT", srid=4326, spatial_index=False))
 
+    # Dynamic FK added by the RBAC migration. The value remains the
+    # department name to preserve the existing API and CSV contracts.
     department: Mapped[str | None] = mapped_column(Text)
     ownership: Mapped[str | None] = mapped_column(Text)
     camera_type: Mapped[str | None] = mapped_column(Text)
@@ -89,6 +89,11 @@ class Camera(Base):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False
     )
+
+    @property
+    def stream_available(self) -> bool:
+        """Public API capability flag; raw source endpoints stay server-side."""
+        return bool(self.hls_url)
 
 
 class Sighting(Base):

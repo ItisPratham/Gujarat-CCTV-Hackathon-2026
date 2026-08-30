@@ -29,7 +29,7 @@ Read these files in order before starting work:
 
 ## Current state
 
-The Phase 1 application stack is implemented, but the mandatory checkpoints are not complete. The repository contains a FastAPI/PostgreSQL/PostGIS backend, a React operator console, a legacy fallback UI, and separate media/analytics workers. Model 1 registry/onboarding/GIS/reporting basics and a Model 2 observation-to-alert-to-journey slice exist; RBAC/audit, health history, complete GIS layers, registry export, reproducible evidence, and other requirement-ledger gaps remain. See [PROJECT_STATE.md](PROJECT_STATE.md).
+The Phase 1 application stack is implemented, but the mandatory checkpoints are not complete. The repository contains a FastAPI/PostgreSQL/PostGIS backend, an authenticated React operator console, an unserved legacy UI reference, and separate media/analytics workers. Model 1 registry/onboarding/GIS/reporting basics, department RBAC/state-change audit, and a Model 2 observation-to-alert-to-journey slice exist; health history, complete GIS layers, registry search/export, complete audit coverage, reproducible evidence, and other requirement-ledger gaps remain. See [PROJECT_STATE.md](PROJECT_STATE.md).
 
 ## Accepted solution direction
 
@@ -72,7 +72,7 @@ This is a team implementation decision, not an official rule. See [ADR 0001](doc
     `-- ISSUE_TEMPLATE/
 ```
 
-`frontend-v2/` is the active operator console. `frontend/` is retained at `/legacy` as a fallback. The backend and analytics worker remain separate processes even though the backend is a modular monolith.
+`frontend-v2/` is the active and only served operator console. `frontend/` is retained as migration history but is not mounted because it has no authentication flow. The backend and analytics worker remain separate processes even though the backend is a modular monolith.
 
 ## Branch and review workflow
 
@@ -103,9 +103,9 @@ A permanent `develop` branch is intentionally not used.
 
 ## Setup and run commands
 
-The API and persistence layer live in `backend/`. The active React console lives in `frontend-v2/`; a production build is served by FastAPI when `frontend-v2/dist/` exists. The vanilla `frontend/` remains the fallback. The separate ANPR/person analytics environment is documented in [multi-object-tracking/README.md](multi-object-tracking/README.md). See [backend/README.md](backend/README.md) and [frontend-v2/README.md](frontend-v2/README.md).
+The API and persistence layer live in `backend/`. The active React console lives in `frontend-v2/`; a production build is served by FastAPI when `frontend-v2/dist/` exists. The vanilla `frontend/` is retained only as an unserved migration reference. The separate ANPR/person analytics environment is documented in [multi-object-tracking/README.md](multi-object-tracking/README.md). See [backend/README.md](backend/README.md) and [frontend-v2/README.md](frontend-v2/README.md).
 
-The lightweight smoke suite covers registry CRUD, CSV updates, catalogue sync, gap-report exports, watchlists, observations, matching, alerts, and journeys against a running backend. It does not prove the GIS UI, all-camera probe/survey/geocode completion, RBAC/audit, health history, or ML accuracy. Clean-clone and live-feed evidence must be recorded before a checkpoint is marked `Done`.
+The authenticated general smoke suite covers registry CRUD, CSV updates, catalogue sync, gap-report exports, watchlists, observations, matching, alerts, and journeys. A separate synthetic RBAC suite covers roles, approvals, grants, denials, and state-change audit. They do not prove the GIS/browser UI, all-camera probe/survey/geocode completion, complete read/denial audit, health history, production identity security, or ML accuracy. Clean-clone and live-feed evidence must be recorded before a checkpoint is marked `Done`.
 
 ## Source priority
 
