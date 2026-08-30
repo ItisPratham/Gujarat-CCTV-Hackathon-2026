@@ -62,12 +62,14 @@ export default function CameraTile({ camera, active, focused, paused, onFocus, o
       <div className="camera-tile-overlay">
         <span className="camera-tile-name">{camera.name}</span>
         <LiveBadge value={camera.is_live} />
-        {camera.anpr_viable === false && (
-          <span className="badge badge-bad" title="This camera cannot read plates">
-            no plate reading
-          </span>
+        {/* Both surveyed outcomes render -- an operator relying on this feed
+            for plate reads needs "not viable" as plainly as "viable". An
+            un-surveyed camera stays silent here; the tile overlay isn't the
+            place to raise "not surveyed" for every un-surveyed camera on
+            the wall. */}
+        {camera.anpr_viable !== null && camera.anpr_viable !== undefined && (
+          <AnprBadge value={camera.anpr_viable} />
         )}
-        {camera.anpr_viable === true && <AnprBadge value={camera.anpr_viable} />}
       </div>
     </div>
   );
