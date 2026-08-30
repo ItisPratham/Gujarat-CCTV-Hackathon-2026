@@ -156,7 +156,24 @@ export default function JourneyView() {
                         <td>{s.camera_name}</td>
                         <td>{s.location_text}</td>
                         <td>{s.department ?? "—"}</td>
-                        <td>{s.confidence != null ? s.confidence.toFixed(2) : "—"}</td>
+                        <td>
+                          {s.confidence != null ? (
+                            <>
+                              <meter
+                                className="confidence-meter"
+                                min="0"
+                                max="1"
+                                value={s.confidence}
+                                low={0.5}
+                                high={0.8}
+                                optimum={1}
+                              />
+                              {" "}{s.confidence.toFixed(2)}
+                            </>
+                          ) : (
+                            "—"
+                          )}
+                        </td>
                       </tr>
                     ))}
                   </tbody>

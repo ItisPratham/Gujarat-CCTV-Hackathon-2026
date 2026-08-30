@@ -248,18 +248,23 @@ tr:hover td { background: var(--ink-700); }
 .map-layout { display: flex; gap: 16px; }
 .map-layout #map { flex: 1; }
 .unplaced-panel { width: 280px; background: var(--surface-1); border: 1px solid var(--border); border-radius: 8px; padding: 12px; max-height: 620px; overflow-y: auto; box-shadow: var(--depth-1); }
-.unplaced-panel h3 { margin-top: 0; font-family: var(--font-display); font-size: 13px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
+.unplaced-panel summary {
+  font-family: var(--font-display); font-size: 13px; color: var(--muted); text-transform: uppercase;
+  letter-spacing: 0.04em; cursor: pointer; user-select: none;
+}
+.unplaced-panel[open] summary { margin-bottom: 8px; }
 .unplaced-panel .cam-row { padding: 6px 0; border-bottom: 1px solid var(--border); font-size: 13px; }
 .unplaced-panel .cam-row .loc { color: var(--muted); font-size: 12px; }
 
-.modal-backdrop {
-  display: none; position: fixed; inset: 0; background: hsl(var(--ground-h) 20% 2% / 0.6);
-  align-items: center; justify-content: center; z-index: 1000;
+/* Modal.jsx renders a native <dialog>; ::backdrop replaces the old
+   .modal-backdrop div, and positioning/centring is the browser's UA
+   stylesheet, not ours -- only the panel's own look needs setting here. */
+dialog.modal::backdrop {
+  background: hsl(var(--ground-h) var(--ground-s) 0% / 0.6);
 }
-.modal-backdrop.active { display: flex; }
 .modal {
   background: var(--surface-2); border: 1px solid var(--border); border-radius: 10px; padding: 24px; width: 480px; max-width: 92vw;
-  max-height: 88vh; overflow-y: auto; box-shadow: var(--depth-2);
+  max-height: 88vh; overflow-y: auto; box-shadow: var(--depth-2); color: var(--text);
 }
 .modal h2 { margin-top: 0; font-family: var(--font-display); font-size: 16px; }
 .modal .field { margin-bottom: 12px; }
@@ -441,6 +446,16 @@ tr.row-hover td { background: var(--accent-bg); }
 .detector-stats dd { margin: 0; font-family: var(--font-mono); font-weight: 500; font-variant-numeric: tabular-nums; }
 .detector-stale { color: var(--warn); }
 .detector-warn { color: var(--warn); }
+
+/* Native <meter> for bounded ratios (DESIGN.md §8) -- backlog vs. capacity,
+   per-stop plate-read confidence. The browser already colours these via
+   low/high/optimum; only track sizing and the dark-theme track colour need
+   setting. Firefox and WebKit use different pseudo-elements, so both are
+   covered; unstyled browsers still get correct native semantics and colour. */
+meter { width: 60px; height: 10px; vertical-align: middle; }
+meter::-webkit-meter-bar { background: var(--ink-600); border-radius: 4px; border: none; }
+meter::-moz-meter-bar { border-radius: 4px; }
+meter { color-scheme: dark; }
 
 .switch { position: relative; display: inline-block; width: 34px; height: 19px; flex: 0 0 auto; }
 .switch input { opacity: 0; width: 0; height: 0; }

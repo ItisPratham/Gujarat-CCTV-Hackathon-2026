@@ -88,8 +88,12 @@ export default function MapView() {
             </CircleMarker>
           ))}
         </MapContainer>
-        <div className="unplaced-panel">
-          <h3>Unplaced cameras</h3>
+        {/* <details>, not a div -- and open by default, so this behaves
+            exactly as before (always visible) unless the operator chooses
+            to collapse it. This is new capability, not a JS-toggle it
+            replaced; the list had no collapse state previously. */}
+        <details className="unplaced-panel" open>
+          <summary>Unplaced cameras</summary>
           {unplaced.length === 0 ? (
             <div className="cam-row loc">None — every filtered camera is placed.</div>
           ) : (
@@ -102,7 +106,7 @@ export default function MapView() {
               </div>
             ))
           )}
-        </div>
+        </details>
       </div>
     </>
   );

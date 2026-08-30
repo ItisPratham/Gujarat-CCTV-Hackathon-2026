@@ -87,7 +87,18 @@ export default function DetectorView({ cameraId, mode }) {
             <dt title="Decoded frames waiting for inference. Rising means this worker is falling behind the live feed -- normal briefly after a stream stall, a problem if it stays near capacity.">
               backlog
             </dt>
-            <dd>{telemetry.queue_depth}/{telemetry.queue_capacity}</dd>
+            <dd>
+              <meter
+                className="backlog-meter"
+                min="0"
+                max={telemetry.queue_capacity}
+                value={telemetry.queue_depth}
+                low={telemetry.queue_capacity * 0.5}
+                high={telemetry.queue_capacity * 0.8}
+                optimum={0}
+              />
+              {" "}{telemetry.queue_depth}/{telemetry.queue_capacity}
+            </dd>
           </div>
         )}
         {telemetry.resyncs > 0 && (
