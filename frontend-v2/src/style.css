@@ -72,6 +72,14 @@
      a genuinely elevated surface (a modal), not a second, heavier system. */
   --depth-1: inset 0 1px 0 hsl(0 0% 100% / 0.07), 0 1px 2px hsl(0 0% 0% / 0.45), 0 4px 8px hsl(0 0% 0% / 0.3);
   --depth-2: inset 0 1px 0 hsl(0 0% 100% / 0.09), 0 2px 5px hsl(0 0% 0% / 0.5), 0 8px 18px hsl(0 0% 0% / 0.35);
+  /* A white top-inset highlight is the "light source from above" cue on a
+     dark surface, but it's invisible on one already near-maximum lightness
+     -- white-on-white shows nothing, which is why .primary read flatter
+     than every dark card even though it carries the same --depth-1. A
+     surface that bright can't get a brighter highlight, so the cue moves
+     to the shadow side instead: a dark inset line at the *bottom* edge,
+     standing in for the same light source's falloff lower on the surface. */
+  --depth-1-light: inset 0 -1px 0 hsl(0 0% 0% / 0.1), 0 1px 2px hsl(0 0% 0% / 0.45), 0 4px 8px hsl(0 0% 0% / 0.3);
   --surface-1: linear-gradient(180deg, hsl(var(--ground-h) var(--ground-s) 7%), var(--ink-800));
   --surface-2: linear-gradient(180deg, hsl(var(--ground-h) var(--ground-s) 12%), var(--ink-700));
 
@@ -198,11 +206,16 @@ main { padding: 20px; max-width: 1400px; margin: 0 auto; }
    (the CSV import control) apply these classes to a <label>, and a
    button-tag-qualified rule silently never matched there at all. */
 .primary {
-  background: linear-gradient(180deg, hsl(var(--ground-h) var(--ground-s) 97%), var(--haze-100));
+  /* Widened from a 2-point spread (97%->haze-100's 95%) to this: near-white
+     lightness is perceptually compressed, so the same small spread that
+     reads clearly on a dark surface was nearly invisible up here. */
+  background: linear-gradient(180deg, hsl(var(--ground-h) var(--ground-s) 98%), hsl(var(--ground-h) var(--ground-s) 90%));
   color: var(--ink-900); border: none; padding: 7px 14px;
-  border-radius: 6px; font-size: 13px; cursor: pointer; font-weight: 600; box-shadow: var(--depth-1);
+  border-radius: 6px; font-size: 13px; cursor: pointer; font-weight: 600; box-shadow: var(--depth-1-light);
 }
-.primary:hover { background: hsl(var(--ground-h) var(--ground-s) 98%); }
+.primary:hover {
+  background: linear-gradient(180deg, hsl(var(--ground-h) var(--ground-s) 99%), hsl(var(--ground-h) var(--ground-s) 93%));
+}
 .secondary {
   background: var(--surface-2); border: 1px solid var(--border); color: var(--text); padding: 7px 14px;
   border-radius: 6px; font-size: 13px; cursor: pointer; box-shadow: var(--depth-1);
