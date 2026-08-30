@@ -644,9 +644,9 @@ the authority on what exists.
 The first two point at the same backend gap: **the API tells the console what it
 may see, but never how much it is not seeing.** Adding hidden counts the way
 `/journey` already reports `restricted_stops` would unlock both. It is a useful
-scope-awareness enhancement, but the current RBAC smoke regression and the
-mandatory read/denial audit gaps take priority under `GOV-NFR-001` and
-`GOV-NFR-003`.
+scope-awareness enhancement, but the mandatory read/denial audit gaps take
+priority under `GOV-NFR-003`; current role/grant verification is recorded in
+`artifacts/public/checkpoint-c3/rbac-smoke-2026-08-31.md`.
 
 ## 14. Standards conformance
 

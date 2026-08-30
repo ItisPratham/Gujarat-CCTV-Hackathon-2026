@@ -71,6 +71,11 @@ def main() -> int:
         assert {row["name"] for row in options} >= {"Police", "Health"}
 
         super_client = login(base_url, settings.super_admin_email, settings.super_admin_password)
+        audit_total_before = require(
+            super_client.get("/api/admin/audit-events", params={"limit": 1}),
+            200,
+            "audit baseline",
+        )["total"]
 
         for payload in (
             {
@@ -176,9 +181,22 @@ def main() -> int:
             "operator passes authorisation to analytics action",
         )
 
-        audit = require(super_client.get("/api/admin/audit-events"), 200, "audit log")
-        actions = {event["action"] for event in audit}
-        assert {"registration.approved", "department_access.granted", "department_access.clearance_changed"} <= actions
+        audit_page = require(
+            super_client.get("/api/admin/audit-events", params={"limit": 1000}),
+            200,
+            "audit log",
+        )
+        assert audit_page["limit"] == 1000 and audit_page["offset"] == 0
+        assert audit_page["total"] >= len(audit_page["events"])
+        new_event_count = audit_page["total"] - audit_total_before
+        assert 0 < new_event_count <= len(audit_page["events"])
+        actions = {event["action"] for event in audit_page["events"][:new_event_count]}
+        assert {
+            "registration.approved",
+            "department_access.granted",
+            "department_access.clearance_changed",
+            "camera.created",
+        } <= actions
 
         print("PASS: authentication, two-level approvals, home scope, cross-department grants, viewer/operator controls, and audit")
         return 0

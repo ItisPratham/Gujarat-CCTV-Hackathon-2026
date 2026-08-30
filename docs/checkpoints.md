@@ -54,14 +54,14 @@ Linked requirements: `GOV-ING-001` through `GOV-ING-015`.
 
 Linked requirements: `GOV-M1-001` through `GOV-M1-008`.
 
-Current state: implementation exists for the registry, manual/catalogue onboarding, CSV updates, basic GIS, current health fields, gap-report generation, and department RBAC/state-change audit. This checkpoint remains open because bulk creation, complete GIS layers, health/maintenance history, registry search/export, complete read/denial audit coverage, synthetic fixtures, and teammate reproduction are incomplete. `artifacts/public/checkpoint-c3/rbac-smoke-2026-08-30.md` records a historical passing branch run; on current `main`, the RBAC script fails at its final audit check because the endpoint response is now paginated while the script still expects a list.
+Current state: implementation exists for the registry, manual/catalogue onboarding, CSV updates, basic GIS, current health fields, gap-report generation, and department RBAC/state-change audit. The repaired current-revision RBAC workflow and 11/11 non-ML API run are recorded in `artifacts/public/checkpoint-c3/rbac-smoke-2026-08-31.md`. This checkpoint remains open because bulk creation, complete GIS layers, health/maintenance history, registry search/export, complete read/denial audit coverage, a committed synthetic camera fixture, and teammate reproduction are incomplete.
 
 - [ ] Registry schema and migrations cover mandatory metadata.
 - [ ] Bulk, manual, and API onboarding work with validation.
 - [ ] Map renders cameras and filters by department, type, and status.
 - [ ] Camera health and last-seen state are visible.
 - [ ] Search and export work.
-- [ ] Audit events identify actor, action, target, and result for implemented security/state-change actions. The implementation and historical evidence exist, but the current smoke regression must be repaired and per-read/denial coverage remains a `GOV-NFR-003` gap.
+- [x] Audit events identify actor, action, target, and result for implemented security/state-change actions; current synthetic verification passes. Per-read/denial coverage remains a `GOV-NFR-003` gap.
 - [ ] A sample coverage/ageing gap report is generated.
 
 ## C4 - ANPR, watchlist, and alerts
@@ -73,7 +73,7 @@ Linked requirements: `GOV-FUN-003` through `GOV-FUN-007` and `GOV-NFR-001` throu
 - [ ] Match thresholds and normalisation have deterministic tests.
 - [ ] A live-simulated observation creates an automatic alert.
 - [ ] Duplicate observations do not create an alert storm.
-- [ ] Alert acknowledge/resolve actions require operator clearance and append actor/target/department/result audit events. The implementation exists, but current-revision RBAC/audit verification must pass before this criterion is checked.
+- [x] Alert acknowledge/resolve actions require operator clearance and append actor/target/department/result audit events; current synthetic verification passes.
 - [ ] Measured latency and known accuracy limits are recorded.
 
 ## C5 - Vehicle journey

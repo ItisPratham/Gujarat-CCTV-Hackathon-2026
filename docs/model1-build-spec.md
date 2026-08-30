@@ -238,5 +238,5 @@ Checkpoint completion still requires:
 - [ ] Bulk creation/onboarding, not only updates of existing IDs.
 - [ ] Camera-type and coverage GIS layers.
 - [ ] Health reasons/history, maintenance state/history, and an offline transition test.
-- [ ] Registry search/export and complete immutable audit coverage. Department RBAC and state-change audit are implemented under ADR 0003; `artifacts/public/checkpoint-c3/rbac-smoke-2026-08-30.md` is historical branch evidence, and current-revision evidence requires repairing the smoke script's paginated-audit handling and rerunning it.
+- [ ] Registry search/export and complete immutable audit coverage. Department RBAC and state-change audit are implemented under ADR 0003; the repaired current-revision role/grant/audit workflow is recorded in `artifacts/public/checkpoint-c3/rbac-smoke-2026-08-31.md`. Per-read/denial audit, database-level immutability/retention, and teammate review remain open.
 - [ ] Clean-clone reproduction and teammate review.

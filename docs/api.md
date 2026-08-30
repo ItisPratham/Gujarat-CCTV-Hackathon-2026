@@ -79,7 +79,7 @@ GET  /api/admin/users                      users within the current admin's auth
 PUT  /api/admin/users/:id/status           enable/disable account
 PUT  /api/admin/users/:id/grants/:department
 DELETE /api/admin/users/:id/grants/:department
-GET  /api/admin/audit-events               role-scoped access/change audit
+GET  /api/admin/audit-events               role-scoped, offset-paginated access/change audit (?limit=1..1000, ?offset>=0)
 ```
 
 The surface is authenticated and department-scoped according to ADR 0003, but still diverges from the target contract's resource names, error shape, pagination, and `/api/v1` base path. Login, registration submission/options, and static login assets are public. Health, OpenAPI/Swagger, application data, media relays, and administration require authentication. A live OpenAPI document is served at `/docs` and `/openapi.json` after login.
@@ -99,6 +99,11 @@ The surface is authenticated and department-scoped according to ADR 0003, but st
 | Post sightings/person-count aggregates | No | No | No | No | Yes |
 
 The registration password hash is transferred to the approved user and removed from the reviewed request. Disabled accounts have all sessions revoked. Department grants are evaluated on every request, so a grant or clearance change applies without requiring a new login.
+
+`GET /api/admin/audit-events` returns an object, not a bare event list:
+`{"total": <visible-count>, "limit": <page-size>, "offset": <page-start>,
+"events": [...]}`. `total` is calculated after the caller's role/department
+scope is applied, so it does not disclose the number of hidden events.
 
 **Manual onboarding (`POST /api/cameras`).** camera_id and camera_number are assigned server-side, never supplied by the caller: camera_id is `manual-<n>`, guaranteed disjoint from any catalogue-sourced id so a later `POST /api/sync` can never collide with or silently overwrite a manually-registered row (Stage 1's disappeared-camera check also explicitly excludes `manual-*` ids for the same reason). `rtsp_url`/`hls_url`/`webrtc_url` are nullable on this table specifically to allow metadata-only registration -- a camera can be onboarded before its stream is wired up, and Stage 2/3 already skip cameras with no URL safely.
 

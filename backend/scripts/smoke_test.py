@@ -68,6 +68,10 @@ class Ctx:
         )
         if login.status_code != 200:
             raise RuntimeError(f"super-admin login failed with HTTP {login.status_code}: {login.text[:200]}")
+        audit_page = self.client.get("/api/admin/audit-events", params={"limit": 1})
+        if audit_page.status_code != 200:
+            raise RuntimeError(f"audit baseline failed with HTTP {audit_page.status_code}: {audit_page.text[:200]}")
+        self.audit_total_at_start = audit_page.json()["total"]
         self.db = psycopg2.connect(_pg_dsn(settings.sync_database_url))
         self.db.autocommit = True
 
@@ -81,6 +85,18 @@ class Ctx:
             if cur.description:
                 return cur.fetchall()
             return None
+
+    def current_run_audit_events(self):
+        response = self.client.get("/api/admin/audit-events", params={"limit": 1000})
+        if response.status_code != 200:
+            raise RuntimeError(f"audit log failed with HTTP {response.status_code}: {response.text[:200]}")
+        page = response.json()
+        new_event_count = page["total"] - self.audit_total_at_start
+        if not 0 <= new_event_count <= len(page["events"]):
+            raise RuntimeError(
+                f"current run produced {new_event_count} audit events, but the page contains {len(page['events'])}"
+            )
+        return page["events"][:new_event_count]
 
 
 RESULTS = []
@@ -181,7 +197,12 @@ def test_manual_camera_lifecycle(ctx):
         if r_bad.status_code != 422:
             return False, f"invalid department should 422, got {r_bad.status_code}"
 
-        return True, f"created {created_ids}, PUT/validation all correct"
+        audit = ctx.current_run_audit_events()
+        audited = {(event["action"], event["target_id"]) for event in audit}
+        if ("camera.created", cam["camera_id"]) not in audited or ("camera.updated", cam["camera_id"]) not in audited:
+            return False, "camera create/update audit events missing"
+
+        return True, f"created {created_ids}, PUT/validation/audit all correct"
     finally:
         for cid in created_ids:
             ctx.sql("DELETE FROM cameras WHERE camera_id = %s", (cid,))
@@ -208,6 +229,9 @@ def test_bulk_import(ctx):
         # row 1 succeeds, row 2 (unknown id) fails, row 3 (bad dept, same id
         # as row 1) fails -- net: 1 updated, 2 failed, of 3 total.
         ok = result["total_rows"] == 3 and result["updated"] == 1 and result["failed"] == 2
+        audit = ctx.current_run_audit_events()
+        if not any(event["action"] == "camera.bulk_updated" and event["result"] == "partial" for event in audit):
+            return False, "partial bulk-update audit event missing"
         return ok, f"{result['updated']} updated, {result['failed']} failed of {result['total_rows']}"
     finally:
         ctx.sql("DELETE FROM cameras WHERE camera_id = %s", (cam_id,))
@@ -381,7 +405,16 @@ def test_sighting_matching_and_dedup(ctx):
         if r_res.status_code != 200 or r_res.json()["status"] != "resolved":
             return False, f"resolve HTTP {r_res.status_code}"
 
-        return True, f"match+dedup+search+acknowledge+resolve all correct (alert {alert_id})"
+        audit = ctx.current_run_audit_events()
+        alert_actions = {
+            event["action"]
+            for event in audit
+            if event["target_type"] == "alert" and event["target_id"] == str(alert_id)
+        }
+        if {"alert.acknowledged", "alert.resolved"} - alert_actions:
+            return False, f"alert lifecycle audit events missing: {sorted(alert_actions)}"
+
+        return True, f"match+dedup+search+acknowledge+resolve+audit all correct (alert {alert_id})"
     finally:
         ctx.sql("DELETE FROM alerts WHERE dedup_key LIKE %s", (f"{plate}%",))
         ctx.sql("DELETE FROM sightings WHERE plate = %s", (plate,))
