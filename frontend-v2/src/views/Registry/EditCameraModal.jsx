@@ -1,8 +1,9 @@
 import { useEffect, useState } from "react";
 
 import { api } from "../../api.js";
+import Button from "../../components/Button.jsx";
 import LocationPicker from "../../components/LocationPicker.jsx";
-import Modal from "../../components/Modal.jsx";
+import Modal, { ModalHead } from "../../components/Modal.jsx";
 import { useToast } from "../../components/Toast.jsx";
 import { CAMERA_TYPES, DEPARTMENTS, OWNERSHIPS } from "./constants.js";
 
@@ -64,159 +65,241 @@ export default function EditCameraModal({ camera, onClose, onSaved }) {
       onClose();
       await onSaved();
     } catch (err) {
-      showToast("Save failed: " + err.message);
+      showToast("Save failed: " + err.message, "error");
     } finally {
       setSaving(false);
     }
   }
 
   return (
-    <Modal open={!!camera} onClose={onClose}>
+    <Modal open={!!camera} onClose={onClose} wide labelledBy="edit-camera-title">
       {camera && (
         <>
-          <h2>
-            Edit — {camera.name} ({camera.location_text})
-          </h2>
+          <ModalHead
+            id="edit-camera-title"
+            title={`Edit — ${camera.name}`}
+            hint={camera.location_text}
+            onClose={onClose}
+          />
+
           <form onSubmit={handleSubmit}>
-            <div className="field">
-              <label>Department</label>
-              <select value={form.department} onChange={(e) => set("department", e.target.value)}>
-                <option value="">—</option>
-                {DEPARTMENTS.map((d) => (
-                  <option key={d}>{d}</option>
-                ))}
-              </select>
-            </div>
-            <div className="row2">
+            <div className="modal-body">
+              <div className="modal-row2">
+                <div className="field">
+                  <label className="field-label" htmlFor="ec-dept">
+                    Department
+                  </label>
+                  <select
+                    id="ec-dept"
+                    className="select"
+                    value={form.department}
+                    onChange={(e) => set("department", e.target.value)}
+                  >
+                    <option value="">—</option>
+                    {DEPARTMENTS.map((d) => (
+                      <option key={d}>{d}</option>
+                    ))}
+                  </select>
+                </div>
+                <div className="field">
+                  <label className="field-label" htmlFor="ec-ownership">
+                    Ownership
+                  </label>
+                  <select
+                    id="ec-ownership"
+                    className="select"
+                    value={form.ownership}
+                    onChange={(e) => set("ownership", e.target.value)}
+                  >
+                    <option value="">—</option>
+                    {OWNERSHIPS.map((o) => (
+                      <option key={o} value={o}>
+                        {o}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div className="modal-row2">
+                <div className="field">
+                  <label className="field-label" htmlFor="ec-type">
+                    Camera type
+                  </label>
+                  <select
+                    id="ec-type"
+                    className="select"
+                    value={form.camera_type}
+                    onChange={(e) => set("camera_type", e.target.value)}
+                  >
+                    <option value="">—</option>
+                    {CAMERA_TYPES.map((t) => (
+                      <option key={t} value={t}>
+                        {t}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="field">
+                  <label className="field-label" htmlFor="ec-conn">
+                    Connectivity
+                  </label>
+                  <input
+                    id="ec-conn"
+                    className="input"
+                    value={form.connectivity}
+                    onChange={(e) => set("connectivity", e.target.value)}
+                    placeholder="e.g. fiber, 4G, unknown"
+                  />
+                </div>
+              </div>
+
+              <div className="modal-row2">
+                <div className="field">
+                  <label className="field-label" htmlFor="ec-storage">
+                    Storage location
+                  </label>
+                  <input
+                    id="ec-storage"
+                    className="input"
+                    value={form.storage_location}
+                    onChange={(e) => set("storage_location", e.target.value)}
+                    placeholder="where footage actually lives"
+                  />
+                </div>
+                <div className="field">
+                  <label className="field-label" htmlFor="ec-retention">
+                    Retention (days)
+                  </label>
+                  <input
+                    id="ec-retention"
+                    className="input"
+                    type="number"
+                    min="0"
+                    inputMode="numeric"
+                    value={form.retention_days}
+                    onChange={(e) => set("retention_days", e.target.value)}
+                  />
+                </div>
+              </div>
+
               <div className="field">
-                <label>Ownership</label>
-                <select value={form.ownership} onChange={(e) => set("ownership", e.target.value)}>
+                <label className="field-label" htmlFor="ec-confidence">
+                  Metadata confidence
+                </label>
+                <select
+                  id="ec-confidence"
+                  className="select"
+                  value={form.metadata_confidence}
+                  onChange={(e) => set("metadata_confidence", e.target.value)}
+                >
                   <option value="">—</option>
-                  {OWNERSHIPS.map((o) => (
-                    <option key={o} value={o}>
-                      {o}
-                    </option>
-                  ))}
+                  <option value="confirmed">confirmed</option>
+                  <option value="inferred">inferred</option>
+                </select>
+                <p className="field-hint">
+                  Set &ldquo;inferred&rdquo; if department or ownership was guessed from the
+                  location name rather than taken from a real source.
+                </p>
+              </div>
+
+              <div className="modal-row2">
+                <div className="field">
+                  <label className="field-label" htmlFor="ec-lat">
+                    Latitude (manual override)
+                  </label>
+                  <input
+                    id="ec-lat"
+                    className="input"
+                    type="number"
+                    step="0.000001"
+                    inputMode="decimal"
+                    value={form.latitude}
+                    onChange={(e) => set("latitude", e.target.value)}
+                  />
+                </div>
+                <div className="field">
+                  <label className="field-label" htmlFor="ec-lng">
+                    Longitude (manual override)
+                  </label>
+                  <input
+                    id="ec-lng"
+                    className="input"
+                    type="number"
+                    step="0.000001"
+                    inputMode="decimal"
+                    value={form.longitude}
+                    onChange={(e) => set("longitude", e.target.value)}
+                  />
+                </div>
+              </div>
+
+              <div className="field">
+                <p className="field-hint">
+                  Setting both marks geocode confidence as &ldquo;exact&rdquo;. Search, click the
+                  map, or drag the pin instead of typing.
+                </p>
+                <LocationPicker
+                  latitude={form.latitude === "" ? null : parseFloat(form.latitude)}
+                  longitude={form.longitude === "" ? null : parseFloat(form.longitude)}
+                  onChange={setLatLng}
+                />
+              </div>
+
+              <div className="field">
+                <label className="field-label" htmlFor="ec-anpr">
+                  ANPR viable
+                </label>
+                <select
+                  id="ec-anpr"
+                  className="select"
+                  value={form.anpr_viable}
+                  onChange={(e) => set("anpr_viable", e.target.value)}
+                >
+                  <option value="">— not surveyed —</option>
+                  <option value="true">Yes</option>
+                  <option value="false">No</option>
                 </select>
               </div>
+
               <div className="field">
-                <label>Camera type</label>
-                <select value={form.camera_type} onChange={(e) => set("camera_type", e.target.value)}>
-                  <option value="">—</option>
-                  {CAMERA_TYPES.map((t) => (
-                    <option key={t} value={t}>
-                      {t}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            </div>
-            <div className="field">
-              <label>Connectivity</label>
-              <input
-                value={form.connectivity}
-                onChange={(e) => set("connectivity", e.target.value)}
-                placeholder="e.g. fiber, 4G, unknown"
-              />
-            </div>
-            <div className="field">
-              <label>Storage location</label>
-              <input
-                value={form.storage_location}
-                onChange={(e) => set("storage_location", e.target.value)}
-                placeholder="where footage actually lives"
-              />
-            </div>
-            <div className="field">
-              <label>Retention (days)</label>
-              <input
-                type="number"
-                min="0"
-                value={form.retention_days}
-                onChange={(e) => set("retention_days", e.target.value)}
-              />
-            </div>
-            <div className="field">
-              <label>Metadata confidence</label>
-              <select value={form.metadata_confidence} onChange={(e) => set("metadata_confidence", e.target.value)}>
-                <option value="">—</option>
-                <option value="confirmed">confirmed</option>
-                <option value="inferred">inferred</option>
-              </select>
-              <div className="hint">
-                Set "inferred" if department/ownership was guessed from the location name rather than a real source.
-              </div>
-            </div>
-            <div className="row2">
-              <div className="field">
-                <label>Latitude (manual override)</label>
-                <input
-                  type="number"
-                  step="0.000001"
-                  value={form.latitude}
-                  onChange={(e) => set("latitude", e.target.value)}
+                <label className="field-label" htmlFor="ec-anpr-notes">
+                  ANPR notes
+                </label>
+                <textarea
+                  id="ec-anpr-notes"
+                  className="textarea"
+                  rows={2}
+                  value={form.anpr_notes}
+                  onChange={(e) => set("anpr_notes", e.target.value)}
+                  placeholder="e.g. night IR motion blur, PTZ wide angle, plate too few pixels"
                 />
               </div>
+
               <div className="field">
-                <label>Longitude (manual override)</label>
-                <input
-                  type="number"
-                  step="0.000001"
-                  value={form.longitude}
-                  onChange={(e) => set("longitude", e.target.value)}
-                />
+                <label className="check">
+                  <input
+                    type="checkbox"
+                    checked={form.analytics_enabled}
+                    onChange={(e) => set("analytics_enabled", e.target.checked)}
+                  />
+                  Continuous ANPR monitoring
+                </label>
+                <p className="field-hint">
+                  Keeps a vehicle-mode analytics worker running on this camera automatically — the
+                  supervisor starts and restarts it, up to the concurrency cap, ANPR-viable
+                  cameras first. This only records the intent; it does not start anything itself.
+                </p>
               </div>
             </div>
-            <div className="hint">
-              Setting both lat/lng marks geocode confidence as "exact". Click the map or drag the pin to set them
-              instead of typing.
-            </div>
-            <div className="field">
-              <LocationPicker
-                latitude={form.latitude === "" ? null : parseFloat(form.latitude)}
-                longitude={form.longitude === "" ? null : parseFloat(form.longitude)}
-                onChange={setLatLng}
-              />
-            </div>
-            <div className="field">
-              <label>ANPR viable</label>
-              <select value={form.anpr_viable} onChange={(e) => set("anpr_viable", e.target.value)}>
-                <option value="">— not surveyed —</option>
-                <option value="true">Yes</option>
-                <option value="false">No</option>
-              </select>
-            </div>
-            <div className="field">
-              <label>ANPR notes</label>
-              <textarea
-                rows={2}
-                value={form.anpr_notes}
-                onChange={(e) => set("anpr_notes", e.target.value)}
-                placeholder="e.g. night IR motion blur, PTZ wide angle, plate too few pixels"
-              />
-            </div>
-            <div className="field">
-              <label style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                <input
-                  type="checkbox"
-                  checked={form.analytics_enabled}
-                  onChange={(e) => set("analytics_enabled", e.target.checked)}
-                />
-                Continuous ANPR monitoring
-              </label>
-              <div className="hint">
-                Keeps a vehicle-mode analytics worker running on this camera automatically -- the supervisor
-                starts/restarts it, up to the concurrency cap, ANPR-viable cameras first. This only sets the
-                intent; it doesn't start anything itself.
-              </div>
-            </div>
-            <div className="actions">
-              <button type="button" className="secondary" onClick={onClose}>
+
+            <div className="modal-actions">
+              <Button type="button" onClick={onClose}>
                 Cancel
-              </button>
-              <button type="submit" className="primary" disabled={saving}>
+              </Button>
+              <Button type="submit" variant="primary" busy={saving}>
                 Save
-              </button>
+              </Button>
             </div>
           </form>
         </>

@@ -1,0 +1,546 @@
+/* ============================================================================
+   Live view -- camera wall, focused player, side rail, detector view.
+   ========================================================================== */
+
+/* ---------------------------------------------------------------------------
+   Layout
+   Grid, not flex-with-a-magic-width. The rail is a declared track, so the
+   video column is whatever is left over exactly -- it cannot be pushed out
+   of alignment by a long camera name or a wide stat, which is what happens
+   when a flex sibling is sized by its own content.
+   ------------------------------------------------------------------------- */
+.live-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--sp-5);
+  align-items: start;
+}
+.live-layout[data-focused="true"] {
+  grid-template-columns: minmax(0, 1fr) clamp(340px, 30vw, 460px);
+}
+.live-main { min-width: 0; display: flex; flex-direction: column; gap: var(--sp-4); }
+
+/* The rail scrolls independently and stays with the video it describes. */
+.live-rail {
+  position: sticky;
+  top: calc(var(--header-h) + var(--sp-5));
+  max-height: calc(100dvh - var(--header-h) - var(--sp-10));
+  overflow-y: auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+  padding: var(--sp-5);
+  background: var(--surface-1);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--r-lg);
+}
+
+@media (max-width: 1100px) {
+  .live-layout[data-focused="true"] { grid-template-columns: minmax(0, 1fr); }
+  .live-rail { position: static; max-height: none; }
+}
+
+/* ---------------------------------------------------------------------------
+   Camera wall
+   Capped at three columns on purpose. Each visible tile is one more open
+   gateway connection, so column count is a bandwidth control, not a
+   layout preference -- widening the wall on a large monitor would quietly
+   multiply the load. It steps down for narrow viewports only.
+   ------------------------------------------------------------------------- */
+.camera-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--sp-3);
+}
+/* Demoted to a strip while one camera is focused: smaller tiles, more of
+   them, same component. */
+.camera-grid[data-mode="strip"] {
+  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+}
+@media (max-width: 900px) {
+  .camera-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 560px) {
+  .camera-grid { grid-template-columns: minmax(0, 1fr); }
+  .camera-grid[data-mode="strip"] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+/* ---------------------------------------------------------------------------
+   Camera tile
+   A real <button>: keyboard reachable, announces its own name, and gets the
+   same press feedback as every other control in the console.
+   ------------------------------------------------------------------------- */
+.camera-tile {
+  position: relative;
+  display: block;
+  width: 100%;
+  padding: 0;
+  /* The aspect ratio is declared, so the wall reserves its full height
+     before a single frame arrives and nothing below it shifts on load. */
+  aspect-ratio: 16 / 9;
+  background: var(--surface-video);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--r-md);
+  overflow: hidden;
+  cursor: pointer;
+  text-align: left;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+  transition:
+    border-color var(--dur-3) var(--ease-out),
+    box-shadow var(--dur-3) var(--ease-out),
+    transform var(--dur-2) var(--ease-out);
+}
+.camera-tile:hover {
+  border-color: var(--accent-ring);
+  box-shadow: var(--shadow-2), 0 0 0 1px var(--accent-ring);
+  /* Small enough to read as a lift, not as the grid moving. */
+  transform: translateY(-2px);
+}
+.camera-tile:active { transform: translateY(0) scale(0.99); }
+.camera-tile:focus-visible {
+  outline: 2px solid var(--accent-bright);
+  outline-offset: 2px;
+}
+.camera-tile[data-live="true"] { border-color: var(--ok-border); }
+.camera-tile[data-empty="true"] { cursor: default; background: var(--bg-sunken); }
+.camera-tile[data-empty="true"]:hover { transform: none; border-color: var(--border-subtle); box-shadow: none; }
+
+.camera-tile video {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+  background: var(--surface-video);
+}
+
+/* --- Tile placeholder ----------------------------------------------------
+   Occupies the same box the video will, so promoting a tile from
+   placeholder to stream never resizes anything. */
+.tile-placeholder {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--sp-2);
+  padding: var(--sp-4);
+  text-align: center;
+  color: var(--text-faint);
+  font-size: var(--fs-xs);
+  line-height: var(--lh-snug);
+}
+.tile-placeholder-icon { color: var(--text-faint); opacity: 0.7; }
+.tile-placeholder-label { max-width: 24ch; }
+
+/* Connecting: the shimmer belongs to the tile that is actually negotiating
+   a stream, so the wall shows exactly which feeds are still coming up. */
+.tile-connecting {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(100deg, var(--surface-video) 30%, var(--surface-2) 50%, var(--surface-video) 70%);
+  background-size: 220% 100%;
+  animation: tile-sweep 1.6s var(--ease-in-out) infinite;
+}
+@keyframes tile-sweep { to { background-position: -220% 0; } }
+@media (prefers-reduced-motion: reduce) {
+  .tile-connecting { animation: none; background: var(--surface-video); }
+}
+
+/* --- Tile chrome ---------------------------------------------------------
+   Two fixed anchors, top and bottom, so every tile on the wall carries its
+   status in exactly the same two places. */
+.tile-top {
+  position: absolute;
+  top: var(--sp-2);
+  left: var(--sp-2);
+  right: var(--sp-2);
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  pointer-events: none;
+}
+.tile-bottom {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  padding: var(--sp-5) var(--sp-3) var(--sp-2);
+  background: linear-gradient(to top, rgba(3, 5, 10, 0.9) 15%, transparent);
+  pointer-events: none;
+}
+.tile-name {
+  flex: 1;
+  min-width: 0;
+  color: #fff;
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.8);
+}
+
+/* Small floating status pill used over video, where the page's surface
+   tokens have no contrast guarantee. Its own dark plate provides it. */
+.tile-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px var(--sp-2);
+  border-radius: var(--r-full);
+  background: rgba(3, 5, 10, 0.72);
+  backdrop-filter: blur(6px);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  color: #e8edf5;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 500;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+.tile-pill-live { color: var(--ok); border-color: var(--ok-border); }
+.tile-pill-warn { color: var(--warn); border-color: var(--warn-border); }
+.tile-pill-bad { color: var(--bad); border-color: var(--bad-border); }
+
+/* The live dot breathes only while a feed is genuinely arriving. */
+.live-dot { width: 5px; height: 5px; border-radius: 50%; background: currentColor; }
+.live-dot-animated { animation: live-breathe 2s var(--ease-in-out) infinite; }
+@keyframes live-breathe { 50% { opacity: 0.3; } }
+@media (prefers-reduced-motion: reduce) { .live-dot-animated { animation: none; } }
+
+/* A hover hint that only appears on devices that can hover, and never
+   competes with the status chrome. */
+.tile-hover-hint {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background: rgba(3, 5, 10, 0.35);
+  color: #fff;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--dur-3) var(--ease-out);
+}
+.tile-hover-hint span {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+  padding: var(--sp-2) var(--sp-3);
+  border-radius: var(--r-full);
+  background: rgba(3, 5, 10, 0.75);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  font-size: var(--fs-xs);
+  font-weight: 500;
+}
+@media (hover: hover) {
+  .camera-tile:hover .tile-hover-hint { opacity: 1; }
+}
+
+/* ---------------------------------------------------------------------------
+   Focused player
+   ------------------------------------------------------------------------- */
+.focused-shell {
+  background: var(--surface-1);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--r-lg);
+  overflow: hidden;
+}
+.focused-head {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  padding: var(--sp-3) var(--sp-4);
+  border-bottom: 1px solid var(--border-subtle);
+}
+.focused-head-text { min-width: 0; flex: 1; }
+.focused-head h2 {
+  font-size: var(--fs-md);
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.focused-head .hint {
+  font-size: var(--fs-xs);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.focused-player {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  background: var(--surface-video);
+  overflow: hidden;
+}
+.focused-player video {
+  width: 100%;
+  height: 100%;
+  /* contain, not cover: on the focused feed the operator needs the whole
+     frame the camera actually sends, not a cropped fit. */
+  object-fit: contain;
+  display: block;
+  background: #000;
+}
+.focused-player.empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--sp-3);
+  color: var(--text-muted);
+  font-size: var(--fs-sm);
+  text-align: center;
+  padding: var(--sp-6);
+}
+
+/* Overlays anchored to fixed corners so they never overlap each other
+   regardless of how many are showing at once. */
+.player-overlay-tr { position: absolute; top: var(--sp-3); right: var(--sp-3); display: flex; gap: var(--sp-2); }
+.player-overlay-tl { position: absolute; top: var(--sp-3); left: var(--sp-3); display: flex; gap: var(--sp-2); }
+
+.live-lag-indicator {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+  padding: var(--sp-1) var(--sp-3);
+  border-radius: var(--r-full);
+  background: rgba(3, 5, 10, 0.72);
+  backdrop-filter: blur(6px);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  color: #e8edf5;
+  font-family: var(--font-mono);
+  font-size: var(--fs-2xs);
+  font-variant-numeric: tabular-nums;
+}
+.live-lag-indicator.reconnecting { color: var(--warn); border-color: var(--warn-border); }
+.reconnect-count {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+  padding: var(--sp-1) var(--sp-3);
+  border-radius: var(--r-full);
+  background: rgba(3, 5, 10, 0.6);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  color: #b9c4d4;
+  font-family: var(--font-mono);
+  font-size: var(--fs-2xs);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---------------------------------------------------------------------------
+   Rail: camera identity block
+   ------------------------------------------------------------------------- */
+.rail-ident { display: flex; flex-direction: column; gap: var(--sp-2); }
+.rail-ident h3 { font-size: var(--fs-lg); letter-spacing: -0.02em; }
+.rail-meta { display: flex; align-items: center; gap: var(--sp-2); flex-wrap: wrap; }
+.rail-meta-item {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+  font-size: var(--fs-xs);
+  color: var(--text-muted);
+}
+
+/* ---------------------------------------------------------------------------
+   Analytics toggles
+   ------------------------------------------------------------------------- */
+.analytics-block {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+  padding: var(--sp-2);
+  background: var(--bg-sunken);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--r-md);
+}
+.analytics-row {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  min-height: 40px;
+  padding: var(--sp-2) var(--sp-3);
+  border-radius: var(--r-sm);
+  font-size: var(--fs-sm);
+  transition: background-color var(--dur-2) var(--ease-out);
+}
+.analytics-row:hover { background: var(--surface-2); }
+.analytics-row-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.analytics-row-name { font-weight: 500; color: var(--text-primary); }
+.analytics-note {
+  font-family: var(--font-mono);
+  font-size: var(--fs-2xs);
+  color: var(--warn);
+  font-style: normal;
+}
+.analytics-sub { font-size: var(--fs-2xs); color: var(--text-faint); }
+
+/* ---------------------------------------------------------------------------
+   Detector view -- the worker's own annotated frames.
+   Given real size and a frame of its own: it is the single most
+   information-dense thing on this screen and used to render as a thumbnail.
+   ------------------------------------------------------------------------- */
+.detector {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+}
+.detector-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-3);
+  flex-wrap: wrap;
+}
+.detector-frame-wrap {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  background: var(--surface-video);
+  border: 1px solid var(--border-default);
+  border-radius: var(--r-md);
+  overflow: hidden;
+}
+.detector-frame {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
+}
+.detector-frame-badge {
+  position: absolute;
+  top: var(--sp-2);
+  left: var(--sp-2);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px var(--sp-2);
+  border-radius: var(--r-full);
+  background: rgba(3, 5, 10, 0.72);
+  backdrop-filter: blur(6px);
+  border: 1px solid var(--accent-ring);
+  color: var(--accent-bright);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+/* Stat grid: two even columns of label/value pairs with the value right
+   aligned and monospaced, so the numbers form a readable column and a
+   changing count never nudges its neighbour. */
+.detector-stats {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1px;
+  margin: 0;
+  background: var(--border-subtle);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--r-md);
+  overflow: hidden;
+}
+.detector-stat {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  padding: var(--sp-2) var(--sp-3);
+  background: var(--surface-1);
+}
+.detector-stat dt {
+  font-size: var(--fs-2xs);
+  color: var(--text-muted);
+  text-transform: uppercase;
+  letter-spacing: var(--tracking-wide);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.detector-stat dd {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: var(--fs-sm);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-primary);
+  white-space: nowrap;
+}
+.detector-stat dd.is-warn { color: var(--warn); }
+.detector-stat dd.is-ok { color: var(--ok); }
+
+.detector-note {
+  display: flex;
+  gap: var(--sp-2);
+  padding: var(--sp-3);
+  border-radius: var(--r-sm);
+  font-size: var(--fs-xs);
+  line-height: var(--lh-snug);
+}
+.detector-note-warn { background: var(--warn-soft); border: 1px solid var(--warn-border); color: var(--warn); }
+.detector-note-info { background: var(--surface-2); border: 1px solid var(--border-subtle); color: var(--text-muted); }
+.detector-note svg { flex: 0 0 auto; margin-top: 1px; }
+
+/* ---------------------------------------------------------------------------
+   Recent sightings
+   ------------------------------------------------------------------------- */
+.sightings { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 1px; }
+.sightings li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-3);
+  padding: var(--sp-2) var(--sp-3);
+  border-radius: var(--r-sm);
+  font-size: var(--fs-xs);
+  transition: background-color var(--dur-2) var(--ease-out);
+}
+.sightings li:hover { background: var(--surface-2); }
+.sightings a {
+  font-family: var(--font-mono);
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+.sightings time { color: var(--text-faint); font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+
+/* ---------------------------------------------------------------------------
+   Stream budget meter -- makes the concurrency cap legible as a budget
+   being spent rather than as a health metric.
+   ------------------------------------------------------------------------- */
+.stream-meter {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-3);
+  padding: var(--sp-2) var(--sp-3);
+  background: var(--surface-1);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--r-full);
+  font-family: var(--font-mono);
+  font-size: var(--fs-2xs);
+  font-variant-numeric: tabular-nums;
+  color: var(--text-muted);
+  cursor: help;
+}
+.stream-meter strong { color: var(--text-primary); font-weight: 600; }
+.stream-meter-bar {
+  display: flex;
+  gap: 3px;
+  align-items: center;
+}
+.stream-meter-seg {
+  width: 4px;
+  height: 12px;
+  border-radius: 1px;
+  background: var(--border-default);
+  transition: background-color var(--dur-3) var(--ease-out);
+}
+.stream-meter-seg[data-on="true"] { background: var(--accent); }
+.stream-meter[data-at-cap="true"] { border-color: var(--warn-border); color: var(--warn); }
+.stream-meter[data-at-cap="true"] .stream-meter-seg[data-on="true"] { background: var(--warn); }

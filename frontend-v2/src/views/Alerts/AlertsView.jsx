@@ -1,8 +1,12 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
+import { BellOff, Search } from "lucide-react";
 
 import { api } from "../../api.js";
+import EmptyState from "../../components/EmptyState.jsx";
+import PageHead from "../../components/PageHead.jsx";
 import { useAlerts } from "../../context/AlertsContext.jsx";
+import { useReveal } from "../../motion/useReveal.js";
 
 const STATUSES = ["open", "acknowledged", "resolved"];
 
@@ -51,6 +55,10 @@ export default function AlertsView() {
     return otherAlerts;
   }, [status, cameraId, openAlerts, otherAlerts]);
 
+  // Rebuilt whenever the row count changes so newly-polled rows are picked
+  // up by the reveal rather than left at their hidden start state.
+  const scope = useReveal([rows.length, status]);
+
   async function act(alertId, action) {
     setBusyId(alertId);
     try {
@@ -67,78 +75,115 @@ export default function AlertsView() {
   }
 
   return (
-    <section className="view active">
+    <section ref={scope}>
+      <PageHead
+        title="Alerts"
+        subtitle="Watchlist matches raised by the detectors, newest first. Open alerts are polled every four seconds regardless of which view is on screen."
+      />
+
       <div className="toolbar">
-        <select value={status} onChange={(e) => setStatus(e.target.value)}>
+        <select
+          className="select"
+          value={status}
+          onChange={(e) => setStatus(e.target.value)}
+          aria-label="Filter by alert status"
+        >
           {STATUSES.map((s) => (
             <option key={s} value={s}>
               {s}
             </option>
           ))}
         </select>
-        <input
-          placeholder="Filter by camera id"
-          value={cameraId}
-          onChange={(e) => setCameraId(e.target.value)}
-          style={{ maxWidth: 180 }}
-        />
+        <span className="input-icon-wrap">
+          <Search size={14} strokeWidth={2} aria-hidden="true" />
+          <input
+            className="input"
+            placeholder="Filter by camera id"
+            value={cameraId}
+            onChange={(e) => setCameraId(e.target.value)}
+            aria-label="Filter by camera id"
+          />
+        </span>
       </div>
 
       {rows.length === 0 ? (
-        <p className="hint">
+        <EmptyState icon={BellOff} title={status === "open" ? "No open alerts" : `No ${status} alerts`}>
           {status === "open"
-            ? "No open alerts. Start analytics on a camera to begin monitoring."
-            : `No ${status} alerts.`}
-        </p>
+            ? "Nothing is currently awaiting action. Start ANPR on a camera from the Live view to begin matching against the watchlist."
+            : `No alerts have reached the ${status} state yet.`}
+        </EmptyState>
       ) : (
-        <table>
-          <thead>
-            <tr>
-              <th>Time</th>
-              <th>Plate</th>
-              <th>Camera</th>
-              <th>Location</th>
-              <th>Reason</th>
-              <th>Severity</th>
-              <th>Confidence</th>
-              <th>Status</th>
-              <th></th>
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map((a) => (
-              <tr key={a.id} className={justArrivedIds.has(a.id) ? "row-flash" : ""}>
-                <td>{fmtTime(a.event_time)}</td>
-                <td>
-                  <Link to={`/journey/${a.plate}`}>{a.plate}</Link>
-                </td>
-                <td>{a.camera_name}</td>
-                <td>{a.location_text}</td>
-                <td>{a.reason_code ?? "—"}</td>
-                <td>{severityBadge(a.severity)}</td>
-                <td>{a.match_confidence != null ? a.match_confidence.toFixed(2) : "—"}</td>
-                <td>{statusBadge(a.status)}</td>
-                <td>
-                  {a.status === "open" && (
-                    <>
-                      <button className="link-btn" disabled={busyId === a.id} onClick={() => act(a.id, "acknowledge")}>
-                        Acknowledge
-                      </button>{" "}
-                      <button className="link-btn" disabled={busyId === a.id} onClick={() => act(a.id, "resolve")}>
-                        Resolve
-                      </button>
-                    </>
-                  )}
-                  {a.status === "acknowledged" && (
-                    <button className="link-btn" disabled={busyId === a.id} onClick={() => act(a.id, "resolve")}>
-                      Resolve
-                    </button>
-                  )}
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+        <div className="table-wrap">
+          <div className="table-scroll">
+            <table className="data">
+              <thead>
+                <tr>
+                  <th>Time</th>
+                  <th>Plate</th>
+                  <th>Camera</th>
+                  <th>Location</th>
+                  <th>Reason</th>
+                  <th>Severity</th>
+                  <th>Confidence</th>
+                  <th>Status</th>
+                  <th />
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map((a) => (
+                  <tr
+                    key={a.id}
+                    className={justArrivedIds.has(a.id) ? "row-flash" : ""}
+                    data-reveal
+                    data-reveal-group="alerts"
+                  >
+                    <td className="num">{fmtTime(a.event_time)}</td>
+                    <td className="num">
+                      <Link to={`/journey/${a.plate}`}>{a.plate}</Link>
+                    </td>
+                    <td>{a.camera_name}</td>
+                    <td>{a.location_text}</td>
+                    <td>{a.reason_code ?? "—"}</td>
+                    <td>{severityBadge(a.severity)}</td>
+                    <td className="num">
+                      {a.match_confidence != null ? a.match_confidence.toFixed(2) : "—"}
+                    </td>
+                    <td>{statusBadge(a.status)}</td>
+                    <td className="actions">
+                      {a.status === "open" && (
+                        <>
+                          <button
+                            className="link-btn"
+                            disabled={busyId === a.id}
+                            onClick={() => act(a.id, "acknowledge")}
+                          >
+                            Acknowledge
+                          </button>{" "}
+                          <button
+                            className="link-btn"
+                            disabled={busyId === a.id}
+                            onClick={() => act(a.id, "resolve")}
+                          >
+                            Resolve
+                          </button>
+                        </>
+                      )}
+                      {a.status === "acknowledged" && (
+                        <button
+                          className="link-btn"
+                          disabled={busyId === a.id}
+                          onClick={() => act(a.id, "resolve")}
+                        >
+                          Resolve
+                        </button>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
       )}
     </section>
   );

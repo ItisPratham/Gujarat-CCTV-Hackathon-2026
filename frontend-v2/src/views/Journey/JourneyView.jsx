@@ -1,8 +1,13 @@
 import { useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
+import { Download, MapPinOff, Route as RouteIcon, Search, TriangleAlert } from "lucide-react";
 
 import { api } from "../../api.js";
+import Button from "../../components/Button.jsx";
+import EmptyState from "../../components/EmptyState.jsx";
+import PageHead from "../../components/PageHead.jsx";
 import RouteMap from "../../components/RouteMap.jsx";
+import { useReveal } from "../../motion/useReveal.js";
 
 function fmtTime(iso) {
   return new Date(iso).toLocaleString();
@@ -78,6 +83,8 @@ export default function JourneyView() {
     };
   }, [routePlate]);
 
+  const scope = useReveal([journey?.plate, journey?.stops?.length ?? 0]);
+
   function onSearch(e) {
     e.preventDefault();
     const value = searchValue.trim();
@@ -85,80 +92,150 @@ export default function JourneyView() {
   }
 
   return (
-    <section className="view active">
+    <section ref={scope}>
+      <PageHead
+        title="Journey"
+        subtitle="Where a plate has been seen, in order, across the camera network. Built from confirmed reads only — never from inferred ones."
+      />
+
       <form className="toolbar" onSubmit={onSearch}>
-        <input
-          placeholder="Search plate, e.g. TESTPLATE001"
-          value={searchValue}
-          onChange={(e) => setSearchValue(e.target.value)}
-          style={{ maxWidth: 240 }}
-        />
-        <button type="submit" className="primary">
+        <span className="input-icon-wrap">
+          <Search size={14} strokeWidth={2} aria-hidden="true" />
+          <input
+            className="input"
+            placeholder="Search plate, e.g. TESTPLATE001"
+            value={searchValue}
+            onChange={(e) => setSearchValue(e.target.value)}
+            aria-label="Plate to search"
+            style={{ minWidth: 240 }}
+          />
+        </span>
+        <Button type="submit" variant="primary" busy={loading}>
           Search
-        </button>
+        </Button>
         {journey && journey.stops.length > 0 && (
-          <button type="button" className="secondary" onClick={() => downloadCsv(journey)}>
+          <Button icon={Download} onClick={() => downloadCsv(journey)}>
             Export CSV
-          </button>
+          </Button>
         )}
       </form>
 
-      {!routePlate && <p className="hint">Search a plate to see its route across cameras.</p>}
-      {loading && <p className="hint">Loading…</p>}
-      {error && <p className="hint">Error: {error}</p>}
+      {!routePlate && !loading && (
+        <EmptyState icon={RouteIcon} title="Search a plate to trace it">
+          Enter a registration to see every camera that confirmed a read of it, in time order,
+          plotted against the route between them.
+          {coverage &&
+            ` Right now ${coverage.viable} of ${coverage.total} registered cameras can read plates at all.`}
+        </EmptyState>
+      )}
+
+      {error && (
+        <EmptyState icon={TriangleAlert} title="Could not load that journey">
+          {error}
+        </EmptyState>
+      )}
 
       {journey && (
         <>
-          <p className="hint">
-            Route built from confirmed plate reads only
-            {coverage && ` — ${coverage.viable} of ${coverage.total} registered cameras can read plates at all`}.
-            {journey.stops.length === 0
-              ? " No sightings found for this plate yet."
-              : ` ${journey.sighting_count} sighting(s) across ${journey.camera_count} camera(s), ${fmtTime(
-                  journey.first_seen
-                )} to ${fmtTime(journey.last_seen)}.`}
-          </p>
+          {/* The coverage caveat is a headline stat rather than a footnote:
+              a two-stop route across a network where only four cameras can
+              read plates is a coverage finding, and reading it as a
+              complete journey would be the wrong conclusion. */}
+          <dl className="journey-summary" data-reveal>
+            <div className="journey-stat">
+              <dt>plate</dt>
+              <dd className="mono">{journey.plate}</dd>
+            </div>
+            <div className="journey-stat">
+              <dt>sightings</dt>
+              <dd>{journey.sighting_count}</dd>
+            </div>
+            <div className="journey-stat">
+              <dt>cameras</dt>
+              <dd>{journey.camera_count}</dd>
+            </div>
+            {journey.stops.length > 0 && (
+              <>
+                <div className="journey-stat">
+                  <dt>first seen</dt>
+                  <dd className="small">{fmtTime(journey.first_seen)}</dd>
+                </div>
+                <div className="journey-stat">
+                  <dt>last seen</dt>
+                  <dd className="small">{fmtTime(journey.last_seen)}</dd>
+                </div>
+              </>
+            )}
+            {coverage && (
+              <div className="journey-stat">
+                <dt>plate-capable cameras</dt>
+                <dd className="small">
+                  {coverage.viable} of {coverage.total}
+                </dd>
+              </div>
+            )}
+          </dl>
 
-          {journey.stops.length > 0 && (
+          {journey.stops.length === 0 ? (
+            <EmptyState icon={MapPinOff} title="No sightings for this plate yet">
+              No camera has confirmed a read of {journey.plate}. On a network where
+              {coverage ? ` only ${coverage.viable} of ${coverage.total} cameras` : " few cameras"}
+              {" "}can resolve a plate at all, this is a coverage result rather than evidence the
+              vehicle was never there.
+            </EmptyState>
+          ) : (
             <>
               <div className="journey-layout">
-                <table className="timeline">
-                  <thead>
-                    <tr>
-                      <th>#</th>
-                      <th>Time</th>
-                      <th>Camera</th>
-                      <th>Location</th>
-                      <th>Department</th>
-                      <th>Confidence</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {journey.stops.map((s, i) => (
-                      <tr
-                        key={s.sighting_id}
-                        className={hoveredIndex === i ? "row-hover" : ""}
-                        onMouseEnter={() => setHoveredIndex(i)}
-                        onMouseLeave={() => setHoveredIndex(null)}
-                      >
-                        <td>{i + 1}</td>
-                        <td>{fmtTime(s.seen_at)}</td>
-                        <td>{s.camera_name}</td>
-                        <td>{s.location_text}</td>
-                        <td>{s.department ?? "—"}</td>
-                        <td>{s.confidence != null ? s.confidence.toFixed(2) : "—"}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-                <div className="route-map-container">
-                  <RouteMap stops={journey.stops} hoveredIndex={hoveredIndex} onHover={setHoveredIndex} />
+                <div className="journey-timeline table-wrap">
+                  <div className="table-scroll">
+                    <table className="data">
+                      <thead>
+                        <tr>
+                          <th>#</th>
+                          <th>Time</th>
+                          <th>Camera</th>
+                          <th>Location</th>
+                          <th>Department</th>
+                          <th>Confidence</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {journey.stops.map((s, i) => (
+                          <tr
+                            key={s.sighting_id}
+                            className={hoveredIndex === i ? "row-hover" : ""}
+                            onMouseEnter={() => setHoveredIndex(i)}
+                            onMouseLeave={() => setHoveredIndex(null)}
+                            data-reveal
+                            data-reveal-group="stops"
+                          >
+                            <td className="num">{i + 1}</td>
+                            <td className="num">{fmtTime(s.seen_at)}</td>
+                            <td>{s.camera_name}</td>
+                            <td>{s.location_text}</td>
+                            <td>{s.department ?? "—"}</td>
+                            <td className="num">
+                              {s.confidence != null ? s.confidence.toFixed(2) : "—"}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+                <div className="route-map-sticky">
+                  <RouteMap
+                    stops={journey.stops}
+                    hoveredIndex={hoveredIndex}
+                    onHover={setHoveredIndex}
+                  />
                 </div>
               </div>
 
               {journey.unplaced_stops > 0 && (
-                <p className="hint">
-                  {journey.unplaced_stops} stop(s) not shown on map — camera location unknown.
+                <p className="hint" style={{ marginTop: "var(--sp-3)" }}>
+                  {journey.unplaced_stops} stop(s) are not drawn on the map — those cameras have
+                  no known location.
                 </p>
               )}
             </>

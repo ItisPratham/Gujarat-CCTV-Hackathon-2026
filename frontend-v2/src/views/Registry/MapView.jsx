@@ -6,10 +6,20 @@ import { DEPARTMENTS } from "./constants.js";
 
 const GUJARAT_CENTER = [22.6, 71.6];
 
+// Marker colours track ANPR viability. They are read off the same tokens
+// the rest of the console uses, rather than being a second, drifting set of
+// hexes -- Leaflet needs literal colour values, so these are the one place
+// the palette is duplicated and they are kept next to each other on purpose.
+const MARKER = {
+  viable: "#4ade80",
+  notViable: "#f87171",
+  unsurveyed: "#8494ac",
+};
+
 function anprColor(v) {
-  if (v === true) return "#1b7a3d";
-  if (v === false) return "#b3261e";
-  return "#8a8f98";
+  if (v === true) return MARKER.viable;
+  if (v === false) return MARKER.notViable;
+  return MARKER.unsurveyed;
 }
 
 export default function MapView() {
@@ -33,25 +43,61 @@ export default function MapView() {
   return (
     <>
       <div className="toolbar">
-        <select value={dept} onChange={(e) => setDept(e.target.value)}>
+        <select
+          className="select"
+          value={dept}
+          onChange={(e) => setDept(e.target.value)}
+          aria-label="Filter by department"
+        >
           <option value="">All departments</option>
           {DEPARTMENTS.map((d) => (
             <option key={d}>{d}</option>
           ))}
         </select>
-        <select value={anpr} onChange={(e) => setAnpr(e.target.value)}>
+        <select
+          className="select"
+          value={anpr}
+          onChange={(e) => setAnpr(e.target.value)}
+          aria-label="Filter by ANPR status"
+        >
           <option value="">Any ANPR status</option>
           <option value="true">ANPR viable</option>
           <option value="false">Not ANPR viable</option>
         </select>
-        <select value={live} onChange={(e) => setLive(e.target.value)}>
+        <select
+          className="select"
+          value={live}
+          onChange={(e) => setLive(e.target.value)}
+          aria-label="Filter by live status"
+        >
           <option value="">Any live status</option>
           <option value="true">Live</option>
           <option value="false">Offline</option>
         </select>
+
+        <div className="spacer" />
+
+        {/* The map encodes ANPR viability as marker colour, so it has to
+            say so in words somewhere -- otherwise the only carrier of that
+            distinction is a red/green pair. */}
+        <div className="map-legend">
+          <span className="map-legend-item" style={{ color: MARKER.viable }}>
+            <span className="map-legend-swatch" />
+            <span style={{ color: "var(--text-muted)" }}>ANPR viable</span>
+          </span>
+          <span className="map-legend-item" style={{ color: MARKER.notViable }}>
+            <span className="map-legend-swatch" />
+            <span style={{ color: "var(--text-muted)" }}>not viable</span>
+          </span>
+          <span className="map-legend-item" style={{ color: MARKER.unsurveyed }}>
+            <span className="map-legend-swatch" />
+            <span style={{ color: "var(--text-muted)" }}>not surveyed</span>
+          </span>
+        </div>
       </div>
+
       <div className="map-layout">
-        <MapContainer center={GUJARAT_CENTER} zoom={7} id="map">
+        <MapContainer center={GUJARAT_CENTER} zoom={7} className="map-canvas">
           <TileLayer
             attribution="&copy; OpenStreetMap contributors"
             url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
@@ -82,10 +128,13 @@ export default function MapView() {
             </CircleMarker>
           ))}
         </MapContainer>
-        <div className="unplaced-panel">
-          <h3>Unplaced cameras</h3>
+
+        <aside className="unplaced-panel">
+          <p className="section-title">
+            Unplaced ({unplaced.length})
+          </p>
           {unplaced.length === 0 ? (
-            <div className="cam-row loc">None — every filtered camera is placed.</div>
+            <div className="cam-row loc">Every camera in this filter has a location.</div>
           ) : (
             unplaced.map((c) => (
               <div className="cam-row" key={c.camera_id}>
@@ -96,7 +145,7 @@ export default function MapView() {
               </div>
             ))
           )}
-        </div>
+        </aside>
       </div>
     </>
   );

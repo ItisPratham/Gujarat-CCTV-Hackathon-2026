@@ -1,6 +1,7 @@
 import { useState } from "react";
 
 import { api } from "../../api.js";
+import Button from "../../components/Button.jsx";
 import { useToast } from "../../components/Toast.jsx";
 import { usePolling } from "../../hooks/usePolling.js";
 
@@ -9,7 +10,7 @@ function StatusDot({ state }) {
     state === "running" ? "status-dot-running"
       : state === "queued" ? "status-dot-queued"
         : "status-dot-stopped";
-  return <span className={`status-dot ${cls}`} />;
+  return <span className={`status-dot ${cls}`} aria-hidden="true" />;
 }
 
 /**
@@ -85,7 +86,7 @@ export default function AnalyticsToggle({ camera, onCameraUpdated, otherEnabledC
       setStatuses(await api(`/analytics/status/${camera.camera_id}`));
       showToast(enabled ? "ANPR running on this camera" : "ANPR stopped");
     } catch (err) {
-      showToast("Failed: " + err.message);
+      showToast("Failed: " + err.message, "error");
     } finally {
       setBusy(null);
     }
@@ -105,42 +106,58 @@ export default function AnalyticsToggle({ camera, onCameraUpdated, otherEnabledC
     } catch (err) {
       // A blocked toggle (e.g. the concurrency cap's 429) surfaces here
       // directly rather than failing silently.
-      showToast("Failed: " + err.message);
+      showToast("Failed: " + err.message, "error");
     } finally {
       setBusy(null);
     }
   }
 
   return (
-    <div className="analytics-toggle">
-      <div className="analytics-row">
-        <StatusDot state={vehicleStatus?.state} />
-        <span>
-          ANPR
-          {/* "Enabled but waiting for a free worker slot" and "not running"
-              used to render identically, which made a queued camera look
-              broken. The supervisor reports queue position for exactly this. */}
-          {vehicleStatus?.state === "queued" && (
-            <em className="analytics-note" title="Enabled, waiting for a worker slot to free up">
-              {" "}queued #{vehicleStatus.queue_position}
-            </em>
-          )}
-        </span>
-        <label className="switch">
-          <input
-            type="checkbox"
-            checked={camera.analytics_enabled}
-            disabled={busy === "vehicle"}
-            onChange={(e) => toggleAnpr(e.target.checked)}
-          />
-        </label>
-      </div>
-      <div className="analytics-row">
-        <StatusDot state={personStatus?.state} />
-        <span>Person</span>
-        <button className="link-btn" disabled={busy === "person"} onClick={() => togglePerson(!personStatus?.running)}>
-          {personStatus?.running ? "Stop" : "Start"}
-        </button>
+    <div>
+      <p className="section-title">Analytics</p>
+      <div className="analytics-block">
+        <div className="analytics-row">
+          <StatusDot state={vehicleStatus?.state} />
+          <span className="analytics-row-text">
+            <span className="analytics-row-name">
+              ANPR
+              {/* "Enabled but waiting for a free worker slot" and "not
+                  running" used to render identically, which made a queued
+                  camera look broken. The supervisor reports queue position
+                  for exactly this. */}
+              {vehicleStatus?.state === "queued" && (
+                <em className="analytics-note" title="Enabled, waiting for a worker slot to free up">
+                  {" "}queued #{vehicleStatus.queue_position}
+                </em>
+              )}
+            </span>
+            <span className="analytics-sub">One camera at a time, system-wide</span>
+          </span>
+          <label className="switch" title={camera.analytics_enabled ? "Turn ANPR off" : "Run ANPR on this camera"}>
+            <input
+              type="checkbox"
+              checked={camera.analytics_enabled}
+              disabled={busy === "vehicle"}
+              onChange={(e) => toggleAnpr(e.target.checked)}
+              aria-label="Run ANPR on this camera"
+            />
+          </label>
+        </div>
+
+        <div className="analytics-row">
+          <StatusDot state={personStatus?.state} />
+          <span className="analytics-row-text">
+            <span className="analytics-row-name">Person counting</span>
+            <span className="analytics-sub">Manual start/stop</span>
+          </span>
+          <Button
+            size="sm"
+            busy={busy === "person"}
+            onClick={() => togglePerson(!personStatus?.running)}
+          >
+            {personStatus?.running ? "Stop" : "Start"}
+          </Button>
+        </div>
       </div>
     </div>
   );

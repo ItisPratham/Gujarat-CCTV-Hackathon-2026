@@ -1,8 +1,9 @@
 import { useState } from "react";
 
 import { api } from "../../api.js";
+import Button from "../../components/Button.jsx";
 import LocationPicker from "../../components/LocationPicker.jsx";
-import Modal from "../../components/Modal.jsx";
+import Modal, { ModalHead } from "../../components/Modal.jsx";
 import { useToast } from "../../components/Toast.jsx";
 import { CAMERA_TYPES, DEPARTMENTS, OWNERSHIPS } from "./constants.js";
 
@@ -50,140 +51,270 @@ export default function CreateCameraModal({ open, onClose, onCreated }) {
       close();
       await onCreated();
     } catch (err) {
-      showToast("Add camera failed: " + err.message);
+      showToast("Add camera failed: " + err.message, "error");
     } finally {
       setSaving(false);
     }
   }
 
   return (
-    <Modal open={open} onClose={close}>
-      <h2>Add camera manually</h2>
-      <div className="hint" style={{ marginBottom: 14 }}>
-        For a camera that isn't in the sandbox catalogue. It's assigned an id like <code>manual-1</code> so a future
-        catalogue sync can never collide with or overwrite it. A stream URL is optional — you can register the
-        camera now and add RTSP/HLS/WebRTC later via Edit.
-      </div>
+    <Modal open={open} onClose={close} wide labelledBy="create-camera-title">
+      <ModalHead
+        id="create-camera-title"
+        title="Add camera manually"
+        hint="For a camera that isn't in the sandbox catalogue. It is assigned an id like manual-1 so a future catalogue sync can never collide with or overwrite it."
+        onClose={close}
+      />
+
       <form onSubmit={handleSubmit}>
-        <div className="field">
-          <label>Name *</label>
-          <input required value={form.name} onChange={(e) => set("name", e.target.value)} placeholder="e.g. Chowk Junction Camera 2" />
-        </div>
-        <div className="field">
-          <label>Location *</label>
-          <input
-            required
-            value={form.location_text}
-            onChange={(e) => set("location_text", e.target.value)}
-            placeholder="e.g. Near Chowk Junction, Bhavnagar"
-          />
-        </div>
-        <div className="field">
-          <label>
-            RTSP URL <span className="hint" style={{ display: "inline" }}>(optional)</span>
-          </label>
-          <input value={form.rtsp_url} onChange={(e) => set("rtsp_url", e.target.value)} placeholder="rtsp://..." />
-        </div>
-        <div className="row2">
+        <div className="modal-body">
           <div className="field">
-            <label>
-              HLS URL <span className="hint" style={{ display: "inline" }}>(optional)</span>
+            <label className="field-label" htmlFor="cc-name">
+              Name<span className="req">*</span>
             </label>
-            <input value={form.hls_url} onChange={(e) => set("hls_url", e.target.value)} placeholder="https://.../index.m3u8" />
+            <input
+              id="cc-name"
+              className="input"
+              required
+              value={form.name}
+              onChange={(e) => set("name", e.target.value)}
+              placeholder="e.g. Chowk Junction Camera 2"
+            />
           </div>
+
           <div className="field">
-            <label>
-              WebRTC URL <span className="hint" style={{ display: "inline" }}>(optional)</span>
+            <label className="field-label" htmlFor="cc-location">
+              Location<span className="req">*</span>
             </label>
-            <input value={form.webrtc_url} onChange={(e) => set("webrtc_url", e.target.value)} placeholder="https://.../whep" />
+            <input
+              id="cc-location"
+              className="input"
+              required
+              value={form.location_text}
+              onChange={(e) => set("location_text", e.target.value)}
+              placeholder="e.g. Near Chowk Junction, Bhavnagar"
+            />
           </div>
-        </div>
-        <div className="field">
-          <label>Department</label>
-          <select value={form.department} onChange={(e) => set("department", e.target.value)}>
-            <option value="">—</option>
-            {DEPARTMENTS.map((d) => (
-              <option key={d}>{d}</option>
-            ))}
-          </select>
-        </div>
-        <div className="row2">
+
           <div className="field">
-            <label>Ownership</label>
-            <select value={form.ownership} onChange={(e) => set("ownership", e.target.value)}>
+            <label className="field-label" htmlFor="cc-rtsp">
+              RTSP URL
+            </label>
+            <input
+              id="cc-rtsp"
+              className="input"
+              value={form.rtsp_url}
+              onChange={(e) => set("rtsp_url", e.target.value)}
+              placeholder="rtsp://…"
+              autoComplete="off"
+              spellCheck={false}
+            />
+            <p className="field-hint">
+              All three stream URLs are optional — register the camera now and add them later.
+            </p>
+          </div>
+
+          <div className="modal-row2">
+            <div className="field">
+              <label className="field-label" htmlFor="cc-hls">
+                HLS URL
+              </label>
+              <input
+                id="cc-hls"
+                className="input"
+                value={form.hls_url}
+                onChange={(e) => set("hls_url", e.target.value)}
+                placeholder="https://…/index.m3u8"
+                autoComplete="off"
+                spellCheck={false}
+              />
+            </div>
+            <div className="field">
+              <label className="field-label" htmlFor="cc-webrtc">
+                WebRTC URL
+              </label>
+              <input
+                id="cc-webrtc"
+                className="input"
+                value={form.webrtc_url}
+                onChange={(e) => set("webrtc_url", e.target.value)}
+                placeholder="https://…/whep"
+                autoComplete="off"
+                spellCheck={false}
+              />
+            </div>
+          </div>
+
+          <div className="modal-row2">
+            <div className="field">
+              <label className="field-label" htmlFor="cc-dept">
+                Department
+              </label>
+              <select
+                id="cc-dept"
+                className="select"
+                value={form.department}
+                onChange={(e) => set("department", e.target.value)}
+              >
+                <option value="">—</option>
+                {DEPARTMENTS.map((d) => (
+                  <option key={d}>{d}</option>
+                ))}
+              </select>
+            </div>
+            <div className="field">
+              <label className="field-label" htmlFor="cc-ownership">
+                Ownership
+              </label>
+              <select
+                id="cc-ownership"
+                className="select"
+                value={form.ownership}
+                onChange={(e) => set("ownership", e.target.value)}
+              >
+                <option value="">—</option>
+                {OWNERSHIPS.map((o) => (
+                  <option key={o} value={o}>
+                    {o}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          <div className="modal-row2">
+            <div className="field">
+              <label className="field-label" htmlFor="cc-type">
+                Camera type
+              </label>
+              <select
+                id="cc-type"
+                className="select"
+                value={form.camera_type}
+                onChange={(e) => set("camera_type", e.target.value)}
+              >
+                <option value="">—</option>
+                {CAMERA_TYPES.map((t) => (
+                  <option key={t} value={t}>
+                    {t}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="field">
+              <label className="field-label" htmlFor="cc-conn">
+                Connectivity
+              </label>
+              <input
+                id="cc-conn"
+                className="input"
+                value={form.connectivity}
+                onChange={(e) => set("connectivity", e.target.value)}
+                placeholder="e.g. fiber, 4G, unknown"
+              />
+            </div>
+          </div>
+
+          <div className="modal-row2">
+            <div className="field">
+              <label className="field-label" htmlFor="cc-storage">
+                Storage location
+              </label>
+              <input
+                id="cc-storage"
+                className="input"
+                value={form.storage_location}
+                onChange={(e) => set("storage_location", e.target.value)}
+                placeholder="where footage actually lives"
+              />
+            </div>
+            <div className="field">
+              <label className="field-label" htmlFor="cc-retention">
+                Retention (days)
+              </label>
+              <input
+                id="cc-retention"
+                className="input"
+                type="number"
+                min="0"
+                inputMode="numeric"
+                value={form.retention_days}
+                onChange={(e) => set("retention_days", e.target.value)}
+              />
+            </div>
+          </div>
+
+          <div className="field">
+            <label className="field-label" htmlFor="cc-confidence">
+              Metadata confidence
+            </label>
+            <select
+              id="cc-confidence"
+              className="select"
+              value={form.metadata_confidence}
+              onChange={(e) => set("metadata_confidence", e.target.value)}
+            >
               <option value="">—</option>
-              {OWNERSHIPS.map((o) => (
-                <option key={o} value={o}>
-                  {o}
-                </option>
-              ))}
+              <option value="confirmed">confirmed</option>
+              <option value="inferred">inferred</option>
             </select>
+            <p className="field-hint">
+              Set &ldquo;inferred&rdquo; if department or ownership was guessed rather than taken
+              from a real source. It renders differently everywhere in the console.
+            </p>
           </div>
+
+          <div className="modal-row2">
+            <div className="field">
+              <label className="field-label" htmlFor="cc-lat">
+                Latitude
+              </label>
+              <input
+                id="cc-lat"
+                className="input"
+                type="number"
+                step="0.000001"
+                inputMode="decimal"
+                value={form.latitude}
+                onChange={(e) => set("latitude", e.target.value)}
+              />
+            </div>
+            <div className="field">
+              <label className="field-label" htmlFor="cc-lng">
+                Longitude
+              </label>
+              <input
+                id="cc-lng"
+                className="input"
+                type="number"
+                step="0.000001"
+                inputMode="decimal"
+                value={form.longitude}
+                onChange={(e) => set("longitude", e.target.value)}
+              />
+            </div>
+          </div>
+
           <div className="field">
-            <label>Camera type</label>
-            <select value={form.camera_type} onChange={(e) => set("camera_type", e.target.value)}>
-              <option value="">—</option>
-              {CAMERA_TYPES.map((t) => (
-                <option key={t} value={t}>
-                  {t}
-                </option>
-              ))}
-            </select>
+            <p className="field-hint">
+              Setting both marks geocode confidence as &ldquo;exact&rdquo;. Search, click the map,
+              or drag the pin instead of typing.
+            </p>
+            <LocationPicker
+              latitude={form.latitude === "" ? null : parseFloat(form.latitude)}
+              longitude={form.longitude === "" ? null : parseFloat(form.longitude)}
+              onChange={setLatLng}
+            />
           </div>
         </div>
-        <div className="field">
-          <label>Connectivity</label>
-          <input value={form.connectivity} onChange={(e) => set("connectivity", e.target.value)} placeholder="e.g. fiber, 4G, unknown" />
-        </div>
-        <div className="field">
-          <label>Storage location</label>
-          <input
-            value={form.storage_location}
-            onChange={(e) => set("storage_location", e.target.value)}
-            placeholder="where footage actually lives"
-          />
-        </div>
-        <div className="field">
-          <label>Retention (days)</label>
-          <input type="number" min="0" value={form.retention_days} onChange={(e) => set("retention_days", e.target.value)} />
-        </div>
-        <div className="field">
-          <label>Metadata confidence</label>
-          <select value={form.metadata_confidence} onChange={(e) => set("metadata_confidence", e.target.value)}>
-            <option value="">—</option>
-            <option value="confirmed">confirmed</option>
-            <option value="inferred">inferred</option>
-          </select>
-          <div className="hint">Set "inferred" if department/ownership was guessed rather than a real source.</div>
-        </div>
-        <div className="row2">
-          <div className="field">
-            <label>Latitude</label>
-            <input type="number" step="0.000001" value={form.latitude} onChange={(e) => set("latitude", e.target.value)} />
-          </div>
-          <div className="field">
-            <label>Longitude</label>
-            <input type="number" step="0.000001" value={form.longitude} onChange={(e) => set("longitude", e.target.value)} />
-          </div>
-        </div>
-        <div className="hint">
-          Setting both lat/lng marks geocode confidence as "exact". Click the map or drag the pin to set them instead
-          of typing.
-        </div>
-        <div className="field">
-          <LocationPicker
-            latitude={form.latitude === "" ? null : parseFloat(form.latitude)}
-            longitude={form.longitude === "" ? null : parseFloat(form.longitude)}
-            onChange={setLatLng}
-          />
-        </div>
-        <div className="actions">
-          <button type="button" className="secondary" onClick={close}>
+
+        <div className="modal-actions">
+          <Button type="button" onClick={close}>
             Cancel
-          </button>
-          <button type="submit" className="primary" disabled={saving}>
+          </Button>
+          <Button type="submit" variant="primary" busy={saving}>
             Add camera
-          </button>
+          </Button>
         </div>
       </form>
     </Modal>

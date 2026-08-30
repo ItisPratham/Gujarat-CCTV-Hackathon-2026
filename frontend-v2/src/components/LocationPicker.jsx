@@ -76,7 +76,9 @@ function LocationSearch({ onSelect }) {
     <div className="location-search">
       <input
         type="text"
+        className="input"
         placeholder="Search a place to jump the map…"
+        aria-label="Search a place to jump the map"
         value={query}
         onChange={(e) => setQuery(e.target.value)}
         onFocus={() => results.length > 0 && setOpen(true)}

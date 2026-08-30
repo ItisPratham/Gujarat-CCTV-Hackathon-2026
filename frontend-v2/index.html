@@ -4,7 +4,30 @@
     <meta charset="UTF-8" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>frontend-v2</title>
+    <!-- Paints the browser/OS chrome to match the console so a maximised
+         window has no bright seam around a near-black page. -->
+    <meta name="theme-color" content="#080b14" />
+    <meta name="color-scheme" content="dark" />
+    <meta
+      name="description"
+      content="Sentinel operator console - live camera wall, ANPR alerts, vehicle journeys and camera registry for the Gujarat CCTV network."
+    />
+
+    <!-- Both hosts are opened before the CSS that needs them is parsed;
+         `crossorigin` on the font host is required or the preconnect is
+         wasted, because font files are fetched in CORS mode. -->
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <!-- IBM Plex Sans carries the interface; JetBrains Mono carries every
+         value an operator reads as data (counts, plates, ids, timings), so
+         those get tabular figures and never reflow as they update.
+         display=swap so text is never invisible while the fonts land. -->
+    <link
+      href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap"
+      rel="stylesheet"
+    />
+
+    <title>Sentinel — Operator Console</title>
   </head>
   <body>
     <div id="root"></div>

@@ -1,0 +1,459 @@
+/* ============================================================================
+   App shell -- top bar, primary nav, page frame, route transition, and the
+   two context-aware sequences (boot and load).
+   ========================================================================== */
+
+/* ---------------------------------------------------------------------------
+   Top bar
+   Sticky glass. Three deterministic zones -- brand / nav / status -- laid
+   out with grid rather than flex-with-a-spacer, so the nav sits in the same
+   place on every route regardless of how wide the brand or status blocks
+   happen to render.
+   ------------------------------------------------------------------------- */
+.topbar {
+  position: sticky;
+  top: 0;
+  z-index: var(--z-header);
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: center;
+  gap: var(--sp-6);
+  height: var(--header-h);
+  padding: 0 var(--gutter);
+  background: var(--glass-1);
+  backdrop-filter: blur(var(--glass-blur)) saturate(140%);
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  color: var(--text-primary);
+  min-width: 0;
+}
+.brand-mark {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  flex: 0 0 auto;
+  border-radius: var(--r-sm);
+  background: linear-gradient(140deg, var(--accent) 0%, var(--accent-dim) 100%);
+  color: var(--accent-fg);
+  box-shadow: 0 0 18px rgba(34, 197, 94, 0.25);
+}
+.brand-text { display: flex; flex-direction: column; line-height: 1.15; min-width: 0; }
+.brand-name {
+  font-size: var(--fs-base);
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+.brand-sub {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 500;
+  letter-spacing: var(--tracking-wider);
+  text-transform: uppercase;
+  color: var(--text-faint);
+}
+
+/* --- Primary nav ---------------------------------------------------------
+   The active state is a single shared pill that physically travels between
+   items (see NavRail.jsx). One element moving is spatial continuity: it
+   says "you moved here from there". Two elements cross-fading would only
+   say "something changed". */
+.nav {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  justify-self: center;
+}
+.nav-pill {
+  position: absolute;
+  top: 0;
+  left: 0;
+  height: 100%;
+  border-radius: var(--r-sm);
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-ring);
+  pointer-events: none;
+  opacity: 0;
+}
+.nav-btn {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+  height: 34px;
+  padding: 0 var(--sp-3);
+  border: none;
+  border-radius: var(--r-sm);
+  background: none;
+  color: var(--text-muted);
+  font-size: var(--fs-sm);
+  font-weight: 500;
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: color var(--dur-2) var(--ease-out), background-color var(--dur-2) var(--ease-out);
+}
+.nav-btn:hover:not(.active) { color: var(--text-primary); background: var(--surface-2); }
+.nav-btn.active { color: var(--accent-bright); font-weight: 600; }
+.nav-btn svg { opacity: 0.85; }
+.nav-btn-label { display: inline; }
+
+.nav-count-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 17px;
+  height: 17px;
+  padding: 0 5px;
+  border-radius: var(--r-full);
+  background: var(--bad-strong);
+  color: #fff;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  animation: badge-pop var(--dur-4) var(--ease-spring);
+}
+@keyframes badge-pop {
+  from { transform: scale(0.4); opacity: 0; }
+  to { transform: scale(1); opacity: 1; }
+}
+@media (prefers-reduced-motion: reduce) { .nav-count-badge { animation: none; } }
+
+/* --- Status cluster ------------------------------------------------------ */
+.topbar-status {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-4);
+  justify-self: end;
+}
+.status-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+  padding: var(--sp-1) var(--sp-3);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--r-full);
+  background: var(--surface-1);
+  font-family: var(--font-mono);
+  font-size: var(--fs-2xs);
+  font-variant-numeric: tabular-nums;
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+.status-chip strong { color: var(--text-primary); font-weight: 600; }
+.status-chip-alert { border-color: var(--bad-border); background: var(--bad-soft); color: var(--bad); }
+.topbar-clock {
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+  font-variant-numeric: tabular-nums;
+  color: var(--text-muted);
+  letter-spacing: 0.02em;
+}
+
+/* Below 1180px the nav loses its labels before it loses its items: an
+   operator keeps every destination, just as icons with tooltips. */
+@media (max-width: 1180px) {
+  .nav-btn-label { display: none; }
+  .nav-btn { padding: 0 var(--sp-3); }
+  .topbar-clock { display: none; }
+}
+@media (max-width: 900px) {
+  .topbar { grid-template-columns: auto 1fr; gap: var(--sp-3); }
+  .topbar-status { display: none; }
+  .brand-sub { display: none; }
+}
+@media (max-width: 620px) {
+  .topbar { height: auto; padding: var(--sp-2) var(--sp-4); grid-template-columns: 1fr; }
+  .nav { justify-self: start; overflow-x: auto; width: 100%; padding-bottom: 2px; }
+  .nav::-webkit-scrollbar { display: none; }
+}
+
+/* On a touch pointer the nav collapses to icons, and a 34px icon target is
+   below the 44px minimum -- the pill tracks the button box, so this grows
+   both together rather than padding one out of alignment with the other. */
+@media (pointer: coarse) {
+  .nav-btn { height: 44px; min-width: 44px; justify-content: center; }
+}
+
+/* ---------------------------------------------------------------------------
+   Page frame
+   ------------------------------------------------------------------------- */
+.page {
+  max-width: var(--content-max);
+  margin: 0 auto;
+  padding: var(--sp-6) var(--gutter) var(--sp-16);
+}
+
+.page-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: var(--sp-4);
+  margin-bottom: var(--sp-5);
+  flex-wrap: wrap;
+}
+.page-head-text { min-width: 0; }
+.page-title {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  font-size: var(--fs-xl);
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+.page-subtitle {
+  margin-top: var(--sp-1);
+  font-size: var(--fs-sm);
+  color: var(--text-muted);
+  max-width: 78ch;
+  line-height: var(--lh-snug);
+}
+
+/* --- Route transition ----------------------------------------------------
+   Enter only, and short. A view is a destination an operator asked for, so
+   the transition's whole job is to say "this is a different place" without
+   ever standing between them and it. There is deliberately no exit tween:
+   waiting on an outgoing animation before rendering incoming data is how a
+   console starts to feel slow. */
+/* `backwards`, not `both`. A forwards fill leaves the element holding a
+   composited transform after the animation ends, which makes it the
+   containing block for any `position: fixed` descendant -- so a fixed
+   overlay inside a route would size itself to the route wrapper instead of
+   the viewport. Modals dodge this by portalling to <body> anyway, but the
+   wrapper should not be laying that trap for the next fixed element either.
+   With no animation-delay, `backwards` still covers the pre-start frame. */
+.route-enter {
+  animation: route-in var(--dur-4) var(--ease-out) backwards;
+}
+@keyframes route-in {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .route-enter { animation: none; }
+}
+
+/* ---------------------------------------------------------------------------
+   Boot sequence -- the first-run greeting.
+   Full-bleed, above everything, and dismissible by any key or click. Runs
+   once per browser session, not once per route change.
+   ------------------------------------------------------------------------- */
+.boot {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-boot);
+  display: grid;
+  place-items: center;
+  background: var(--bg-base);
+  cursor: pointer;
+}
+.boot::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(900px 600px at 50% 45%, rgba(34, 197, 94, 0.1), transparent 65%),
+    radial-gradient(1200px 700px at 50% 110%, rgba(96, 165, 250, 0.06), transparent 60%);
+}
+/* A faint scan grid. Decorative only, and it never moves under reduced
+   motion because it sits behind content rather than animating with it. */
+.boot::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  opacity: 0.35;
+  background-image:
+    linear-gradient(rgba(148, 163, 184, 0.05) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(148, 163, 184, 0.05) 1px, transparent 1px);
+  background-size: 48px 48px;
+  mask-image: radial-gradient(circle at 50% 50%, #000 0%, transparent 72%);
+}
+
+.boot-inner {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--sp-5);
+  padding: var(--sp-6);
+  text-align: center;
+}
+.boot-mark {
+  display: grid;
+  place-items: center;
+  width: 68px;
+  height: 68px;
+  border-radius: var(--r-xl);
+  background: linear-gradient(140deg, var(--accent) 0%, var(--accent-dim) 100%);
+  color: var(--accent-fg);
+  box-shadow: 0 0 60px rgba(34, 197, 94, 0.35);
+}
+.boot-eyebrow {
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+  letter-spacing: var(--tracking-wider);
+  text-transform: uppercase;
+  color: var(--accent-bright);
+}
+.boot-greeting {
+  font-size: clamp(2rem, 6vw, 3.5rem);
+  font-weight: 600;
+  letter-spacing: -0.03em;
+  line-height: 1.05;
+}
+/* Each word is its own element so the greeting can be staggered without
+   SplitText, keeping the text a real, selectable, screen-reader-readable
+   node throughout. */
+.boot-word { display: inline-block; will-change: transform, opacity; }
+.boot-sub {
+  max-width: 46ch;
+  font-size: var(--fs-md);
+  color: var(--text-secondary);
+  line-height: var(--lh-body);
+}
+.boot-meta {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  font-family: var(--font-mono);
+  font-size: var(--fs-2xs);
+  letter-spacing: var(--tracking-wide);
+  text-transform: uppercase;
+  color: var(--text-faint);
+}
+.boot-rule {
+  width: min(360px, 60vw);
+  height: 1px;
+  background: linear-gradient(90deg, transparent, var(--accent-ring), transparent);
+  transform-origin: center;
+}
+.boot-skip {
+  position: absolute;
+  bottom: var(--sp-8);
+  left: 50%;
+  transform: translateX(-50%);
+  font-family: var(--font-mono);
+  font-size: var(--fs-2xs);
+  letter-spacing: var(--tracking-wide);
+  text-transform: uppercase;
+  color: var(--text-faint);
+}
+
+/* ---------------------------------------------------------------------------
+   Load sequence -- the context-aware loader.
+   Every line is a real phase of the work in progress, ticked off as it
+   actually completes, so the wait explains itself instead of spinning.
+   ------------------------------------------------------------------------- */
+.loadseq {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-5);
+  padding: var(--sp-10) var(--sp-6);
+  align-items: center;
+}
+.loadseq-radar {
+  position: relative;
+  width: 78px;
+  height: 78px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  border: 1px solid var(--border-default);
+  background: radial-gradient(circle, var(--accent-softer) 0%, transparent 70%);
+  color: var(--accent);
+}
+.loadseq-radar::before,
+.loadseq-radar::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  border: 1px solid var(--accent-ring);
+  animation: radar-ping 2.4s var(--ease-out) infinite;
+}
+.loadseq-radar::after { animation-delay: 1.2s; }
+@keyframes radar-ping {
+  0% { opacity: 0.7; transform: scale(0.6); }
+  100% { opacity: 0; transform: scale(1.35); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .loadseq-radar::before, .loadseq-radar::after { animation: none; opacity: 0.3; }
+}
+
+.loadseq-steps {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  min-width: min(340px, 100%);
+}
+.loadseq-step {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  padding: var(--sp-2) var(--sp-3);
+  border-radius: var(--r-sm);
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+  color: var(--text-faint);
+  transition: color var(--dur-3) var(--ease-out), background-color var(--dur-3) var(--ease-out);
+}
+.loadseq-step[data-state="active"] { color: var(--text-primary); background: var(--surface-2); }
+.loadseq-step[data-state="done"] { color: var(--text-muted); }
+.loadseq-step-icon { display: grid; place-items: center; width: 14px; height: 14px; flex: 0 0 auto; }
+.loadseq-step[data-state="done"] .loadseq-step-icon { color: var(--accent); }
+.loadseq-step[data-state="active"] .loadseq-step-icon { color: var(--accent-bright); }
+.loadseq-step-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.loadseq-step[data-state="active"] .loadseq-step-dot {
+  animation: step-blink 1s var(--ease-in-out) infinite;
+}
+@keyframes step-blink { 50% { opacity: 0.25; } }
+@media (prefers-reduced-motion: reduce) {
+  .loadseq-step[data-state="active"] .loadseq-step-dot { animation: none; }
+}
+.loadseq-note {
+  font-size: var(--fs-xs);
+  color: var(--text-faint);
+  text-align: center;
+  max-width: 44ch;
+}
+
+/* ---------------------------------------------------------------------------
+   Scroll reveal
+   Elements opt in by carrying data-reveal. The initial hidden state lives in
+   CSS so there is no flash of finished layout before GSAP takes over.
+
+   Note the [data-motion="ready"] gate: that attribute is set by
+   src/motion/gsap.js at module scope, so these elements are only ever
+   hidden once the code that can un-hide them has actually loaded. If the
+   motion layer fails, this rule never matches and the content renders
+   normally -- an animation that does not run must never be able to make
+   content permanently invisible.
+   ------------------------------------------------------------------------- */
+[data-motion="ready"] [data-reveal] {
+  opacity: 0;
+  transform: translateY(14px);
+  will-change: transform, opacity;
+}
+[data-motion="ready"] [data-reveal].is-revealed {
+  opacity: 1;
+  transform: none;
+  will-change: auto;
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-motion="ready"] [data-reveal] { opacity: 1; transform: none; }
+}

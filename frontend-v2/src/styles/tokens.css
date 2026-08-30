@@ -1,0 +1,193 @@
+/* ============================================================================
+   Sentinel design tokens
+   ----------------------------------------------------------------------------
+   One source of truth for colour, type, space, radius, elevation, motion and
+   stacking. Components must never hardcode a hex, a duration or a z-index --
+   if a value is worth using twice it belongs here.
+
+   The console is dark-only by deliberate choice, not by omission. It is a
+   24/7 monitoring surface whose primary content is video: a light chrome
+   would both fatigue an operator on a long watch and wash out the feeds it
+   frames. Everything below is nonetheless expressed as semantic tokens
+   (surface/text/status), so a light theme is a matter of redefining this
+   block under a `[data-theme="light"]` selector -- no component would change.
+   ========================================================================== */
+
+:root {
+  color-scheme: dark;
+
+  /* --- Elevation ladder -------------------------------------------------
+     Surfaces get lighter as they come forward. Video tiles sit on the
+     deepest step so the picture -- not the chrome -- is the brightest
+     thing on screen. */
+  --bg-base: #080b14;
+  --bg-sunken: #0b0f1a;
+  --surface-1: #101725;
+  --surface-2: #151e30;
+  --surface-3: #1c2740;
+  --surface-4: #24314e;
+  --surface-video: #05070c;
+
+  /* Translucent surfaces for the glass chrome. Kept above 0.72 alpha so
+     text on them still clears 4.5:1 even when a bright frame scrolls
+     underneath -- glass must never cost legibility. */
+  --glass-1: rgba(16, 23, 37, 0.82);
+  --glass-2: rgba(21, 30, 48, 0.78);
+  --glass-blur: 16px;
+
+  /* --- Borders ---------------------------------------------------------- */
+  --border-subtle: rgba(148, 163, 184, 0.12);
+  --border-default: rgba(148, 163, 184, 0.2);
+  --border-strong: rgba(148, 163, 184, 0.34);
+
+  /* --- Text ------------------------------------------------------------
+     Contrast on --surface-1 (#101725):
+       primary   #f1f5f9  ~16.1:1
+       secondary #aebbcd  ~9.0:1
+       muted     #8494ac  ~6.0:1
+       faint     #64748b  ~3.4:1  <- decorative/disabled ONLY, never prose */
+  --text-primary: #f1f5f9;
+  --text-secondary: #aebbcd;
+  --text-muted: #8494ac;
+  --text-faint: #64748b;
+  --text-inverse: #04140a;
+
+  /* --- Accent ----------------------------------------------------------
+     One vivid accent, used for interactive intent AND for "operational".
+     In a monitoring console those are the same idea: green means the
+     system is doing its job. Alert colours stay reserved for state. */
+  --accent: #22c55e;
+  --accent-bright: #4ade80;
+  --accent-dim: #16a34a;
+  --accent-fg: #04140a;
+  --accent-soft: rgba(34, 197, 94, 0.12);
+  --accent-softer: rgba(34, 197, 94, 0.06);
+  --accent-ring: rgba(34, 197, 94, 0.45);
+
+  /* --- Status ----------------------------------------------------------
+     Never used alone to carry meaning: every status colour in the UI is
+     paired with a label, an icon or a dot shape (see `color-not-only`). */
+  --ok: #4ade80;
+  --ok-soft: rgba(74, 222, 128, 0.12);
+  --ok-border: rgba(74, 222, 128, 0.3);
+
+  --warn: #fbbf24;
+  --warn-soft: rgba(251, 191, 36, 0.12);
+  --warn-border: rgba(251, 191, 36, 0.3);
+
+  --bad: #f87171;
+  --bad-strong: #ef4444;
+  --bad-soft: rgba(248, 113, 113, 0.12);
+  --bad-border: rgba(248, 113, 113, 0.32);
+
+  --info: #60a5fa;
+  --info-soft: rgba(96, 165, 250, 0.12);
+  --info-border: rgba(96, 165, 250, 0.3);
+
+  --neutral-soft: rgba(148, 163, 184, 0.12);
+  --neutral-border: rgba(148, 163, 184, 0.24);
+
+  /* --- Type ------------------------------------------------------------
+     Plex Sans carries the interface; JetBrains Mono carries anything an
+     operator reads as a *value* -- counts, ids, plates, timestamps, fps.
+     Mono gives those tabular figures, so a number changing in place never
+     shifts the column beside it. */
+  --font-sans: "IBM Plex Sans", -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
+
+  --fs-2xs: 0.6875rem; /* 11px -- micro labels, uppercase only */
+  --fs-xs: 0.75rem;    /* 12px */
+  --fs-sm: 0.8125rem;  /* 13px */
+  --fs-base: 0.875rem; /* 14px -- console body */
+  --fs-md: 1rem;       /* 16px */
+  --fs-lg: 1.125rem;
+  --fs-xl: 1.375rem;
+  --fs-2xl: 1.75rem;
+  --fs-3xl: 2.25rem;
+
+  --lh-tight: 1.2;
+  --lh-snug: 1.4;
+  --lh-body: 1.6;
+
+  --tracking-wide: 0.06em;
+  --tracking-wider: 0.12em;
+
+  /* --- Space (4px rhythm) ----------------------------------------------- */
+  --sp-1: 4px;
+  --sp-2: 8px;
+  --sp-3: 12px;
+  --sp-4: 16px;
+  --sp-5: 20px;
+  --sp-6: 24px;
+  --sp-8: 32px;
+  --sp-10: 40px;
+  --sp-12: 48px;
+  --sp-16: 64px;
+
+  /* --- Radius ----------------------------------------------------------- */
+  --r-xs: 4px;
+  --r-sm: 6px;
+  --r-md: 8px;
+  --r-lg: 12px;
+  --r-xl: 16px;
+  --r-2xl: 22px;
+  --r-full: 999px;
+
+  /* --- Elevation --------------------------------------------------------
+     Shadows read weakly on near-black, so depth here is carried mostly by
+     the surface ladder and borders; these are the supporting cast. */
+  --shadow-1: 0 1px 2px rgba(0, 0, 0, 0.5);
+  --shadow-2: 0 4px 14px rgba(0, 0, 0, 0.45);
+  --shadow-3: 0 14px 38px rgba(0, 0, 0, 0.55);
+  --shadow-4: 0 28px 70px rgba(0, 0, 0, 0.65);
+  --glow-accent: 0 0 0 1px var(--accent-ring), 0 0 22px rgba(34, 197, 94, 0.2);
+  --glow-bad: 0 0 0 1px var(--bad-border), 0 0 22px rgba(248, 113, 113, 0.2);
+
+  /* --- Motion ----------------------------------------------------------
+     Shared rhythm. Every transition and every GSAP tween pulls its
+     duration/easing from here so the whole console moves as one system
+     (`motion-consistency`). Exit durations are ~65% of enter
+     (`exit-faster-than-enter`). */
+  --dur-1: 120ms;
+  --dur-2: 180ms;
+  --dur-3: 240ms;
+  --dur-4: 320ms;
+  --dur-5: 480ms;
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-in: cubic-bezier(0.7, 0, 0.84, 0);
+  --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
+  --ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+
+  /* --- Stacking --------------------------------------------------------
+     A single declared ladder. Leaflet ships its own 400-1000 range, which
+     is why `.leaflet-container` is given `isolation: isolate` in base.css:
+     its panes then compete only with each other instead of with this
+     scale. Without that a map genuinely can paint over the header. */
+  --z-base: 0;
+  --z-raised: 10;
+  --z-overlay-ui: 60;
+  --z-header: 200;
+  --z-dropdown: 400;
+  --z-modal: 1200;
+  --z-toast: 1600;
+  --z-boot: 2000;
+
+  /* --- Layout ----------------------------------------------------------- */
+  --header-h: 58px;
+  --content-max: 1680px;
+  --gutter: clamp(16px, 3vw, 32px);
+}
+
+/* Anything that opts out of motion gets the final state instantly rather
+   than a faster version of the same animation. GSAP honours this too via
+   `prefersReducedMotion()` in src/motion/gsap.js -- CSS alone cannot reach
+   tweens driven from JS. */
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --dur-1: 0.01ms;
+    --dur-2: 0.01ms;
+    --dur-3: 0.01ms;
+    --dur-4: 0.01ms;
+    --dur-5: 0.01ms;
+  }
+}

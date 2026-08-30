@@ -1,0 +1,640 @@
+/* ============================================================================
+   Component layer -- buttons, inputs, badges, tables, modals, toasts,
+   switches, skeletons, cards, empty states.
+   ========================================================================== */
+
+/* ---------------------------------------------------------------------------
+   Buttons
+   The previous console gave a click no physical answer at all: no press
+   state, no busy state, no disabled affordance beyond the attribute. Every
+   button here reports three things -- that it can be pressed (hover), that
+   it *was* pressed (a 120ms transform), and that it is working (a spinner
+   that replaces nothing, so the label never reflows).
+   ------------------------------------------------------------------------- */
+.btn {
+  --btn-bg: var(--surface-2);
+  --btn-fg: var(--text-primary);
+  --btn-border: var(--border-default);
+  --btn-bg-hover: var(--surface-3);
+
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--sp-2);
+  min-height: 36px;
+  padding: 0 var(--sp-4);
+  border: 1px solid var(--btn-border);
+  border-radius: var(--r-sm);
+  background: var(--btn-bg);
+  color: var(--btn-fg);
+  font-size: var(--fs-sm);
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+  transition:
+    background-color var(--dur-2) var(--ease-out),
+    border-color var(--dur-2) var(--ease-out),
+    color var(--dur-2) var(--ease-out),
+    box-shadow var(--dur-2) var(--ease-out),
+    transform var(--dur-1) var(--ease-out);
+}
+
+.btn:hover:not(:disabled) { background: var(--btn-bg-hover); }
+
+/* The press answer. Scale only -- it cannot move a neighbour or reflow the
+   row, which a padding or size change would. */
+.btn:active:not(:disabled) { transform: scale(0.97); }
+
+.btn:disabled,
+.btn[aria-disabled="true"] {
+  opacity: 0.42;
+  cursor: not-allowed;
+  transform: none;
+}
+
+/* Busy is distinct from disabled: the control still looks live, it is just
+   not accepting a second press yet. */
+.btn[data-busy="true"] { cursor: progress; pointer-events: none; }
+.btn[data-busy="true"] .btn-label { opacity: 0.55; }
+
+.btn-primary {
+  --btn-bg: var(--accent);
+  --btn-fg: var(--accent-fg);
+  --btn-border: transparent;
+  --btn-bg-hover: var(--accent-bright);
+  font-weight: 600;
+}
+.btn-primary:hover:not(:disabled) { box-shadow: 0 0 20px rgba(34, 197, 94, 0.28); }
+
+.btn-danger {
+  --btn-bg: var(--bad-soft);
+  --btn-fg: var(--bad);
+  --btn-border: var(--bad-border);
+  --btn-bg-hover: rgba(248, 113, 113, 0.2);
+}
+
+.btn-ghost {
+  --btn-bg: transparent;
+  --btn-fg: var(--text-secondary);
+  --btn-border: transparent;
+  --btn-bg-hover: var(--surface-2);
+}
+.btn-ghost:hover:not(:disabled) { color: var(--text-primary); }
+
+.btn-sm { min-height: 30px; padding: 0 var(--sp-3); font-size: var(--fs-xs); }
+.btn-lg { min-height: 44px; padding: 0 var(--sp-6); font-size: var(--fs-base); }
+.btn-icon { padding: 0; width: 36px; min-height: 36px; }
+.btn-block { width: 100%; }
+
+.btn svg { flex: 0 0 auto; }
+
+/* Coarse pointers get the full 44px target regardless of visual density. */
+@media (pointer: coarse) {
+  .btn { min-height: 44px; }
+  .btn-sm { min-height: 40px; }
+  .btn-icon { width: 44px; }
+}
+
+/* In-button spinner. Absolutely positioned so showing it never changes the
+   button width -- a resizing button under the cursor is how a double
+   submit happens. */
+.btn-spinner {
+  position: absolute;
+  width: 14px;
+  height: 14px;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  animation: spin 640ms linear infinite;
+}
+@keyframes spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) {
+  .btn-spinner { animation-duration: 1800ms; }
+}
+
+/* Text-weight action, for in-table verbs. Negative margin keeps the visual
+   position identical while the padding gives it a real hit area. */
+.link-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  padding: var(--sp-1) var(--sp-2);
+  margin: calc(var(--sp-1) * -1) calc(var(--sp-2) * -1);
+  background: none;
+  border: none;
+  border-radius: var(--r-xs);
+  color: var(--accent-bright);
+  font-size: var(--fs-sm);
+  font-weight: 500;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition:
+    background-color var(--dur-2) var(--ease-out),
+    color var(--dur-2) var(--ease-out),
+    transform var(--dur-1) var(--ease-out);
+}
+.link-btn:hover:not(:disabled) { background: var(--accent-soft); color: var(--accent); }
+.link-btn:active:not(:disabled) { transform: scale(0.96); }
+.link-btn:disabled { opacity: 0.42; cursor: not-allowed; }
+.link-btn-danger { color: var(--bad); }
+.link-btn-danger:hover:not(:disabled) { background: var(--bad-soft); color: var(--bad); }
+
+/* ---------------------------------------------------------------------------
+   Segmented control -- for small mutually-exclusive choices (detector mode).
+   Replaces two underlined text buttons, which gave no hit area and no sense
+   of being one control with two states.
+   ------------------------------------------------------------------------- */
+.segmented {
+  display: inline-flex;
+  padding: 3px;
+  gap: 2px;
+  background: var(--bg-sunken);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--r-sm);
+}
+.segmented-option {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+  padding: var(--sp-1) var(--sp-3);
+  min-height: 28px;
+  border: none;
+  border-radius: var(--r-xs);
+  background: transparent;
+  color: var(--text-muted);
+  font-size: var(--fs-xs);
+  font-weight: 500;
+  text-transform: capitalize;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: color var(--dur-2) var(--ease-out), background-color var(--dur-2) var(--ease-out);
+}
+.segmented-option:hover:not([aria-pressed="true"]) { color: var(--text-secondary); background: var(--surface-2); }
+.segmented-option[aria-pressed="true"] {
+  background: var(--surface-3);
+  color: var(--text-primary);
+  box-shadow: var(--shadow-1);
+}
+@media (pointer: coarse) { .segmented-option { min-height: 40px; } }
+
+/* ---------------------------------------------------------------------------
+   Form controls
+   ------------------------------------------------------------------------- */
+.field { display: flex; flex-direction: column; gap: var(--sp-2); }
+.field-label {
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  color: var(--text-secondary);
+  letter-spacing: 0.01em;
+}
+.field-label .req { color: var(--bad); margin-left: 2px; }
+.field-hint { font-size: var(--fs-xs); color: var(--text-muted); line-height: var(--lh-snug); }
+.field-error {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  font-size: var(--fs-xs);
+  color: var(--bad);
+}
+
+.input,
+.select,
+.textarea {
+  width: 100%;
+  min-height: 36px;
+  padding: var(--sp-2) var(--sp-3);
+  background: var(--bg-sunken);
+  border: 1px solid var(--border-default);
+  border-radius: var(--r-sm);
+  color: var(--text-primary);
+  font-size: var(--fs-sm);
+  transition: border-color var(--dur-2) var(--ease-out), box-shadow var(--dur-2) var(--ease-out);
+}
+.input::placeholder, .textarea::placeholder { color: var(--text-faint); }
+.input:hover:not(:disabled), .select:hover:not(:disabled) { border-color: var(--border-strong); }
+.input:focus, .select:focus, .textarea:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+.input:disabled, .select:disabled, .textarea:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.input[aria-invalid="true"] { border-color: var(--bad); }
+.input[aria-invalid="true"]:focus { box-shadow: 0 0 0 3px var(--bad-soft); }
+.textarea { min-height: 84px; resize: vertical; line-height: var(--lh-snug); }
+
+/* The platform draws the native select arrow in a light colour that does
+   not belong on this chrome, so it is replaced with an inline chevron. */
+.select {
+  appearance: none;
+  padding-right: var(--sp-8);
+  background-image: url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%238494ac' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right var(--sp-3) center;
+  cursor: pointer;
+}
+.select option { background: var(--surface-2); color: var(--text-primary); }
+
+/* 16px on coarse pointers is what actually stops iOS Safari zooming the
+   viewport on focus -- the desktop console stays at its denser 13px. */
+@media (pointer: coarse) {
+  .input, .select, .textarea { font-size: 16px; min-height: 44px; }
+}
+
+.input-icon-wrap { position: relative; display: flex; align-items: center; }
+.input-icon-wrap > svg {
+  position: absolute;
+  left: var(--sp-3);
+  color: var(--text-faint);
+  pointer-events: none;
+}
+.input-icon-wrap .input { padding-left: var(--sp-8); }
+
+.check {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+  font-size: var(--fs-sm);
+  color: var(--text-secondary);
+  cursor: pointer;
+  user-select: none;
+  min-height: 36px;
+}
+.check input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+/* ---------------------------------------------------------------------------
+   Toggle switch
+   ------------------------------------------------------------------------- */
+.switch {
+  position: relative;
+  display: inline-block;
+  width: 38px;
+  height: 22px;
+  flex: 0 0 auto;
+  cursor: pointer;
+}
+.switch input { position: absolute; opacity: 0; width: 100%; height: 100%; margin: 0; cursor: pointer; }
+.switch::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: var(--surface-4);
+  border: 1px solid var(--border-default);
+  border-radius: var(--r-full);
+  transition: background-color var(--dur-3) var(--ease-out), border-color var(--dur-3) var(--ease-out);
+}
+.switch::after {
+  content: "";
+  position: absolute;
+  width: 16px;
+  height: 16px;
+  left: 3px;
+  top: 3px;
+  background: var(--text-secondary);
+  border-radius: 50%;
+  transition: transform var(--dur-3) var(--ease-spring), background-color var(--dur-3) var(--ease-out);
+}
+.switch:has(input:checked)::before { background: var(--accent); border-color: var(--accent); }
+.switch:has(input:checked)::after { transform: translateX(16px); background: var(--accent-fg); }
+.switch:has(input:focus-visible)::before { box-shadow: 0 0 0 3px var(--accent-soft); }
+.switch:has(input:disabled) { opacity: 0.45; cursor: not-allowed; }
+
+/* ---------------------------------------------------------------------------
+   Badges and status dots.
+   Colour is never the only channel: every badge carries its own word.
+   ------------------------------------------------------------------------- */
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px var(--sp-2);
+  border: 1px solid transparent;
+  border-radius: var(--r-full);
+  font-family: var(--font-mono);
+  font-size: var(--fs-2xs);
+  font-weight: 500;
+  letter-spacing: 0.02em;
+  line-height: 1.6;
+  white-space: nowrap;
+}
+.badge-ok { background: var(--ok-soft); color: var(--ok); border-color: var(--ok-border); }
+.badge-bad { background: var(--bad-soft); color: var(--bad); border-color: var(--bad-border); }
+.badge-warn { background: var(--warn-soft); color: var(--warn); border-color: var(--warn-border); }
+.badge-info { background: var(--info-soft); color: var(--info); border-color: var(--info-border); }
+.badge-muted { background: var(--neutral-soft); color: var(--text-muted); border-color: var(--neutral-border); }
+.badge-confirmed { background: var(--ok-soft); color: var(--ok); border-color: var(--ok-border); }
+/* A dashed edge marks an inference as an inference at a glance, whether or
+   not the reader can tell amber from green -- the provenance rule made
+   visual rather than chromatic. */
+.badge-inferred {
+  background: var(--warn-soft);
+  color: var(--warn);
+  border-color: var(--warn);
+  border-style: dashed;
+}
+
+.badge-dot { width: 5px; height: 5px; border-radius: 50%; background: currentColor; flex: 0 0 auto; }
+
+.status-dot {
+  position: relative;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--text-faint);
+  flex: 0 0 auto;
+}
+.status-dot-running { background: var(--ok); }
+/* The halo pulses only while something is genuinely running, so motion on
+   this dot always means work is happening. */
+.status-dot-running::after {
+  content: "";
+  position: absolute;
+  inset: -3px;
+  border-radius: 50%;
+  border: 1px solid var(--ok);
+  animation: dot-pulse 1.8s var(--ease-out) infinite;
+}
+@keyframes dot-pulse {
+  0% { opacity: 0.75; transform: scale(0.85); }
+  70%, 100% { opacity: 0; transform: scale(1.7); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .status-dot-running::after { animation: none; opacity: 0.5; }
+}
+.status-dot-queued { background: var(--warn); }
+.status-dot-stopped { background: var(--text-faint); }
+
+/* ---------------------------------------------------------------------------
+   Panels and cards
+   ------------------------------------------------------------------------- */
+.panel {
+  background: var(--surface-1);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--r-lg);
+}
+.panel-pad { padding: var(--sp-5); }
+
+.panel-header {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  padding: var(--sp-4) var(--sp-5);
+  border-bottom: 1px solid var(--border-subtle);
+}
+.panel-header h2, .panel-header h3 { font-size: var(--fs-md); }
+
+.section-title {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  margin-bottom: var(--sp-3);
+  font-family: var(--font-mono);
+  font-size: var(--fs-2xs);
+  font-weight: 500;
+  letter-spacing: var(--tracking-wider);
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+.section-title::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: linear-gradient(to right, var(--border-subtle), transparent);
+}
+
+/* ---------------------------------------------------------------------------
+   Toolbar -- the filter and action row above every view. The action cluster
+   is pinned right on every view, so the eye finds the primary action in the
+   same place each time.
+   ------------------------------------------------------------------------- */
+.toolbar {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  flex-wrap: wrap;
+  margin-bottom: var(--sp-5);
+}
+.toolbar .select, .toolbar .input { width: auto; min-width: 168px; }
+.toolbar-group { display: flex; align-items: center; gap: var(--sp-2); }
+
+/* ---------------------------------------------------------------------------
+   Tables
+   ------------------------------------------------------------------------- */
+.table-wrap {
+  background: var(--surface-1);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--r-lg);
+  overflow: hidden;
+}
+/* Wide tables scroll inside their own container; the page body never
+   scrolls sideways. */
+.table-scroll { overflow-x: auto; }
+
+table.data {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--fs-sm);
+}
+table.data th,
+table.data td {
+  text-align: left;
+  padding: var(--sp-3) var(--sp-4);
+  border-bottom: 1px solid var(--border-subtle);
+  vertical-align: middle;
+}
+table.data th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--surface-2);
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: var(--fs-2xs);
+  font-weight: 500;
+  letter-spacing: var(--tracking-wide);
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+table.data tbody tr { transition: background-color var(--dur-2) var(--ease-out); }
+table.data tbody tr:hover td { background: var(--surface-2); }
+table.data tbody tr:last-child td { border-bottom: none; }
+table.data td.num { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+table.data td.actions { white-space: nowrap; text-align: right; }
+table.data tr.row-hover td { background: var(--accent-softer); box-shadow: inset 2px 0 0 var(--accent); }
+
+/* A row that just arrived via polling announces itself once, then settles.
+   An inset edge rather than a full-row wash, so the text stays readable
+   for the whole fade. */
+@keyframes row-flash-fade {
+  0% { background: var(--bad-soft); box-shadow: inset 2px 0 0 var(--bad); }
+  100% { background: transparent; box-shadow: inset 2px 0 0 transparent; }
+}
+tr.row-flash td { animation: row-flash-fade 2.6s var(--ease-out); }
+@media (prefers-reduced-motion: reduce) {
+  tr.row-flash td { animation: none; box-shadow: inset 2px 0 0 var(--bad); }
+}
+
+/* ---------------------------------------------------------------------------
+   Skeletons -- a shimmering placeholder occupying the exact box the real
+   content will, so nothing shifts when data lands.
+   ------------------------------------------------------------------------- */
+.skeleton {
+  position: relative;
+  overflow: hidden;
+  background: var(--surface-2);
+  border-radius: var(--r-sm);
+}
+.skeleton::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  transform: translateX(-100%);
+  background: linear-gradient(90deg, transparent, rgba(148, 163, 184, 0.09), transparent);
+  animation: shimmer 1.4s ease-in-out infinite;
+}
+@keyframes shimmer { to { transform: translateX(100%); } }
+@media (prefers-reduced-motion: reduce) {
+  .skeleton::after { animation: none; }
+}
+.skeleton-text { height: 12px; margin: 6px 0; }
+.skeleton-line-70 { width: 70%; }
+.skeleton-line-45 { width: 45%; }
+
+/* ---------------------------------------------------------------------------
+   Empty states -- an empty view must say what is missing and what to do
+   about it, never just render nothing.
+   ------------------------------------------------------------------------- */
+.empty-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--sp-3);
+  padding: var(--sp-12) var(--sp-6);
+  text-align: center;
+}
+.empty-state-icon {
+  display: grid;
+  place-items: center;
+  width: 52px;
+  height: 52px;
+  border-radius: var(--r-lg);
+  background: var(--surface-2);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-faint);
+}
+.empty-state h3 { font-size: var(--fs-md); font-weight: 600; }
+.empty-state p {
+  max-width: 46ch;
+  font-size: var(--fs-sm);
+  color: var(--text-muted);
+  line-height: var(--lh-body);
+}
+
+/* ---------------------------------------------------------------------------
+   Modal -- enters from small-and-back rather than sliding in from an edge,
+   so it reads as surfacing out of the page it dims.
+   ------------------------------------------------------------------------- */
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-modal);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--sp-5);
+  background: rgba(3, 5, 10, 0.68);
+  backdrop-filter: blur(4px);
+  animation: backdrop-in var(--dur-3) var(--ease-out);
+}
+@keyframes backdrop-in { from { opacity: 0; } to { opacity: 1; } }
+
+.modal {
+  width: 520px;
+  max-width: 100%;
+  max-height: 86dvh;
+  overflow-y: auto;
+  padding: var(--sp-6);
+  background: var(--surface-1);
+  border: 1px solid var(--border-default);
+  border-radius: var(--r-xl);
+  box-shadow: var(--shadow-4);
+  animation: modal-in var(--dur-4) var(--ease-spring);
+}
+.modal-wide { width: 760px; }
+@keyframes modal-in {
+  from { opacity: 0; transform: translateY(12px) scale(0.97); }
+  to { opacity: 1; transform: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .modal-backdrop, .modal { animation: none; }
+}
+
+.modal-head {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--sp-3);
+  margin-bottom: var(--sp-5);
+}
+.modal-head h2 { font-size: var(--fs-lg); }
+.modal-head .hint { margin-top: var(--sp-1); }
+.modal-body { display: flex; flex-direction: column; gap: var(--sp-4); }
+.modal-row2 { display: grid; grid-template-columns: 1fr 1fr; gap: var(--sp-4); }
+.modal-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--sp-2);
+  margin-top: var(--sp-6);
+  padding-top: var(--sp-5);
+  border-top: 1px solid var(--border-subtle);
+}
+
+@media (max-width: 560px) {
+  .modal-row2 { grid-template-columns: 1fr; }
+  .modal-actions { flex-direction: column-reverse; }
+  .modal-actions .btn { width: 100%; }
+}
+
+/* ---------------------------------------------------------------------------
+   Toast -- announced politely, never steals focus.
+   ------------------------------------------------------------------------- */
+.toast {
+  position: fixed;
+  bottom: var(--sp-6);
+  left: 50%;
+  z-index: var(--z-toast);
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  max-width: min(460px, calc(100vw - 32px));
+  padding: var(--sp-3) var(--sp-4);
+  background: var(--glass-2);
+  backdrop-filter: blur(var(--glass-blur));
+  border: 1px solid var(--border-default);
+  border-radius: var(--r-lg);
+  box-shadow: var(--shadow-3);
+  color: var(--text-primary);
+  font-size: var(--fs-sm);
+  pointer-events: none;
+  opacity: 0;
+  transform: translate(-50%, 12px) scale(0.96);
+  transition:
+    opacity var(--dur-3) var(--ease-out),
+    transform var(--dur-3) var(--ease-spring);
+}
+.toast.show { opacity: 1; transform: translate(-50%, 0) scale(1); }
+.toast-icon { flex: 0 0 auto; display: grid; place-items: center; color: var(--accent-bright); }
+.toast-error { border-color: var(--bad-border); }
+.toast-error .toast-icon { color: var(--bad); }

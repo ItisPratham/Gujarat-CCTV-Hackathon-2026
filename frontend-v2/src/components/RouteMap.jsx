@@ -41,7 +41,11 @@ export default function RouteMap({ stops, hoveredIndex, onHover }) {
         url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
       />
       <FitBounds positions={positions} />
-      {positions.length > 1 && <Polyline positions={positions} color="#1c5cb8" weight={3} />}
+      {/* Leaflet needs a literal colour; this is the console's accent
+          (--accent-bright) restated, kept in step with tokens.css. */}
+      {positions.length > 1 && (
+        <Polyline positions={positions} color="#4ade80" weight={3} opacity={0.85} />
+      )}
       {placed.map((s, i) => (
         <Marker
           key={s.sighting_id}
