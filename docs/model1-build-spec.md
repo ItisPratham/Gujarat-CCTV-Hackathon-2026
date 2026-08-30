@@ -187,6 +187,7 @@ POST /api/probe                   re-run stream probe (all or one)
 POST /api/survey/capture          capture one authorised survey still (all or one)
 GET  /api/survey/:id/frame        retrieve an existing authorised survey still
 POST /api/geocode                 geocode unresolved cameras (all or one)
+GET  /api/geocode/search          authenticated free-text place search for the map picker
 GET  /api/gap-analysis            report data as JSON
 GET  /api/gap-analysis/export     HTML/PDF
 ```
@@ -237,5 +238,5 @@ Checkpoint completion still requires:
 - [ ] Bulk creation/onboarding, not only updates of existing IDs.
 - [ ] Camera-type and coverage GIS layers.
 - [ ] Health reasons/history, maintenance state/history, and an offline transition test.
-- [ ] Registry search/export and complete immutable audit coverage. Department RBAC and state-change audit are implemented; see ADR 0003 and `artifacts/public/checkpoint-c3/rbac-smoke-2026-08-30.md`.
+- [ ] Registry search/export and complete immutable audit coverage. Department RBAC and state-change audit are implemented under ADR 0003; `artifacts/public/checkpoint-c3/rbac-smoke-2026-08-30.md` is historical branch evidence, and current-revision evidence requires repairing the smoke script's paginated-audit handling and rerunning it.
 - [ ] Clean-clone reproduction and teammate review.

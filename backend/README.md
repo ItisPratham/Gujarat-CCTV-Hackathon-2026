@@ -92,7 +92,7 @@ cd backend
 
 `scripts/smoke_test.py` exercises a useful API slice against a running backend: authenticated camera CRUD/bulk update, catalogue sync, gap-analysis export, watchlist CRUD/bulk import, worker-authenticated sighting ingestion, watchlist matching, alert deduplication/lifecycle, and journey lookup. Its created rows use a `SMOKETEST` marker and are cleaned up afterward. The test process must have the same `SUPER_ADMIN_*` and `WORKER_API_TOKEN` settings as the backend.
 
-`scripts/rbac_smoke_test.py` uses synthetic accounts/cameras to verify unauthenticated denial, the two-level approval flow, viewer/operator boundaries, home and cross-department grants, and audit events. It cleans up those synthetic rows afterward.
+`scripts/rbac_smoke_test.py` uses synthetic accounts/cameras to verify unauthenticated denial, the two-level approval flow, viewer/operator boundaries, home and cross-department grants, and audit events. It cleans up those synthetic rows afterward. On current `main`, it reaches the final audit check and fails because `/api/admin/audit-events` now returns a paginated object while the script still expects the former list response; repair that contract handling before using this command as current evidence.
 
 ```bash
 cd backend
@@ -102,7 +102,7 @@ cd backend
 ../.venv/bin/python scripts/rbac_smoke_test.py                    # department RBAC workflow
 ```
 
-The default run is not a complete offline or deterministic test suite: its catalogue-sync check can contact the configured sandbox and skip when unavailable. Together the two scripts provide API-level RBAC/audit evidence, but they do not prove the GIS UI, browser playback, probe/survey/geocode completion, health history, registry export, ML accuracy, production identity security, or a clean-clone setup. Record the command, revision, environment, redacted output, and skips before treating a run as checkpoint evidence.
+The default run is not a complete offline or deterministic test suite: its catalogue-sync check can contact the configured sandbox and skip when unavailable. When both scripts pass on the recorded revision, they provide API-level RBAC/audit evidence, but they do not prove the GIS UI, browser playback, probe/survey/geocode completion, health history, registry export, ML accuracy, production identity security, or a clean-clone setup. Record the command, revision, environment, redacted output, and skips before treating a run as checkpoint evidence.
 
 The optional `--live` test probes for a currently reachable camera rather than assuming a fixed ID. It reports worker lifecycle separately from whether a plate happened to be confirmed during the run. Do not use `--live` for routine verification, and never retain observed identifiers or footage in Git or shared logs.
 

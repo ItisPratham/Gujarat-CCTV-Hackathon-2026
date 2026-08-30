@@ -1,7 +1,6 @@
 # Sentinel — Operator Console Design Direction
 
-Status: **Implemented on `feat/operator-console-redesign`. Not merged to
-`main`. Not checkpoint evidence.**
+Status: **Implemented and merged to `main`. Not yet checkpoint evidence.**
 
 Date: 2026-08-30 (direction accepted); implementation recorded 2026-08-30
 
@@ -11,12 +10,12 @@ This document states the visual and interaction direction for the React
 operator console (`frontend-v2/`), the token system that expresses it, and the
 rules for the components that recur across every view.
 
-All six adoption steps in §13 are implemented on the branch above. Three
-items specified here could **not** be built as written, for reasons recorded
-inline — §3.1's `withheld` state and §3.2's "outside your grants" tile (the
-API never sends the frontend the data), and §6.1's "queued workers" figure
-(the API doesn't report it). Where this document and the code disagree, the
-code is right and the gap is noted in place.
+All six adoption steps in §13 are merged on `main`. Four details remain
+incomplete or only partially implemented for reasons recorded inline:
+§3.1's `withheld` state, §3.2's "outside your grants" tile, §6.1's global
+queued-worker/cap summary, and §8's client-side gap-analysis meter. Where this
+document and the code disagree, the code is right and the gap is noted in
+place.
 
 No browser evidence is recorded. Every section was verified against static
 harnesses built from the real compiled CSS, because this environment has no
@@ -362,13 +361,14 @@ recording self-documenting, and it gives polling a quiet heartbeat so
 individual views do not need spinners.
 
 Every figure is one the API actually reports. An earlier draft of this section
-showed `6 workers (2 queued)` **against the cap** — neither is available:
-`_handle_status` hardcodes `queue_position: None`, `/analytics/status` returns
-only started workers, and the concurrency caps are server-side config that is
-never sent to the client. A console whose whole thesis is making the limits of
-its own knowledge legible cannot open by displaying a number it invented. For
-the same reason the worker count renders as an em-rule, not `0`, when the
-status call fails: unknown is not none.
+showed `6 workers (2 queued)` **against the cap**. The per-camera status endpoint
+now reports `queued` and `queue_position`, but the global status endpoint still
+returns only started workers and the configured caps are not sent to the
+client. The strip therefore cannot honestly show a global queued total or cap.
+A console whose whole thesis is making the limits of its own knowledge legible
+cannot open by displaying a number it invented. For the same reason the worker
+count renders as an em-rule, not `0`, when the status call fails: unknown is
+not none.
 
 The poll age reads `AlertsContext`'s existing 4s poll rather than running a
 second timer, and is only advanced on a *successful* poll — so when the
@@ -601,8 +601,8 @@ scopes; `inert` on the shell whenever a dialog is open.
 
 ## 13. Adoption
 
-All six steps are implemented on `feat/operator-console-redesign`, one commit
-per step, in this order. **Not merged to `main`.**
+All six steps were implemented on `feat/operator-console-redesign`, one commit
+per step, and merged to `main` in `36ffb42`, in this order:
 
 | # | Step | Commit |
 |---|---|---|
@@ -638,13 +638,15 @@ the authority on what exists.
 |---|---|
 | `withheld` certainty state (§3.1) | No per-field redaction signal in the API |
 | `outside your grants` tile (§3.2) | `GET /api/cameras` filters those rows out entirely |
-| Queued-worker count and cap (§6.1) | Not reported by `/analytics/status`; cap is server-side config |
+| Global queued-worker count and configured cap (§6.1) | Per-camera status now reports `queued` and `queue_position`, but the API does not expose a global queued total or configured cap |
 | Gap-analysis coverage `<meter>` (§8) | Server-rendered iframe; no client-side number |
 
-The first three all point at the same backend gap: **the API tells the console
-what it may see, but never how much it is not seeing.** Adding hidden-counts
-the way `/journey` already does for `restricted_stops` would unlock all three
-and is the highest-value remaining work in this direction (`GOV-NFR-001`).
+The first two point at the same backend gap: **the API tells the console what it
+may see, but never how much it is not seeing.** Adding hidden counts the way
+`/journey` already reports `restricted_stops` would unlock both. It is a useful
+scope-awareness enhancement, but the current RBAC smoke regression and the
+mandatory read/denial audit gaps take priority under `GOV-NFR-001` and
+`GOV-NFR-003`.
 
 ## 14. Standards conformance
 

@@ -17,6 +17,7 @@ POST /api/cameras/bulk            CSV import
 POST /api/sync                    re-run catalogue sync (Stage 1)
 POST /api/probe                   re-run stream probe (Stage 2; all or one via ?camera_id=)
 POST /api/geocode                 re-run geocoding (Stage 4; all or one via ?camera_id=, ?force=)
+GET  /api/geocode/search          authenticated free-text place search used by the registry map picker (?q=)
 POST /api/survey/capture          re-run frame capture (Stage 3; all or one via ?camera_id=)
 GET  /api/survey/:id/frame        fetch the captured survey still for a camera
 GET  /api/gap-analysis            report data as JSON
@@ -32,7 +33,7 @@ POST /api/watchlist/bulk           CSV import (always inserts; no update-by-key 
 GET  /api/alerts                   list (?status=, ?camera_id=)
 POST /api/alerts/:id/acknowledge
 POST /api/alerts/:id/resolve
-POST /api/analytics/start          launch a worker subprocess for ?camera_id=, ?mode=vehicle|person (default vehicle) -- also auto-launched by the supervisor for cameras.analytics_enabled=true cameras (vehicle mode only)
+POST /api/analytics/start          launch a worker subprocess for ?camera_id=, ?mode=vehicle|person (default vehicle); vehicle workers are also launched by the supervisor after an operator enables cameras.analytics_enabled in the current backend session
 POST /api/analytics/stop           stop it (?camera_id=, ?mode=)
 GET  /api/analytics/status         list running workers, all cameras/modes (or /status/:camera_id for one camera's modes)
 POST /api/analytics/counts         periodic aggregate from a non-ANPR worker (person mode); never writes to sightings
@@ -41,6 +42,7 @@ GET  /api/vehicles/:plate/journey  ordered, camera-joined movement history for o
 
 GET  /api/analytics/telemetry/:camera_id   what the detector is seeing now (?mode=vehicle|person)
 GET  /api/analytics/snapshot/:camera_id    latest annotated frame, boxes drawn (?mode=)
+GET  /api/analytics/stream/:camera_id      continuous MJPEG detector view from worker snapshots (?mode=)
 GET  /api/hls/:camera_id/:viewer/:filename same-origin HLS relay for browser playback -- see note below
 
 POST /api/auth/login                       create an HttpOnly browser session
@@ -86,7 +88,9 @@ The registration password hash is transferred to the approved user and removed f
 
 `:viewer` is an opaque per-player token, in the path rather than the query so HLS's relative child-playlist and segment URLs inherit it automatically. It scopes the backend's upstream connection: the gateway tracks a live playback position per session, so two players sharing one session fight over it, and changing the token is how a stalled player obtains a genuinely fresh session. Idle upstream clients are closed after 120s so a closed player stops consuming a stream copy (GOV-ING-012). An empty upstream playlist -- how this gateway signals an expired session -- is returned as `503` rather than passed through as a structurally-valid-but-empty playlist, so the client can tell "reconnect" apart from "fetched fine". See `backend/app/routers/hls_proxy.py` and `docs/model2-ui-build-spec.md`.
 
-**Detector telemetry (`/api/analytics/telemetry|snapshot`).** Published by the worker itself as files beside its log (`multi-object-tracking/worker_telemetry.py`), read back by the backend. Exists because a worker previously reported only its end product -- a confirmed plate, or a person-count window -- so on a camera surveyed as unable to resolve plates it could run correctly for an hour and emit nothing at all, which is indistinguishable from being broken. `telemetry` carries rolling detection counts and stream health, and reports `stale: true` rather than presenting an old reading from a dead worker as live. `snapshot` is a detector view, explicitly not a synced overlay: the worker holds its own connection to the stream, so its frames are seconds apart from the browser's player by construction.
+**Detector telemetry (`/api/analytics/telemetry|snapshot|stream`).** Published by the worker itself as files beside its log (`multi-object-tracking/worker_telemetry.py`), read back by the backend. Exists because a worker previously reported only its end product -- a confirmed plate, or a person-count window -- so on a camera surveyed as unable to resolve plates it could run correctly for an hour and emit nothing at all, which is indistinguishable from being broken. `telemetry` carries rolling detection counts and stream health, and reports `stale: true` rather than presenting an old reading from a dead worker as live. `snapshot` returns the latest JPEG and `stream` pushes those snapshots as MJPEG. Both are detector views, explicitly not synced overlays: the worker holds its own connection to the stream, so its frames are seconds apart from the browser's player by construction.
+
+**Analytics intent and restart behaviour.** `analytics_enabled` is stored on the camera so the supervisor can reconcile the operator's current choice, but backend startup clears every enabled flag before the supervisor starts. This prevents an orphaned or unattended YOLO worker from restarting merely because the prior process stopped while a camera was focused. Vehicle analytics therefore auto-starts after an operator enables it in the current session, not from persisted intent across backend restarts.
 
 ## Target `/api/v1` contract rules
 

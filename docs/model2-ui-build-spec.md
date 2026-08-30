@@ -25,7 +25,8 @@ Model 1 UI).
   `department`, `reason_code`, `severity` (see `backend/app/routers/alerts.py`)
 - `cameras.analytics_enabled` column + auto-start supervisor (§2.4 of
   `docs/model2-build-spec.md`) — the Live view's ANPR toggle sets this column
-  rather than starting a worker directly
+  and requests an immediate start; the supervisor reconciles that intent in
+  the current session, while backend startup clears stale persisted intent
 - `backend/app/routers/hls_proxy.py` — see below
 
 ## Live view
@@ -37,8 +38,9 @@ Model 1 UI).
 - Grid of `CameraTile`s; clicking one promotes it to a large `FocusedPlayer`
   and demotes the rest to a strip, with a right panel (metadata badges,
   `AnalyticsToggle`, recent sightings linking into Journey).
-- Global concurrency cap of 9 concurrent `hls.js` instances (shared between
-  the focused player and the strip) — the focused camera always gets a slot;
+- User-selectable concurrency cap of 1, 3, 6, or 9 concurrent `hls.js`
+  instances, defaulting to 9 and shared between the focused player and the
+  strip — the focused camera always gets a slot;
   remaining slots go to strip tiles currently visible in the viewport
   (`useVisibility`, an `IntersectionObserver` wrapper). Scrolling
   mounts/unmounts players as tiles enter/leave the viewport; `useHlsPlayer`
@@ -46,8 +48,9 @@ Model 1 UI).
   null, which is the only thing that ever unmounts a player.
 - `FocusedPlayer` surfaces hls.js's own `.latency` estimate as `live −Ns`
   rather than hiding HLS's inherent 6-15s latency.
-- `AnalyticsToggle`: ANPR row toggles the persistent `analytics_enabled`
-  column via `PUT /api/cameras/:id` (the auto-start supervisor acts on it);
+- `AnalyticsToggle`: ANPR row toggles the `analytics_enabled` operational-intent
+  column via `PUT /api/cameras/:id`, requests immediate start/stop for responsive
+  feedback, and leaves the supervisor to reconcile the state afterward;
   Person row does a direct start/stop against `/api/analytics/start|stop`
   since person-counting has no persistent intent column. Both rows poll
   `GET /api/analytics/status/:camera_id` every 5s for their running state.
@@ -64,8 +67,9 @@ fine for OpenCV/ffmpeg (which don't enforce CORS) in the ANPR/person
 workers.
 
 The proxy relays the m3u8 playlists and segments through the backend
-(`/api/hls/{camera_id}/{filename}`), so the browser only ever talks to our
-own origin. It holds one persistent `httpx.AsyncClient` per camera so the
+(`/api/hls/{camera_id}/{viewer}/{filename}`), so the browser only ever talks
+to our own origin. It holds one persistent `httpx.AsyncClient` per viewer
+session so the
 gateway's `cookieCheck` cookie (set on the first redirect) is still present
 on later segment requests, and caches each camera's `hls_url` in memory
 after the first DB lookup — the sandbox streams are low-latency HLS with
@@ -110,7 +114,7 @@ recovery-after-stall path was not.
 
 ## Detector view
 
-`views/Live/DetectorView.jsx` + `/api/analytics/telemetry|snapshot`.
+`views/Live/DetectorView.jsx` + `/api/analytics/telemetry|snapshot|stream`.
 
 The workers run a full YOLO track on every frame but originally reported
 only their end product — a confirmed plate, or a person-count window. On
@@ -151,8 +155,12 @@ responsiveness and accessibility also lack recorded acceptance evidence.
 ## Verification
 
 `backend/scripts/smoke_test.py` contains 12 API checks, but it does not cover
-every endpoint or the React UI. A prior local session reported 12/12 and manual
-browser checks of the grid, focus flow, HLS proxy, viewport mounting, analytics
-toggle, and recent sightings. No redacted Playwright artifact or clean-clone
-results packet is merged, so those observations are not checkpoint evidence.
-This documentation audit did not rerun the live UI or ML workers.
+every endpoint or the React UI. The historical 2026-08-30 evidence run reports
+11/11 executed checks passing with catalogue sync skipped after an upstream
+502. Historical manual browser observations covered the grid, focus flow, HLS
+proxy, viewport mounting, analytics toggle, and recent sightings, but no
+redacted browser artifact or clean-clone results packet is merged. On current
+`main`, frontend lint/build complete with warnings; the separate RBAC smoke
+script fails at its final audit check because the audit endpoint is now
+paginated while the script still expects a list. Live UI and ML workers were
+not rerun during the current documentation reconciliation.
