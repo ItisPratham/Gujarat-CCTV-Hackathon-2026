@@ -10,6 +10,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 
 from app.auth_service import AuthContext, ensure_seed_super_admin, get_current_auth
+from app.pipeline import webrtc_relay
 from app.routers import (
     alerts,
     analytics,
@@ -21,6 +22,7 @@ from app.routers import (
     pipeline,
     sightings,
     watchlist,
+    webrtc,
 )
 
 logging.basicConfig(level=logging.INFO)
@@ -33,18 +35,36 @@ async def lifespan(_app: FastAPI):
     # kill it rather than trying to reattach, then let the supervisor start
     # fresh ones for analytics_enabled cameras.
     analytics.kill_orphans_from_previous_run()
+    webrtc_relay.kill_orphans_from_previous_run()
     await ensure_seed_super_admin()
     # ANPR is focus-driven and single-camera now, so nothing should be
     # running before an operator asks for it -- see clear_persisted_intent.
     await analytics.clear_persisted_intent()
     await investigate.reconcile_ingest_on_startup()
+    try:
+        await webrtc_relay.ensure_mediamtx_running()
+    except (RuntimeError, OSError) as exc:
+        # WebRTC preview is an enhancement over HLS, never a hard dependency
+        # -- a machine without `mediamtx` installed (see
+        # docs/webrtc-relay-testing.md) must still serve the rest of the
+        # app. The frontend's transport selection already falls back to HLS
+        # on any WHEP failure, so every camera stays previewable either way.
+        logging.getLogger("sentinel.webrtc_relay").warning(
+            "mediamtx unavailable, WebRTC preview disabled for this process: %s", exc
+        )
     supervisor_task = asyncio.create_task(analytics.supervisor_loop())
     ingest_supervisor_task = asyncio.create_task(investigate.ingest_supervisor_loop())
+    webrtc_supervisor_task = asyncio.create_task(webrtc_relay.webrtc_supervisor_loop())
     try:
         yield
     finally:
         supervisor_task.cancel()
         ingest_supervisor_task.cancel()
+        webrtc_supervisor_task.cancel()
+        # Unlike the ANPR/ingest workers, a relay or mediamtx itself has no
+        # purpose once nothing is listening -- torn down here rather than
+        # left for the next startup's orphan-reaper to clean up.
+        await webrtc_relay.shutdown_all()
 
 
 app = FastAPI(
@@ -89,6 +109,7 @@ app.include_router(watchlist.router, prefix="/api", tags=["watchlist"])
 app.include_router(alerts.router, prefix="/api", tags=["alerts"])
 app.include_router(analytics.router, prefix="/api", tags=["analytics"])
 app.include_router(hls_proxy.router, prefix="/api", tags=["hls-proxy"])
+app.include_router(webrtc.router, prefix="/api", tags=["webrtc"])
 app.include_router(investigate.router, prefix="/api", tags=["investigate"])
 
 

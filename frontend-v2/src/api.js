@@ -62,6 +62,15 @@ export function hlsProxyUrl(camera, viewer = "default") {
     : null;
 }
 
+// WHEP signaling only (see backend/app/routers/webrtc.py) -- a fetch() POST,
+// not a <video src>, so this never needs the MEDIA_ORIGIN dev-sharding
+// applied to hlsProxyUrl above (that exists purely to spread HTTP/1.1's
+// per-origin connection cap across many concurrent segment fetches; a
+// single SDP offer/answer exchange has no such contention).
+export function webrtcWhepUrl(camera) {
+  return camera?.stream_available ? `${API}/webrtc/${camera.camera_id}/whep` : null;
+}
+
 // Same cross-origin-in-dev reasoning as hlsProxyUrl -- a plain <video src>
 // or <img src> is a browser-issued subresource fetch, not a fetch() call,
 // so api()'s credentials option never applies to it. The session cookie

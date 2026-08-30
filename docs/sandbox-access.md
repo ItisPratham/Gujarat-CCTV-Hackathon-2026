@@ -117,3 +117,9 @@ WEBRTC_URL="$(
 ## Next required action
 
 Obtain an authorised, reachable worker-facing transport: RTSP over TCP, verified WHEP/WebRTC, or HLS. The source owner must expose the required port or provide an HTTPS-native endpoint. Until then, use a local protocol-compatible synthetic stream for worker development and keep the official HTTPS path limited to browser-preview validation.
+
+## WebRTC/WHEP browser preview (2026-08-31)
+
+The two rows above are still true: the catalogue's own `webrtc_url` and raw RTSP both time out before protocol negotiation from this network. Rather than wait on that, the Live view's low-latency preview is served by a **local MediaMTX relay** instead: ffmpeg pulls the one transport that does work (the same `hls_live_url` the ANPR/person workers already consume directly) and republishes it into a locally-run MediaMTX instance over RTSP, which then serves real WHEP back out. See `docs/webrtc-relay-testing.md` for setup and verification, and `backend/app/pipeline/webrtc_relay.py`'s module docstring for the implementation.
+
+This is not a substitute for the still-open catalogue transport gap above — it is a same-machine workaround. Everything MediaMTX exposes (its RTSP ingest, WHEP, and control API) is bound to `127.0.0.1` only, and the WebRTC *media* plane (unlike the SDP signaling, which the backend proxies and RBAC-gates the same as HLS) is never tunnelled through the backend — it flows directly between the viewing browser and MediaMTX's WebRTC listener. That is sufficient for this project's current same-machine dev/demo topology (backend, MediaMTX, and the browser all on one host) but would need a reachable host/IP and ICE/NAT handling to serve a browser on a different machine — a real limitation, not something this design solves.
