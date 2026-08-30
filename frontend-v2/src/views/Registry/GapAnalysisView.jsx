@@ -1,8 +1,10 @@
 import { useState } from "react";
 
 import { API } from "../../api.js";
+import { usePageTitle } from "../../hooks/usePageTitle.js";
 
 export default function GapAnalysisView() {
+  usePageTitle("Registry · Gap analysis");
   const [nonce, setNonce] = useState(0);
 
   return (

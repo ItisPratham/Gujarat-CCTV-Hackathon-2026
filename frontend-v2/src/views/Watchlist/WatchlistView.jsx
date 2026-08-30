@@ -4,6 +4,7 @@ import { Link } from "react-router-dom";
 import { api } from "../../api.js";
 import { useToast } from "../../components/Toast.jsx";
 import { isSuperAdmin, useAuth } from "../../context/AuthContext.jsx";
+import { usePageTitle } from "../../hooks/usePageTitle.js";
 import WatchlistEntryModal from "./WatchlistEntryModal.jsx";
 
 function severityBadge(sev) {
@@ -12,6 +13,7 @@ function severityBadge(sev) {
 }
 
 export default function WatchlistView() {
+  usePageTitle("Watchlist");
   const { user } = useAuth();
   const canManage = isSuperAdmin(user);
   const [entries, setEntries] = useState([]);

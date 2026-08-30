@@ -6,10 +6,12 @@ import { useToast } from "../../components/Toast.jsx";
 import { isDepartmentAdmin, isSuperAdmin, useAuth } from "../../context/AuthContext.jsx";
 import { useCameras } from "../../context/CamerasContext.jsx";
 import { useDepartments } from "../../context/DepartmentsContext.jsx";
+import { usePageTitle } from "../../hooks/usePageTitle.js";
 import CreateCameraModal from "./CreateCameraModal.jsx";
 import EditCameraModal from "./EditCameraModal.jsx";
 
 export default function CameraListView() {
+  usePageTitle("Registry");
   const { cameras, refresh } = useCameras();
   const { user } = useAuth();
   const { names: departments } = useDepartments();

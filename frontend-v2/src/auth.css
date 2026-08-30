@@ -8,19 +8,19 @@
 .auth-card {
   width: min(440px, 100%);
   padding: 32px;
-  background: var(--panel);
+  background: var(--surface-1);
   border: 1px solid var(--border);
   border-radius: 12px;
-  box-shadow: 0 12px 40px rgba(16, 24, 40, 0.08);
+  box-shadow: var(--depth-2);
 }
 
-.auth-brand { color: var(--accent); font-size: 18px; font-weight: 750; }
+.auth-brand { color: var(--accent); font-family: var(--font-display); font-size: 18px; font-weight: 750; }
 .auth-brand span { color: var(--muted); font-weight: 400; }
-.auth-card h1 { margin: 24px 0 8px; }
+.auth-card h1 { font-family: var(--font-display); margin: 24px 0 8px; }
 .auth-card .field { margin: 16px 0; }
 .auth-card label { display: block; margin-bottom: 5px; color: var(--muted); font-size: 12px; font-weight: 650; }
 .auth-card input, .auth-card select, .admin-view input, .admin-view select {
-  width: 100%; padding: 8px 10px; border: 1px solid var(--border); border-radius: 6px; background: white;
+  width: 100%; padding: 8px 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--ink-700); color: var(--text);
 }
 .auth-message { padding: 10px; border-radius: 6px; background: var(--accent-bg); font-size: 13px; }
 .auth-submit { width: 100%; margin-top: 8px; padding-block: 10px !important; }
@@ -47,7 +47,7 @@
 .department-directory { min-width: 560px; }
 .department-directory th:last-child, .department-directory td:last-child { width: 64px; text-align: right; }
 .department-members:hover td { background: var(--panel); }
-.department-members > td { padding: 0; background: #fafbfc; }
+.department-members > td { padding: 0; background: var(--ink-700); }
 .department-members-table { box-shadow: none; border-radius: 0; background: transparent; }
 .department-members-table th, .department-members-table td { padding-left: 24px; }
 .department-members-table th { background: transparent; }

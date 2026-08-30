@@ -4,6 +4,7 @@ import { Link } from "react-router-dom";
 import { api } from "../../api.js";
 import { useAlerts } from "../../context/AlertsContext.jsx";
 import { canAccessDepartment, useAuth } from "../../context/AuthContext.jsx";
+import { usePageTitle } from "../../hooks/usePageTitle.js";
 
 const STATUSES = ["open", "acknowledged", "resolved"];
 
@@ -22,6 +23,7 @@ function statusBadge(status) {
 }
 
 export default function AlertsView() {
+  usePageTitle("Alerts");
   const { user } = useAuth();
   const { openAlerts, justArrivedIds, refresh } = useAlerts();
   const [status, setStatus] = useState("open");

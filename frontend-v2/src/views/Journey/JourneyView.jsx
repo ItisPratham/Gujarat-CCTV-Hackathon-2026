@@ -3,6 +3,7 @@ import { useNavigate, useParams } from "react-router-dom";
 
 import { api } from "../../api.js";
 import RouteMap from "../../components/RouteMap.jsx";
+import { usePageTitle } from "../../hooks/usePageTitle.js";
 
 function fmtTime(iso) {
   return new Date(iso).toLocaleString();
@@ -34,6 +35,9 @@ function downloadCsv(journey) {
 
 export default function JourneyView() {
   const { plate: routePlate } = useParams();
+  // A tab reading "Journey · GJ01AB1234" is worth more than a bare "Journey"
+  // once an operator has several plates open at once.
+  usePageTitle(routePlate ? `Journey · ${routePlate}` : "Journey");
   const navigate = useNavigate();
   const [searchValue, setSearchValue] = useState(routePlate ?? "");
   const [journey, setJourney] = useState(null);

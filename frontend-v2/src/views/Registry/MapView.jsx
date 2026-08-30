@@ -3,16 +3,21 @@ import { CircleMarker, MapContainer, Popup, TileLayer } from "react-leaflet";
 
 import { useCameras } from "../../context/CamerasContext.jsx";
 import { useDepartments } from "../../context/DepartmentsContext.jsx";
+import { usePageTitle } from "../../hooks/usePageTitle.js";
 
 const GUJARAT_CENTER = [22.6, 71.6];
 
+// Leaflet draws these as canvas/SVG fills, outside the CSS cascade, so they
+// can't reference the token custom properties -- kept as literals matching
+// --nominal/--critical/--haze-400 in style.css.
 function anprColor(v) {
-  if (v === true) return "#1b7a3d";
-  if (v === false) return "#b3261e";
-  return "#8a8f98";
+  if (v === true) return "#2fc67f";
+  if (v === false) return "#ef4f43";
+  return "#7a7a7a";
 }
 
 export default function MapView() {
+  usePageTitle("Registry · GIS map");
   const { cameras } = useCameras();
   const { names: departments } = useDepartments();
   const [dept, setDept] = useState("");

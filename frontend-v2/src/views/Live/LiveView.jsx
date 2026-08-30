@@ -6,6 +6,7 @@ import { MetadataBadge } from "../../components/Badge.jsx";
 import { canAccessDepartment, useAuth } from "../../context/AuthContext.jsx";
 import { useCameras } from "../../context/CamerasContext.jsx";
 import { useDepartments } from "../../context/DepartmentsContext.jsx";
+import { usePageTitle } from "../../hooks/usePageTitle.js";
 import AnalyticsToggle from "./AnalyticsToggle.jsx";
 import CameraTile from "./CameraTile.jsx";
 import DetectorView from "./DetectorView.jsx";
@@ -24,6 +25,7 @@ function initialStreamLimit() {
 }
 
 export default function LiveView() {
+  usePageTitle("Live");
   const { cameras, refresh } = useCameras();
   const { user } = useAuth();
   const { names: departments } = useDepartments();

@@ -4,12 +4,14 @@ import { api } from "../../api.js";
 import { useToast } from "../../components/Toast.jsx";
 import { isSuperAdmin, useAuth } from "../../context/AuthContext.jsx";
 import { useDepartments } from "../../context/DepartmentsContext.jsx";
+import { usePageTitle } from "../../hooks/usePageTitle.js";
 
 function title(value) {
   return value.replaceAll("_", " ");
 }
 
 export default function AdminView() {
+  usePageTitle("Access admin");
   const { user } = useAuth();
   const { departments, refresh: refreshDepartments } = useDepartments();
   const superAdmin = isSuperAdmin(user);

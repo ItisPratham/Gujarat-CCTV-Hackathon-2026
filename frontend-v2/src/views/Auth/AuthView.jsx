@@ -2,10 +2,12 @@ import { useEffect, useState } from "react";
 
 import { api } from "../../api.js";
 import { useAuth } from "../../context/AuthContext.jsx";
+import { usePageTitle } from "../../hooks/usePageTitle.js";
 
 export default function AuthView() {
   const { login } = useAuth();
   const [mode, setMode] = useState("login");
+  usePageTitle(mode === "login" ? "Sign in" : "Request access");
   const [departments, setDepartments] = useState([]);
   const [form, setForm] = useState({
     full_name: "", email: "", password: "", requested_department: "", requested_role: "department_user",

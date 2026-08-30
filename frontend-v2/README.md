@@ -4,6 +4,8 @@ This is the active React operator console for the Sentinel Phase 1 application. 
 
 Its existence does not mean Module 1 is complete. Camera-type and coverage GIS layers, complete health/maintenance semantics, registry search/export, and complete read/denial audit coverage remain open in `docs/requirements.md`.
 
+The console's visual and interaction direction is documented in [`/DESIGN.md`](../DESIGN.md): an HSL token system, self-hosted IBM Plex type, and a certainty grammar (texture for how a fact is known, colour reserved for urgency) applied consistently across the video wall, tables, map, and journey timeline. `main` does not have it yet; it is being implemented section by section on `feat/operator-console-redesign`, in the adoption order at `DESIGN.md` §13, with each section confirmed before the next starts.
+
 ## Prerequisites
 
 - Node.js `^20.19.0` or `>=22.12.0` (required by Vite 8)
