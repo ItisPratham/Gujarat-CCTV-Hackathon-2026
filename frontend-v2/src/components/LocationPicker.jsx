@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react";
-import { MapContainer, Marker, TileLayer, useMap, useMapEvents } from "react-leaflet";
+import { MapContainer, Marker, useMap, useMapEvents } from "react-leaflet";
 
 import { api } from "../api.js";
+import DarkTileLayer from "./DarkTileLayer.jsx";
 
 // Roughly centred on Gujarat -- same default as the vanilla app's picker.
 const GUJARAT_CENTER = [22.6, 71.6];
@@ -133,10 +134,7 @@ export default function LocationPicker({ latitude, longitude, onChange }) {
         zoom={hasPosition ? 14 : 7}
         className="location-picker"
       >
-        <TileLayer
-          attribution="&copy; OpenStreetMap contributors"
-          url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
-        />
+        <DarkTileLayer />
         <InvalidateOnShow />
         <Recenter latitude={latitude} longitude={longitude} />
         <ClickToPlace onChange={onChange} />

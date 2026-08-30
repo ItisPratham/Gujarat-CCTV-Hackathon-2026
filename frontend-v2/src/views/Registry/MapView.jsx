@@ -1,6 +1,7 @@
 import { useState } from "react";
-import { CircleMarker, MapContainer, Popup, TileLayer } from "react-leaflet";
+import { CircleMarker, MapContainer, Popup } from "react-leaflet";
 
+import DarkTileLayer from "../../components/DarkTileLayer.jsx";
 import { useCameras } from "../../context/CamerasContext.jsx";
 import { useDepartments } from "../../context/DepartmentsContext.jsx";
 import { usePageTitle } from "../../hooks/usePageTitle.js";
@@ -58,10 +59,7 @@ export default function MapView() {
       </div>
       <div className="map-layout">
         <MapContainer center={GUJARAT_CENTER} zoom={7} id="map">
-          <TileLayer
-            attribution="&copy; OpenStreetMap contributors"
-            url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
-          />
+          <DarkTileLayer />
           {placed.map((c) => (
             <CircleMarker
               key={c.camera_id}

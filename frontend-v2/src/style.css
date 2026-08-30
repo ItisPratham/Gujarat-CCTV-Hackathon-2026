@@ -269,6 +269,30 @@ tr:hover td { background: var(--ink-700); }
 #map { height: 620px; border-radius: 8px; border: 1px solid var(--border); }
 .map-layout { display: flex; gap: 16px; }
 .map-layout #map { flex: 1; }
+
+/* DarkTileLayer.jsx: standard OSM tiles inverted and re-tuned in CSS rather
+   than a third-party dark-tile service (see that file for why). Applied to
+   the tile pane only, never markers/popups/controls, which sit in their own
+   layers above it. */
+.dark-tiles { filter: invert(100%) hue-rotate(200deg) brightness(88%) contrast(85%) saturate(65%); }
+
+/* Leaflet's own chrome (leaflet.css) ships light by default -- popups,
+   zoom control, attribution bar -- which would sit as bright cutouts on the
+   dark basemap (DarkTileLayer.jsx) otherwise. */
+.leaflet-popup-content-wrapper, .leaflet-popup-tip {
+  background: var(--surface-2); color: var(--text); box-shadow: var(--depth-2);
+}
+.leaflet-popup-content { color: var(--text); }
+.leaflet-popup-close-button { color: var(--muted) !important; }
+.leaflet-container a.leaflet-popup-close-button:hover { color: var(--text) !important; }
+.leaflet-bar, .leaflet-bar a {
+  background: var(--surface-1); border-color: var(--border) !important; color: var(--text);
+}
+.leaflet-bar a:hover { background: var(--ink-600); color: var(--text); }
+.leaflet-control-attribution {
+  background: hsl(var(--ground-h) var(--ground-s) 0% / 0.7) !important; color: var(--haze-400);
+}
+.leaflet-control-attribution a { color: var(--haze-300); }
 .unplaced-panel { width: 280px; background: var(--surface-1); border: 1px solid var(--border); border-radius: 8px; padding: 12px; max-height: 620px; overflow-y: auto; box-shadow: var(--depth-1); }
 .unplaced-panel summary {
   font-family: var(--font-display); font-size: 13px; color: var(--muted); text-transform: uppercase;
@@ -369,9 +393,10 @@ tr.row-hover td { background: var(--accent-bg); }
 /* Marker fill uses --entity (a journey stop is a clickable point in a
    plate's identity trail); the active stop brightens rather than turning
    red, since being selected isn't an urgent state -- see DESIGN.md §4. The
-   white ring is deliberately unconverted: Leaflet's base tiles stay their
-   default light colour until the map component itself is redone (step 4),
-   so a ring tied to --ink-900 would vanish against them. */
+   white ring stays white on purpose now that step 4 has landed: against
+   DarkTileLayer's dark basemap it's the highest-contrast, cheapest way to
+   separate a marker from the tiles underneath it -- not a deferred
+   compromise, an actual answer. */
 .route-marker-inner {
   width: 26px; height: 26px; border-radius: 50%;
   background: var(--entity); color: var(--ink-900); font-family: var(--font-mono); font-size: 12px; font-weight: 700;
