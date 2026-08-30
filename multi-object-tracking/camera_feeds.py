@@ -37,9 +37,18 @@ from datetime import datetime, timedelta, timezone
 # timeout gave 33.9 FPS with gaps capped at one segment (10s). Counter-intuitive
 # but consistent: for segmented live HLS the timeout must exceed the segment
 # duration by a wide margin.
+# live_start_index: where in the live playlist a fresh connection begins.
+# FFmpeg's HLS default is -3 -- three segments back from the live edge, which
+# at this sandbox's ~10s segments starts the worker up to half a minute
+# behind live and keeps it there, since nothing ever catches up afterwards.
+# -1 starts on the newest complete segment instead, which is what closes most
+# of the gap between the detector view and the browser player (hls.js makes
+# the same trade with liveSyncDurationCount). If a camera ever fails to open
+# because its newest segment is still being written, the reader's existing
+# reconnect path retries; raise this toward -3 to trade latency for margin.
 os.environ.setdefault(
     "OPENCV_FFMPEG_CAPTURE_OPTIONS",
-    "timeout;60000000|rw_timeout;60000000",
+    "timeout;60000000|rw_timeout;60000000|live_start_index;-1",
 )
 
 import cv2  # noqa: E402  (must follow the env var above)
@@ -144,6 +153,10 @@ class ProgramDateTimeAnchor:
         self.anchor_wall = None      # datetime (UTC) or None if never anchored
         self.anchor_pts_ms = None
         self._last_refresh_at = 0.0  # time.monotonic()
+        # Seconds this connection has fallen behind the live edge, summed
+        # across refreshes. See refresh() for how it is derived and why it
+        # is immune to our own system clock being wrong.
+        self.drift_since_connect = 0.0
 
     def _fetch(self, url):
         req = urllib.request.Request(url, headers={"User-Agent": UA})
@@ -188,6 +201,19 @@ class ProgramDateTimeAnchor:
             return False
         if wall is None:
             return False
+
+        # How far we slipped behind live since the previous anchor. `wall` is
+        # the playlist's newest PROGRAM-DATE-TIME (the live edge); the old
+        # anchor extrapolated to the current PTS says where our decode
+        # position believes it is. Decoding slower than real time advances
+        # PTS slower than the live edge advances, so the difference is the
+        # slippage. Both sides come from the stream's own clock, so a skewed
+        # local clock cancels out -- which matters here, where the sandbox's
+        # PDT runs several seconds ahead of this machine.
+        predicted = self.seen_at(current_pts_ms)
+        if predicted is not None:
+            self.drift_since_connect += (wall - predicted).total_seconds()
+
         self.anchor_wall = wall
         self.anchor_pts_ms = current_pts_ms
         self._last_refresh_at = now
@@ -199,6 +225,9 @@ class ProgramDateTimeAnchor:
         self.anchor_wall = None
         self.anchor_pts_ms = None
         self._last_refresh_at = 0.0
+        # A reconnect re-enters at the live edge, so accumulated slippage
+        # from the previous connection no longer describes where we are.
+        self.drift_since_connect = 0.0
 
     def seen_at(self, pts_ms):
         """Best-known absolute UTC datetime for a frame at this pts_ms, or
@@ -224,12 +253,24 @@ class LiveFrameReader:
     first hiccup is useless for a camera that runs for days.
     """
 
-    def __init__(self, url, buffer=2, reconnect=True, max_retries=0, name="live"):
+    def __init__(self, url, buffer=2, reconnect=True, max_retries=0, name="live",
+                 max_drift_seconds=6.0):
         self.url = url
         self.queue = queue.Queue(maxsize=max(1, buffer))
         self.reconnect = reconnect
         self.max_retries = max_retries  # 0 = unlimited
         self.name = name
+        # Reconnect once this connection has fallen this far behind the live
+        # edge, so the detector keeps showing roughly what the operator is
+        # watching rather than drifting further behind for the whole run.
+        # Dropping the connection is the only way back to live: FFmpeg has
+        # no seek on a live HLS playlist, and a fresh open re-enters at
+        # live_start_index. 0 disables the check. Bounded by the anchor's
+        # refresh interval, so a resync lands within ~30s of the threshold
+        # being crossed, and never mid-stall (drift is only sampled on a
+        # successful playlist fetch).
+        self.max_drift_seconds = max_drift_seconds
+        self.resyncs = 0
 
         self.stopped = threading.Event()
         self.connected = threading.Event()
@@ -322,6 +363,19 @@ class LiveFrameReader:
 
                 if self._anchor.refresh(pts_ms, force=not anchored):
                     anchored = True
+                    # Fell too far behind live: drop this connection so the
+                    # loop below reopens at the live edge. Deliberately reuses
+                    # the ordinary reconnect path (epoch bump, anchor reset,
+                    # counters) rather than adding a second way to restart a
+                    # stream -- a resync IS a discontinuity, and consumers
+                    # already handle epochs correctly.
+                    # Guarded on self.reconnect: under --no-reconnect there is
+                    # nothing to reopen with, so breaking here would end the
+                    # stream outright instead of resyncing it.
+                    if (self.reconnect and self.max_drift_seconds
+                            and self._anchor.drift_since_connect > self.max_drift_seconds):
+                        self.resyncs += 1
+                        break
 
                 self._push((frame, pts_ms, self.epoch_id))
 

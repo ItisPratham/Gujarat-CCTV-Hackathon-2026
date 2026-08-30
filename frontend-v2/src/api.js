@@ -30,6 +30,29 @@ export async function api(path, opts = {}) {
 // connection so two players never share one gateway session (they would
 // fight over its playback position), and changing it is how a stalled
 // player asks for a genuinely fresh session on reconnect.
+// Video is fetched from a DIFFERENT ORIGIN than the rest of the API in dev,
+// and that is deliberate. A browser allows only ~6 concurrent connections
+// per origin on HTTP/1.1. The Live view can hold nine HLS players open, and
+// against this sandbox's slow gateway each segment fetch occupies its
+// connection for seconds -- so on a single origin every other request
+// (detector frames, telemetry, alerts) queues behind video. Measured with
+// the grid streaming: a 58KB detector frame took 2.0s and a 400-byte
+// telemetry poll 22s, while the detector itself was running at 24 fps. The
+// frames were never late; they could not get through the connection queue.
+//
+// localhost:5173 and 127.0.0.1:8000 are distinct origins to the browser, so
+// each gets its own connection pool: video can saturate its own without
+// starving the API. This is the standard HTTP/1.1 sharding workaround; the
+// real fix is HTTP/2 multiplexing, which needs TLS and an HTTP/2-capable
+// server (uvicorn is HTTP/1.1 only).
+//
+// In a production build the app is served by FastAPI from this same origin,
+// so MEDIA_ORIGIN is empty and these stay same-origin relative URLs exactly
+// as before -- no CORS request is made.
+const MEDIA_ORIGIN = import.meta.env.DEV ? "http://127.0.0.1:8000" : "";
+
 export function hlsProxyUrl(camera, viewer = "default") {
-  return camera?.hls_url ? `${API}/hls/${camera.camera_id}/${viewer}/index.m3u8` : null;
+  return camera?.hls_url
+    ? `${MEDIA_ORIGIN}${API}/hls/${camera.camera_id}/${viewer}/index.m3u8`
+    : null;
 }

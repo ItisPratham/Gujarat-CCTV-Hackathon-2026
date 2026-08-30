@@ -11,9 +11,23 @@ import DetectorView from "./DetectorView.jsx";
 import FocusedPlayer from "./FocusedPlayer.jsx";
 
 // GOV-ING-012: every connected client is a separate stream copy on the
-// gateway. Thirty players at once would degrade the gateway and the
-// browser -- hard cap regardless of how many cameras are in view.
+// gateway. Raising this to cover all ~30 cameras (confirmed unrelated to
+// the separate, GPU-bound ANPR cap) saturated bandwidth badly in practice,
+// so it's back to 9 for now. The real fix is the 3-column grid + tighter
+// viewport lazy-loading below: with those, few tiles are ever "visible"
+// at once regardless of camera count, so this cap should rarely bind.
+// Revisit raising it once there's a bandwidth-aware throttle (see
+// useHlsPlayer.js) rather than a flat number.
 const CONCURRENCY_CAP = 9;
+
+// Strip tiles keep streaming while a camera is focused: the focused player
+// takes one slot and the strip shares the rest. An earlier revision dropped
+// this to zero to free the browser's ~6-connections-per-origin budget, which
+// did make the detector view fast but blanked the whole grid to do it --
+// far too blunt, and not something an operator asked for. The connection
+// contention is real and is solved properly at the transport layer instead
+// (one streamed connection for the detector view, not N polled ones).
+const FOCUSED_STRIP_CAP = CONCURRENCY_CAP - 1;
 
 export default function LiveView() {
   const { cameras, refresh } = useCameras();
@@ -42,6 +56,30 @@ export default function LiveView() {
   // focused camera is shown once, large, not duplicated in the strip.
   const stripCameras = filtered.filter((c) => c.camera_id !== focusedId);
 
+  // ANPR runs on exactly one camera system-wide (this demo's GPU can only
+  // hold real-time accuracy for one worker at a time -- see
+  // backend/app/config.py's max_concurrent_vehicle_workers). Tying it to
+  // focus means "watching a camera closely" and "running ANPR on it" are
+  // the same operator gesture: leaving focus turns ANPR off so it never
+  // keeps running unattended, and focusing elsewhere is a clean handoff
+  // rather than requiring a manual off-then-on.
+  const changeFocus = useCallback(
+    (nextId) => {
+      const leaving = cameras.find((c) => c.camera_id === focusedId);
+      if (leaving && leaving.analytics_enabled && leaving.camera_id !== nextId) {
+        api(`/cameras/${leaving.camera_id}`, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ analytics_enabled: false }),
+        })
+          .then(refresh)
+          .catch(() => {});
+      }
+      setFocusedId(nextId);
+    },
+    [cameras, focusedId, refresh]
+  );
+
   const handleVisibilityChange = useCallback((cameraId, visible) => {
     setVisibleIds((prev) => {
       const already = prev.has(cameraId);
@@ -65,10 +103,12 @@ export default function LiveView() {
   useEffect(() => {
     setActiveIds((prev) => {
       const next = new Set();
+      // Focused: the focused player is the only stream we keep (see
+      // FOCUSED_STRIP_CAP). Unfocused: the grid shares the full budget.
       let budget = CONCURRENCY_CAP;
       if (focusedId) {
         next.add(focusedId);
-        budget -= 1;
+        budget = FOCUSED_STRIP_CAP;
       }
 
       const streamableVisible = (id) => {
@@ -170,7 +210,8 @@ export default function LiveView() {
                 key={c.camera_id}
                 camera={c}
                 active={activeIds.has(c.camera_id)}
-                onFocus={setFocusedId}
+                paused={!!focusedId && FOCUSED_STRIP_CAP === 0}
+                onFocus={changeFocus}
                 onVisibilityChange={handleVisibilityChange}
               />
             ))}
@@ -186,7 +227,14 @@ export default function LiveView() {
               <br />
               {focusedCamera.camera_type ?? "unknown type"} · {focusedCamera.transport_ok ?? "no transport"}
             </p>
-            <AnalyticsToggle camera={focusedCamera} onCameraUpdated={refresh} />
+            <AnalyticsToggle
+              camera={focusedCamera}
+              onCameraUpdated={refresh}
+              otherEnabledCameraId={
+                cameras.find((c) => c.analytics_enabled && c.camera_id !== focusedCamera.camera_id)
+                  ?.camera_id ?? null
+              }
+            />
 
             <h4>
               Detector view
@@ -222,7 +270,7 @@ export default function LiveView() {
                 ))}
               </ul>
             )}
-            <button className="secondary" onClick={() => setFocusedId(null)}>
+            <button className="secondary" onClick={() => changeFocus(null)}>
               Back to grid
             </button>
           </div>

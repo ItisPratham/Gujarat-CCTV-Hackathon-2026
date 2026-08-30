@@ -198,6 +198,12 @@ class GeocodeRunResult(BaseModel):
     results: list[GeocodeResult]
 
 
+class GeocodeSearchResult(BaseModel):
+    display_name: str
+    latitude: float
+    longitude: float
+
+
 # --------------------------------------------------------------------------
 # Sightings, watchlist, alerts (Model 2 vertical slice)
 # --------------------------------------------------------------------------

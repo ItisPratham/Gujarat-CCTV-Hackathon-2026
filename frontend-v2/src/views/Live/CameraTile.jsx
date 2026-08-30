@@ -11,7 +11,7 @@ import { useVisibility } from "../../hooks/useVisibility.js";
  * tile's player -- passing null to useHlsPlayer tears it down, never just
  * pauses it (a paused player still holds its connection open).
  */
-export default function CameraTile({ camera, active, focused, onFocus, onVisibilityChange }) {
+export default function CameraTile({ camera, active, focused, paused, onFocus, onVisibilityChange }) {
   const videoRef = useRef(null);
   const [visRef, visible] = useVisibility();
 
@@ -50,7 +50,14 @@ export default function CameraTile({ camera, active, focused, onFocus, onVisibil
           {stalled && <div className="tile-reconnecting">reconnecting…</div>}
         </>
       ) : (
-        <div className="camera-tile-placeholder">{visible ? "waiting for a free slot…" : ""}</div>
+        <div className="camera-tile-placeholder">
+          {/* Distinguishes the two reasons a tile isn't playing. "Paused"
+              is a deliberate choice made on this tile's behalf so the
+              focused camera gets the connection budget; "waiting for a
+              free slot" is the concurrency cap. Showing the cap message
+              for both made a paused tile look like it had failed. */}
+          {paused ? "paused — focused view" : visible ? "waiting for a free slot…" : ""}
+        </div>
       )}
       <div className="camera-tile-overlay">
         <span className="camera-tile-name">{camera.name}</span>
