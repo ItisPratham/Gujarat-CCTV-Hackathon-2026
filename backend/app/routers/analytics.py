@@ -8,14 +8,21 @@ only (a dict keyed by (camera_id, mode)): restarting the backend loses track
 of already-running workers, an accepted limitation for this build -- there is
 no message queue or process supervisor here, per the build spec's "no
 microservices, no orchestration" constraint. GOV-ING-012 pacing is enforced
-by MAX_CONCURRENT_WORKERS (counted across both modes together) rather than by
-a scheduler.
+by independent per-mode caps (MAX_CONCURRENT_VEHICLE_WORKERS,
+MAX_CONCURRENT_PERSON_WORKERS) rather than by a scheduler. The vehicle cap
+is 1 by default: measured on this demo's GPU, the accurate detector
+(yolo11x.pt) used for ANPR only holds real-time framerate solo, not under
+multi-worker contention -- so this build runs it on exactly one
+operator-focused camera at a time rather than trading accuracy for breadth.
 
 Auto-start (build spec §2.4): a camera with `analytics_enabled=true` gets a
 "vehicle" (ANPR) worker started for it automatically, on startup and on a
 periodic supervisor tick, up to the concurrency cap, ANPR-viable cameras
-first. The UI only ever toggles the column; this module is what actually
-spawns/stops the process. Because worker state is in-memory, a backend
+first. The frontend enforces that at most one camera has `analytics_enabled`
+at a time (the one currently focused), and clears it when focus moves away
+-- this module has no notion of "focus" itself, so it just runs whatever the
+column says. The UI only ever toggles the column; this module is what
+actually spawns/stops the process. Because worker state is in-memory, a backend
 restart doesn't know what was running before -- it writes a small manifest
 (camera_id, mode, pid) on every start/stop specifically so that on the next
 startup it can find and kill any orphaned worker processes left over from the
@@ -27,6 +34,7 @@ import contextlib
 import json
 import logging
 import os
+import signal
 import subprocess
 import time
 from dataclasses import dataclass
@@ -34,8 +42,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException
-from fastapi.responses import Response
-from sqlalchemy import select
+from fastapi.responses import Response, StreamingResponse
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
@@ -50,7 +58,26 @@ router = APIRouter()
 
 _REPO_ROOT = Path(__file__).resolve().parents[3]
 _WORKER_DIR = _REPO_ROOT / "multi-object-tracking"
-_WORKER_PYTHON = _WORKER_DIR / ".venv" / "bin" / "python"
+
+
+def _resolve_worker_python() -> Path:
+    """Find the worker venv's interpreter regardless of OS or venv naming.
+
+    The build spec assumes a POSIX `.venv/bin/python`; a Windows venv is
+    `Scripts/python.exe`, and some machines have it as a plain `venv/`
+    (no dot). Trying every combination here -- rather than hardcoding one --
+    is what makes `_WORKER_PYTHON.exists()` actually true on Windows instead
+    of silently failing every launch with "Worker not found".
+    """
+    for venv_name in (".venv", "venv"):
+        for rel in (("Scripts", "python.exe"), ("bin", "python")):
+            candidate = _WORKER_DIR / venv_name / Path(*rel)
+            if candidate.exists():
+                return candidate
+    return _WORKER_DIR / ".venv" / "bin" / "python"  # default, for the "not found" error message
+
+
+_WORKER_PYTHON = _resolve_worker_python()
 _LOG_DIR = _WORKER_DIR / "worker_logs"
 _MANIFEST_PATH = _LOG_DIR / "workers_manifest.json"
 
@@ -59,10 +86,49 @@ _WORKER_SCRIPTS = {
     "vehicle": _WORKER_DIR / "observation_worker.py",
     "person": _WORKER_DIR / "person_observation_worker.py",
 }
+# Tracker config per mode, chosen by measurement (see multi-object-tracking's
+# reference repo): a tuned tracktrack beats both bytetrack and botsort on
+# this footage (36% fewer vehicle ID switches, ~12% fewer for people, vs.
+# botsort). ReID is deliberately off for vehicles -- a confirmed plate is
+# already a stronger identity than any embedding, and the ANPR path needs
+# the throughput -- and on for people, where there is no equivalent strong
+# secondary identity and counting is more sensitive to ID switches.
+_TRACKER_CONFIG = {
+    "vehicle": "trackers/fast.yaml",
+    "person": "trackers/recommended.yaml",
+}
+_DEFAULT_MODEL = {
+    "vehicle": "yolo11x.pt",
+    "person": "yolo11n.pt",
+}
+# NOTE (deliberately left as a warning): an earlier revision raised the
+# worker's frame queue to 150 frames (~6s) to "stop missing vehicles" after
+# sandbox stream stalls. That was wrong and is not coming back. The queue
+# sits between a producer (network + decode) and a consumer (inference);
+# when the producer is persistently faster than the consumer, a deeper queue
+# cannot fix the deficit -- it fills to capacity, drops at exactly the same
+# rate as before, and adds its full depth as permanent latency. It bought
+# nothing and made the detector view ~6s staler than the live player.
+# Bufferbloat, textbook.
+#
+# The worker's own default (30 frames, ~1.2s) with drop-oldest-on-full is
+# the right policy for LIVE monitoring: always work on near-current frames
+# and shed stale ones. Vehicles are not lost by this -- a vehicle is in
+# frame for seconds and the tracker sees it across many frames, so dropping
+# some samples it less densely rather than missing it. If throughput ever
+# genuinely needs to rise, the levers are inference cost and stream health,
+# never queue depth.
 
 # A toggle in the UI should visibly do something well within an operator's
 # attention span. 60s made an enabled camera look broken for a full minute.
 SUPERVISOR_INTERVAL_SECONDS = 10.0
+
+# MJPEG detector stream (see analytics_stream). Polls the published snapshot
+# a little faster than the worker writes it (10/s) so no frame waits on this
+# loop, and gives up well after the worker's own stall tolerance so a
+# briefly-stalled stream doesn't tear the viewer's connection down.
+_STREAM_POLL_SECONDS = 0.05
+_STREAM_IDLE_TIMEOUT_SECONDS = 30.0
 
 # Ordered camera_ids the supervisor wants running in "vehicle" mode, refreshed
 # every tick. Anything in here that isn't in `_workers` is queued behind the
@@ -158,7 +224,19 @@ def kill_orphans_from_previous_run() -> None:
     prior backend process is, by definition, no longer tracked by anything --
     this process's `_workers` dict starts empty. Reattaching to it isn't
     possible (Popen has no "adopt an existing pid" API), so the only safe
-    move is to kill it and let the supervisor tick start a fresh one."""
+    move is to kill it and let the supervisor tick start a fresh one.
+
+    No separate liveness probe: `os.kill(pid, 0)` is a POSIX idiom that does
+    not survive the port. On Windows CPython maps os.kill onto
+    OpenProcess/TerminateProcess, so signal 0 is not a no-op probe and a
+    dead pid raises OSError(WinError 87) rather than ProcessLookupError --
+    which escaped the original `except (ProcessLookupError, PermissionError)`
+    and took down backend startup entirely whenever a worker had exited
+    between runs. Attempting the terminate directly and treating every
+    OSError as "already gone" is both correct and portable: the failure
+    modes we care about (no such process, not permitted) are exactly the
+    ones where there is nothing left to kill.
+    """
     if not _MANIFEST_PATH.exists():
         return
     try:
@@ -171,18 +249,36 @@ def kill_orphans_from_previous_run() -> None:
         if not pid:
             continue
         try:
-            os.kill(pid, 0)  # liveness probe; raises if the pid is gone
-        except (ProcessLookupError, PermissionError):
-            continue
-        try:
-            os.kill(pid, 15)  # SIGTERM
-            logger.info("Killed orphaned analytics worker pid=%s (camera=%s mode=%s) from a previous run",
-                        pid, entry.get("camera_id"), entry.get("mode"))
-        except ProcessLookupError:
-            pass
+            os.kill(pid, signal.SIGTERM)
+        except OSError:
+            continue  # already exited, or not ours to signal
+        logger.info("Killed orphaned analytics worker pid=%s (camera=%s mode=%s) from a previous run",
+                    pid, entry.get("camera_id"), entry.get("mode"))
 
     with contextlib.suppress(OSError):
         _MANIFEST_PATH.unlink()
+
+
+async def clear_persisted_intent() -> None:
+    """Called once at startup: no camera runs ANPR until someone asks for it
+    in this session.
+
+    `analytics_enabled` is a persistent column, so a camera left enabled when
+    the backend went down would have a yolo11x worker auto-started for it on
+    the next boot -- GPU load and a live gateway connection that nobody in
+    front of the console asked for, and which nothing in the UI explains
+    (the toggle only appears once you focus that camera). Since ANPR is now
+    focus-driven and single-camera, "no focus yet" is the correct startup
+    state, and clearing the column is how that gets represented honestly.
+    """
+    async with async_session() as session:
+        result = await session.execute(
+            update(Camera).where(Camera.analytics_enabled.is_(True)).values(analytics_enabled=False)
+        )
+        await session.commit()
+        if result.rowcount:
+            logger.info("Cleared analytics_enabled on %d camera(s) at startup; "
+                        "ANPR starts only when an operator enables it", result.rowcount)
 
 
 async def _start_worker(camera_id: str, mode: str, model: str, session: AsyncSession) -> dict:
@@ -208,31 +304,39 @@ async def _start_worker(camera_id: str, mode: str, model: str, session: AsyncSes
         raise FileExistsError(f"{mode} analytics already running for camera {camera_id!r}")
 
     settings = get_settings()
-    if len(_workers) >= settings.max_concurrent_analytics_workers:
+    limit = (
+        settings.max_concurrent_vehicle_workers if mode == "vehicle"
+        else settings.max_concurrent_person_workers
+    )
+    mode_count = sum(1 for (_cid, m) in _workers if m == mode)
+    if mode_count >= limit:
         raise OverflowError(
-            f"Max concurrent analytics workers ({settings.max_concurrent_analytics_workers}, "
-            "counted across vehicle+person modes) already running; stop one before starting another"
+            f"Max concurrent {mode} analytics workers ({limit}) already running; "
+            "stop one before starting another"
         )
 
     _LOG_DIR.mkdir(exist_ok=True)
     log_path = _LOG_DIR / f"camera-{camera_id}-{mode}.log"
     log_file = open(log_path, "ab")
 
+    worker_args = [
+        # -u: unbuffered stdout/stderr, otherwise Python fully buffers
+        # non-interactive output and the log file shows nothing until
+        # the process exits or the buffer fills.
+        str(_WORKER_PYTHON), "-u", str(worker_script),
+        "--camera-id", camera_id,
+        "--report-to", settings.backend_base_url,
+        "--model", model,
+        "--tracker", _TRACKER_CONFIG[mode],
+        "--open-timeout", str(settings.analytics_open_timeout_seconds),
+    ]
+
     worker_env = os.environ.copy()
     worker_env.setdefault("SANDBOX_CATALOGUE_URL", settings.sandbox_catalogue_url)
     worker_env.setdefault("SANDBOX_BROWSER_BASE_URL", settings.sandbox_browser_base_url)
 
     proc = subprocess.Popen(
-        [
-            # -u: unbuffered stdout/stderr, otherwise Python fully buffers
-            # non-interactive output and the log file shows nothing until
-            # the process exits or the buffer fills.
-            str(_WORKER_PYTHON), "-u", str(worker_script),
-            "--camera-id", camera_id,
-            "--report-to", settings.backend_base_url,
-            "--model", model,
-            "--open-timeout", str(settings.analytics_open_timeout_seconds),
-        ],
+        worker_args,
         cwd=str(_WORKER_DIR),
         stdout=log_file,
         stderr=subprocess.STDOUT,
@@ -253,7 +357,7 @@ async def _start_worker(camera_id: str, mode: str, model: str, session: AsyncSes
 async def start_analytics(
     camera_id: str,
     mode: str = "vehicle",
-    model: str = "yolo11n.pt",
+    model: str | None = None,
     session: AsyncSession = Depends(get_session),
 ):
     # An explicit operator action overrides any supervisor backoff -- if
@@ -262,7 +366,7 @@ async def start_analytics(
     _failures.pop((camera_id, mode), None)
     _retry_after.pop((camera_id, mode), None)
     try:
-        return await _start_worker(camera_id, mode, model, session)
+        return await _start_worker(camera_id, mode, model or _DEFAULT_MODEL.get(mode, "yolo11n.pt"), session)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc))
     except LookupError as exc:
@@ -405,6 +509,62 @@ async def analytics_snapshot(camera_id: str, mode: str = "vehicle"):
     )
 
 
+@router.get("/analytics/stream/{camera_id}")
+async def analytics_stream(camera_id: str, mode: str = "vehicle"):
+    """The detector view as a continuous MJPEG stream.
+
+    Replaces per-frame polling of /analytics/snapshot. The browser renders
+    `multipart/x-mixed-replace` natively in a plain <img>, so this is one
+    long-lived connection that the server pushes frames down, instead of ~8
+    requests a second competing for the browser's connection budget.
+
+    That budget is the whole reason this exists. HTTP/1.1 browsers allow
+    only ~6 connections per origin, and the Live view can hold nine HLS
+    players open on this same origin. Measured with the grid streaming, a
+    58KB snapshot took 2.0s and a 400-byte telemetry poll timed out at 4s --
+    on localhost. The detector view looked seconds behind the live feed
+    because its frames were queued behind video segments in the browser,
+    not because the detector was slow (it was reporting 24 fps at the time).
+    One connection that stays open sidesteps that queueing entirely.
+
+    Frames are emitted only when the file actually changes (mtime), so a
+    stalled worker costs nothing, and the stream ends itself once the
+    worker stops publishing rather than holding a connection forever.
+    """
+    if mode not in _MODES:
+        raise HTTPException(status_code=422, detail=f"mode must be one of {_MODES}")
+
+    _, snapshot_path = _telemetry_paths(camera_id, mode)
+
+    async def frames():
+        last_mtime = None
+        idle_since = time.monotonic()
+        while True:
+            try:
+                mtime = snapshot_path.stat().st_mtime
+                if mtime != last_mtime:
+                    last_mtime = mtime
+                    payload = snapshot_path.read_bytes()
+                    idle_since = time.monotonic()
+                    yield (b"--frame\r\nContent-Type: image/jpeg\r\n"
+                           b"Content-Length: " + str(len(payload)).encode() + b"\r\n\r\n"
+                           + payload + b"\r\n")
+            except (FileNotFoundError, OSError):
+                # Mid-replace on Windows, or the worker hasn't published yet.
+                pass
+            # Ends the response instead of leaking a connection when the
+            # worker has gone away (stopped, crashed, camera unfocused).
+            if time.monotonic() - idle_since > _STREAM_IDLE_TIMEOUT_SECONDS:
+                return
+            await asyncio.sleep(_STREAM_POLL_SECONDS)
+
+    return StreamingResponse(
+        frames(),
+        media_type="multipart/x-mixed-replace; boundary=frame",
+        headers={"Cache-Control": "no-store"},
+    )
+
+
 @router.post("/analytics/counts", response_model=AnalyticsCountOut, status_code=201)
 async def create_analytics_count(payload: AnalyticsCountCreate, session: AsyncSession = Depends(get_session)):
     """Periodic aggregate from a non-ANPR worker (person mode so far).
@@ -458,8 +618,9 @@ async def supervisor_tick() -> None:
 
     "person" mode is never touched here: it stays manual (bonus analytics,
     GOV-FUN-013) rather than being part of the continuous-ANPR requirement
-    this exists to satisfy. It does consume the shared concurrency cap
-    though, so the vehicle budget is whatever person workers leave behind.
+    this exists to satisfy. It also has its own independent concurrency
+    budget (max_concurrent_person_workers), so it no longer competes with
+    the vehicle budget below.
     """
     global _desired_vehicle
 
@@ -478,8 +639,7 @@ async def supervisor_tick() -> None:
         enabled = (await session.execute(stmt)).scalars().all()
         _desired_vehicle = [c.camera_id for c in enabled]
 
-        person_count = sum(1 for (_cid, mode) in _workers if mode == "person")
-        budget = max(0, settings.max_concurrent_analytics_workers - person_count)
+        budget = settings.max_concurrent_vehicle_workers
         should_run = {c.camera_id for c in enabled[:budget]}
 
         # 1. Stop vehicle workers that are no longer wanted -- either the
@@ -500,7 +660,7 @@ async def supervisor_tick() -> None:
             if not _may_start((camera.camera_id, "vehicle")):
                 continue
             try:
-                await _start_worker(camera.camera_id, "vehicle", "yolo11n.pt", session)
+                await _start_worker(camera.camera_id, "vehicle", _DEFAULT_MODEL["vehicle"], session)
                 logger.info("Auto-started ANPR analytics for camera %s (analytics_enabled)", camera.camera_id)
             except Exception as exc:  # noqa: BLE001 - one camera's failure must not stop the tick
                 logger.warning("Auto-start failed for camera %s: %s", camera.camera_id, exc)

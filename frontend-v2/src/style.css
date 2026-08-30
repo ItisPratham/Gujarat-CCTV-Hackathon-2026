@@ -145,6 +145,8 @@ tr:hover td { background: #fafbfc; }
 .modal .actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 18px; }
 .modal .hint { font-size: 11.5px; color: var(--muted); margin-top: 4px; }
 
+.location-picker-wrap { position: relative; }
+
 .location-picker {
   height: 220px;
   width: 100%;
@@ -154,6 +156,25 @@ tr:hover td { background: #fafbfc; }
   background: #eef0f2;
 }
 .location-picker .leaflet-popup-content { font-size: 12px; }
+
+.location-search { position: relative; }
+.location-search input {
+  width: 100%; box-sizing: border-box; padding: 6px 8px; font-size: 13px;
+  border: 1px solid var(--border); border-radius: 6px;
+}
+.location-search-status {
+  position: absolute; right: 8px; top: 7px; font-size: 11px; color: var(--muted);
+}
+.location-search-results {
+  position: absolute; z-index: 1000; top: 100%; left: 0; right: 0; margin: 2px 0 0;
+  padding: 4px 0; list-style: none; max-height: 180px; overflow-y: auto;
+  background: var(--panel); border: 1px solid var(--border); border-radius: 6px;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
+}
+.location-search-results li {
+  padding: 6px 10px; font-size: 12.5px; cursor: pointer;
+}
+.location-search-results li:hover { background: var(--accent-soft, rgba(0, 0, 0, 0.06)); }
 
 .gap-embed { width: 100%; height: 78vh; border: 1px solid var(--border); border-radius: 8px; background: white; }
 .gap-actions { margin-bottom: 12px; display: flex; gap: 10px; }
@@ -195,7 +216,12 @@ tr.row-hover td { background: var(--accent-bg); }
 .live-layout { display: flex; gap: 16px; align-items: flex-start; }
 .live-main { flex: 1; min-width: 0; }
 .live-panel {
-  width: 300px; flex-shrink: 0; background: var(--panel); border: 1px solid var(--border);
+  /* Wide enough that the detector view below is genuinely readable -- at the
+     old fixed 300px the annotated frame was a thumbnail, which undersold the
+     one thing an operator most wants to look at. Scales with the viewport so
+     a large screen gets a large detector view without starving the grid. */
+  width: clamp(320px, 32vw, 560px);
+  flex-shrink: 0; background: var(--panel); border: 1px solid var(--border);
   border-radius: 8px; padding: 14px;
 }
 .live-panel h3 { margin: 0 0 4px; font-size: 15px; }
@@ -204,8 +230,12 @@ tr.row-hover td { background: var(--accent-bg); }
 
 .live-grid, .live-strip {
   display: grid; gap: 10px;
-  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
 }
+/* Fixed at 3 so most of the grid sits below the fold and only a handful of
+   rows are ever near the viewport at once -- fewer simultaneously-visible
+   tiles means fewer simultaneously-open gateway connections (GOV-ING-012),
+   which is the actual lever on bandwidth, not just the concurrency cap. */
+.live-grid { grid-template-columns: repeat(3, 1fr); }
 .live-strip { grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); margin-top: 10px; }
 
 .camera-tile {

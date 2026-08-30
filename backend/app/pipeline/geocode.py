@@ -66,6 +66,42 @@ async def _nominatim_search(client: httpx.AsyncClient, query: str) -> dict | Non
     return results[0] if results else None
 
 
+async def search_locations(query: str, limit: int = 5) -> list[dict]:
+    """Interactive free-text search for the registry's map-picker search box.
+
+    Unlike `_nominatim_search` (single top hit, hard-bounded to Gujarat for
+    the automated onboarding pipeline), this is soft-biased only -- an
+    operator manually correcting a pin needs to be able to search for a
+    real place just outside the bounding box without it being silently
+    dropped. No rate-limit sleep here: this is one interactive request, not
+    a batch loop: the frontend debounces keystrokes so it naturally stays
+    well under the 1 req/sec policy.
+    """
+    settings = get_settings()
+    params = {
+        "q": query,
+        "format": "json",
+        "countrycodes": "in",
+        "viewbox": GUJARAT_VIEWBOX,
+        "limit": limit,
+    }
+    headers = {"User-Agent": settings.nominatim_user_agent}
+
+    async with httpx.AsyncClient() as client:
+        try:
+            resp = await client.get(settings.nominatim_url, params=params, headers=headers, timeout=15.0)
+            resp.raise_for_status()
+            results = resp.json()
+        except (httpx.HTTPError, ValueError) as exc:
+            logger.info("location search failed for %r: %s", query, exc)
+            return []
+
+    return [
+        {"display_name": r["display_name"], "latitude": float(r["lat"]), "longitude": float(r["lon"])}
+        for r in results
+    ]
+
+
 async def _geocode_one(client: httpx.AsyncClient, location_text: str) -> tuple[float, float, str] | None:
     top = await _nominatim_search(client, location_text)
     confidence = "approximate"

@@ -218,9 +218,34 @@ def main():
                     "fps": round(timing.infer_fps, 1),
                     "dropped_frames": reader.dropped,
                     "reconnects": reader.reconnects,
+                    # Reconnects specifically to get back to the live edge,
+                    # rather than because the stream dropped -- distinguishes
+                    # "this camera is flaky" from "this camera outruns us".
+                    "resyncs": reader.resyncs,
                     "plates_reported": len(reported_tracks),
                     "alerts_raised": accepted_alerts,
                     "time_anchored": seen_at is not None,
+                    # How many already-decoded frames are queued waiting for
+                    # inference right now -- the honest "how far behind live
+                    # is this worker" number. Rises during a catch-up burst
+                    # after a stream stall; a sustained near-full queue means
+                    # decode/inference genuinely can't keep up with this
+                    # camera's rate, not just absorbing a transient stall.
+                    "queue_depth": reader.queue.qsize(),
+                    "queue_capacity": args.buffer,
+                    # How far behind real time the frame just processed is,
+                    # measured the same way the browser player measures
+                    # itself (hls.js `.latency`): distance from the live
+                    # edge. seen_at comes from the stream's own
+                    # EXT-X-PROGRAM-DATE-TIME anchor, so this is the
+                    # stream's clock, not a guess. Comparing this against
+                    # the player's "live -Ns" badge is what tells you
+                    # whether the detector is behind because inference is
+                    # slow or because its *reader* has drifted off the live
+                    # edge -- two completely different problems.
+                    "stream_lag_seconds": (
+                        round(time.time() - seen_at.timestamp(), 1) if seen_at else None
+                    ),
                 },
             )
 

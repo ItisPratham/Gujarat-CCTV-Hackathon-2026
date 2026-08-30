@@ -217,6 +217,9 @@ def main():
                     "fps": round(timing.infer_fps, 1),
                     "dropped_frames": reader.dropped,
                     "reconnects": reader.reconnects,
+                    # See observation_worker.py: reconnects made to return to
+                    # the live edge, as opposed to ones forced by a drop.
+                    "resyncs": reader.resyncs,
                     "windows_posted": windows_posted,
                     "window_unique_tracks": len(window_track_ids),
                     "window_peak": window_peak,

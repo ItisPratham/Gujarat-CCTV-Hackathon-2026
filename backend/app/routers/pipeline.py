@@ -10,10 +10,10 @@ from app.config import get_settings
 from app.db import get_session
 from app.models.camera import Camera
 from app.pipeline.capture import capture_survey_frame
-from app.pipeline.geocode import run_geocoding
+from app.pipeline.geocode import run_geocoding, search_locations
 from app.pipeline.probe import run_stream_probe
 from app.pipeline.sync import run_catalogue_sync
-from app.schemas import GeocodeRunResult, ProbeRunResult, SyncResult
+from app.schemas import GeocodeRunResult, GeocodeSearchResult, ProbeRunResult, SyncResult
 
 router = APIRouter()
 
@@ -49,6 +49,15 @@ async def geocode_cameras(
         return await run_geocoding(session, camera_id=camera_id, force=force)
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc))
+
+
+@router.get("/geocode/search", response_model=list[GeocodeSearchResult])
+async def geocode_search(q: str):
+    """Free-text place search for the registry's map-picker search box (not
+    part of the onboarding pipeline -- see search_locations's docstring)."""
+    if not q.strip():
+        return []
+    return await search_locations(q)
 
 
 @router.post("/survey/capture")

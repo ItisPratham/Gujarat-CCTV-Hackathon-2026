@@ -40,14 +40,23 @@ class TelemetryWriter:
     """Accumulates per-frame detection stats and periodically publishes a
     status file plus an annotated snapshot.
 
-    `snapshot_every` is deliberately coarse (seconds, not frames): the point
-    is an operator-visible "is it seeing anything" view, not a second video
-    stream. Encoding a JPEG every frame would cost more than the detection.
+    `snapshot_every` was originally 2.0s on the assumption that encoding
+    cost would dominate. Measured, it doesn't: a 960x540 q70 encode is
+    ~2.3ms, so publishing at 10/s costs ~2% of one core -- cheap enough that
+    the old rate was buying nothing and costing everything. At 0.5 fps the
+    view read as a slideshow of stills and looked several seconds staler
+    than it was, which made a healthy detector look broken. 0.1s (10 fps)
+    reads as video and keeps the displayed frame within ~100ms of what the
+    detector just processed.
+
+    Still not a second video stream: it stays capped at `max_width` and is
+    labelled a detector view, because the worker's frames are independent of
+    the browser player's by construction.
     """
 
     def __init__(self, camera_id, mode, out_dir, class_names, class_colors,
-                 snapshot_every=2.0, status_every=1.0, jpeg_quality=70,
-                 max_width=960):
+                 snapshot_every=0.1, status_every=0.3, jpeg_quality=70,
+                 max_width=960, trail_length=50, trail_ttl_frames=150):
         self.camera_id = str(camera_id)
         self.mode = mode
         self.out_dir = out_dir
@@ -73,6 +82,22 @@ class TelemetryWriter:
         self._last_snapshot = 0.0
         self._last_status = 0.0
 
+        # Motion trails, the same ones car_tracking_live.py draws -- the
+        # headless workers were tracking paths all along and simply had
+        # nowhere to show them, so the detector view rendered boxes with no
+        # sense of direction. Kept here rather than in each worker so vehicle
+        # and person modes get identical behaviour from one implementation.
+        #
+        # Unlike the interactive scripts (which run for a video's length and
+        # can leak track history harmlessly), a worker runs for days, so
+        # trails are pruned: `trail_ttl_frames` after a track was last seen
+        # its history is dropped, bounding memory on a busy junction where
+        # ids accumulate continuously.
+        self.trail_length = trail_length
+        self.trail_ttl_frames = trail_ttl_frames
+        self._trails = {}        # track_id -> deque of (x, y) centres
+        self._trail_last_seen = {}  # track_id -> self.frames when last updated
+
     # -- per-frame ---------------------------------------------------------
 
     def update(self, frame, boxes, track_ids, class_ids, confs=None,
@@ -91,6 +116,11 @@ class TelemetryWriter:
             self.seen_track_ids.update(track_ids)
             self.last_detection_at = time.time()
 
+        # Every frame, not just the ones that get published: a trail sampled
+        # only at the snapshot interval would be a handful of scattered
+        # points rather than a path.
+        self._update_trails(boxes, track_ids)
+
         now = time.time()
         if now - self._last_snapshot >= self.snapshot_every:
             self._write_snapshot(frame, boxes, track_ids, class_ids, confs, sublabels)
@@ -99,11 +129,41 @@ class TelemetryWriter:
             self.write_status(extra)
             self._last_status = now
 
+    def _update_trails(self, boxes, track_ids):
+        """Append each track's current centre to its trail, and drop the
+        history of tracks that have left the scene."""
+        for box, track_id in zip(boxes, track_ids):
+            trail = self._trails.get(track_id)
+            if trail is None:
+                trail = tc.new_trail(self.trail_length)
+                self._trails[track_id] = trail
+            # Ultralytics boxes are xywh in centre form, so (x, y) is already
+            # the point we want to trace.
+            trail.append((float(box[0]), float(box[1])))
+            self._trail_last_seen[track_id] = self.frames
+
+        # Pruning is the difference between this and the interactive scripts'
+        # defaultdict, which never forgets a track. Swept periodically rather
+        # than every frame: it is bookkeeping, not per-frame work.
+        if self.frames % 60 == 0 and self._trail_last_seen:
+            cutoff = self.frames - self.trail_ttl_frames
+            for track_id in [t for t, seen in self._trail_last_seen.items() if seen < cutoff]:
+                self._trails.pop(track_id, None)
+                self._trail_last_seen.pop(track_id, None)
+
     # -- outputs -----------------------------------------------------------
 
     def _write_snapshot(self, frame, boxes, track_ids, class_ids, confs, sublabels):
         annotated = frame.copy()
         confs = confs if confs is not None else [None] * len(track_ids)
+
+        # Trails first, so boxes and labels stay legible on top of them.
+        # Drawn in each track's own class colour so a path is attributable to
+        # the object that made it rather than being one anonymous colour.
+        for track_id, cls_id in zip(track_ids, class_ids):
+            trail = self._trails.get(track_id)
+            if trail is not None and len(trail) > 1:
+                tc.draw_trail(annotated, trail, self.class_colors.get(cls_id, (0, 200, 255)))
 
         for box, track_id, cls_id, conf in zip(boxes, track_ids, class_ids, confs):
             x1, y1, x2, y2 = tc.xywh_to_corners(box)
@@ -151,19 +211,46 @@ class TelemetryWriter:
         self._atomic_write(self.status_path, json.dumps(payload), "w")
 
     @staticmethod
-    def _atomic_write(path, data, mode):
+    def _atomic_write(path, data, mode, attempts=5, retry_delay=0.01):
         """Write via a temp file + rename so the backend never serves a
-        half-written JPEG or a truncated JSON document."""
+        half-written JPEG or a truncated JSON document.
+
+        The rename is retried, and failure is swallowed rather than raised.
+        Both matter on Windows: os.replace() there fails with
+        PermissionError(WinError 5) if any other process has the destination
+        open, and the backend is reading exactly these files to serve the
+        detector view. POSIX rename has no such restriction, so this only
+        shows up once the publish rate is high enough to collide -- at the
+        old 1-2s cadence it almost never did; at 0.1s it did constantly, and
+        because the exception propagated it killed the worker outright.
+
+        Telemetry is best-effort observability. A dropped status write costs
+        one frame of a view that refreshes ten times a second; taking down a
+        detector that is otherwise tracking correctly is not a trade worth
+        making, so this never raises to the caller.
+        """
         directory = os.path.dirname(path)
         fd, tmp = tempfile.mkstemp(dir=directory, suffix=".tmp")
         try:
             with os.fdopen(fd, mode) as fh:
                 fh.write(data)
-            os.replace(tmp, path)
+            for attempt in range(attempts):
+                try:
+                    os.replace(tmp, path)
+                    return
+                except PermissionError:
+                    # Reader holds it open; it will be gone in microseconds.
+                    if attempt == attempts - 1:
+                        raise
+                    time.sleep(retry_delay)
         except Exception:
+            pass  # see docstring: observability must not break the detector
+        finally:
             if os.path.exists(tmp):
-                os.unlink(tmp)
-            raise
+                try:
+                    os.unlink(tmp)
+                except OSError:
+                    pass
 
     def cleanup(self):
         """Remove published artefacts on a clean exit -- a stale snapshot
