@@ -1,8 +1,8 @@
 # ADR 0001: Model 1 plus direct sandbox integration with adapter boundaries
 
-Status: Proposed
+Status: Accepted
 
-Date: 2026-08-28
+Date: 2026-08-28; accepted 2026-08-30
 
 Owners: Team
 
@@ -10,7 +10,7 @@ Owners: Team
 
 Model 1 is mandatory. The team has three people and roughly ten days before submission. The Phase 1 sandbox exposes direct RTSP/WebRTC/HLS endpoints through a catalogue. A complete central VMS or general-purpose multi-vendor federation product would create substantial infrastructure scope before the mandatory ANPR, alerting, journey, and demo paths are proven.
 
-## Proposed decision
+## Decision
 
 Implement:
 
@@ -44,12 +44,10 @@ Negative:
 - Model 4 central VMS: comprehensive but too broad and infrastructure-heavy for the current team/window.
 - Custom architecture without Model 2 framing: permitted, but harder to communicate and justify succinctly.
 
-## Validation and acceptance questions
+## Validation and revisit triggers
 
-- Can the chosen stack consume the official catalogue and feeds?
-- Can one connector be replaced by a fixture without changing analytics?
-- Does the architecture satisfy every mandatory Model 1 item?
-- Can the team demonstrate the full observation-to-journey flow by C5?
-- Does the scale model explain 80,000 cameras without claiming all video is centralised?
-
-Accept, revise, or reject this ADR by checkpoint C1.
+- Catalogue/HLS consumption paths exist in merged code; prior local use was reported, but a redacted reproducible evidence packet is still required.
+- The observation-to-alert-to-journey vertical slice exists in merged code.
+- Mandatory Model 1 gaps, especially RBAC/audit, health history, registry export, and complete GIS layers, remain implementation work and are not waived by this decision.
+- Add a protocol-compatible connector fixture before claiming replacement without core changes.
+- Revisit the integration shape if the organiser requires federation middleware in Phase 1, if the direct connector cannot support the official feeds, or if the quantified statewide plan shows that the current boundary cannot evolve safely.

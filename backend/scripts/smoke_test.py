@@ -1,21 +1,21 @@
 #!/usr/bin/env python3
 """
-Smoke test covering every core feature built so far: Model 1 (registry,
-onboarding pipeline, gap analysis) and Model 2 (ANPR ingestion, watchlist,
-alerts, analytics worker lifecycle).
+Smoke test covering selected API flows from Model 1 (registry, catalogue sync,
+gap analysis) and Model 2 (ANPR ingestion, watchlist, alerts, journey, and an
+optional analytics worker lifecycle check).
 
-Fast tests (default) are fully synthetic and deterministic -- no dependency
-on the live sandbox being up, so they should always pass if the code is
-correct. The --live test is opt-in and inherently best-effort: the sandbox's
+The default checks create synthetic rows, but they are not fully offline: the
+catalogue-sync check contacts the configured sandbox and may skip when it is
+unavailable. The --live test is opt-in and inherently best-effort: the sandbox's
 camera availability is intermittent (we hit this directly -- camera 21
 timed out one run, worked minutes later), so it probes for a working camera
 first rather than assuming a fixed id, and reports a mechanical pass (worker
 connected) separately from a full pass (a plate was actually confirmed).
 
 All test data this script creates is cleaned up afterward and is
-distinguishable by a "SMOKETEST" marker -- it never touches real registry
-rows (camera 1-30, or the real RJ19GF3861 sighting/watchlist entry from
-earlier manual verification).
+distinguishable by a "SMOKETEST" marker. Catalogue sync may still update
+catalogue-sourced registry rows, so run this only against an intended test
+database and configured environment.
 
 Usage (from backend/, using the backend's own .venv):
     ../.venv/bin/python scripts/smoke_test.py                        # fast tests only

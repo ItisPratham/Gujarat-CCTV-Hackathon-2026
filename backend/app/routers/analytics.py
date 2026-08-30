@@ -330,12 +330,18 @@ async def _start_worker(camera_id: str, mode: str, model: str, session: AsyncSes
         "--tracker", _TRACKER_CONFIG[mode],
         "--open-timeout", str(settings.analytics_open_timeout_seconds),
     ]
+
+    worker_env = os.environ.copy()
+    worker_env.setdefault("SANDBOX_CATALOGUE_URL", settings.sandbox_catalogue_url)
+    worker_env.setdefault("SANDBOX_BROWSER_BASE_URL", settings.sandbox_browser_base_url)
+
     proc = subprocess.Popen(
         worker_args,
         cwd=str(_WORKER_DIR),
         stdout=log_file,
         stderr=subprocess.STDOUT,
         stdin=subprocess.DEVNULL,
+        env=worker_env,
     )
     log_file.close()  # the child holds its own fd to the same file
 

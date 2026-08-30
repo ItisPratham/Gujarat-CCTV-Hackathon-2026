@@ -140,19 +140,19 @@ applied only at cold start). It now reconciles both directions against
 concurrency cap" from "not running" — previously both rendered as an
 identical grey dot.
 
-## Out of scope (deliberately)
+## Scope boundary and mandatory gaps
 
-Next.js/SSR, WebSockets/SSE (polling is sufficient here), face recognition,
-video recording/clip export/playback of past footage, responsive layout
-below tablet width, authentication/per-role views.
+Next.js/SSR, WebSockets/SSE, face recognition, video recording/clip export,
+and past-footage playback are not Phase 1 dependencies. Authentication, RBAC,
+department-aware views, and audit are mandatory gaps; they are not waived by
+this UI build. Tablet/mobile responsiveness and accessibility also lack
+recorded acceptance evidence.
 
 ## Verification
 
-`backend/scripts/smoke_test.py` covers every backend endpoint (12/12
-passing). The React UI itself was verified with Playwright against the live
-sandbox: grid render and cap-9 enforcement, click-to-focus and back-to-grid,
-real HLS playback through the proxy (readyState/currentTime confirmed,
-multiple cameras), tile mount/unmount on scroll, the ANPR toggle's
-persisted round trip (`PUT` → context refresh → checkbox reflects the new
-`analytics_enabled`, confirmed on a ~2s refresh cycle), and the right
-panel's recent-sightings list.
+`backend/scripts/smoke_test.py` contains 12 API checks, but it does not cover
+every endpoint or the React UI. A prior local session reported 12/12 and manual
+browser checks of the grid, focus flow, HLS proxy, viewport mounting, analytics
+toggle, and recent sightings. No redacted Playwright artifact or clean-clone
+results packet is merged, so those observations are not checkpoint evidence.
+This documentation audit did not rerun the live UI or ML workers.

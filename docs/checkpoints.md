@@ -27,8 +27,8 @@ Dates are aggressive because the official submission deadline is 2026-09-07. Adj
 ## C1 - Architecture and contract freeze
 
 - [ ] Eligibility category, registration owner, and sandbox-access status are confirmed.
-- [ ] ADR 0001 is accepted or replaced.
-- [ ] Stack and versions are chosen.
+- [x] ADR 0001 is accepted or replaced.
+- [x] Application stack and canonical package sources are chosen in ADR 0002; native/demo-machine and ML lock evidence remains a C8 gap.
 - [ ] Camera, Observation, WatchlistEntry, Alert, and Journey contracts are agreed.
 - [ ] CameraSource and stream-epoch/discontinuity contracts are agreed.
 - [ ] API v1 skeleton is agreed.
@@ -53,6 +53,8 @@ Linked requirements: `GOV-ING-001` through `GOV-ING-015`.
 ## C3 - Registry and GIS
 
 Linked requirements: `GOV-M1-001` through `GOV-M1-008`.
+
+Current state: implementation exists for the registry, manual/catalogue onboarding, CSV updates, basic GIS, current health fields, and gap-report generation. This checkpoint remains open because bulk creation, complete GIS layers, health/maintenance history, registry export, RBAC, audit, synthetic fixtures, evidence, and teammate reproduction are incomplete.
 
 - [ ] Registry schema and migrations cover mandatory metadata.
 - [ ] Bulk, manual, and API onboarding work with validation.

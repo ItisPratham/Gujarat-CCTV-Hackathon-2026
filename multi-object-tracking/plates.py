@@ -5,20 +5,19 @@ Wraps fast-alpr (MIT) and adds the three things that make plate reading work on
 CCTV footage rather than on clean benchmark images:
 
 1. A SIZE GATE. OCR is only attempted on plate crops wide enough to resolve
-   characters. Measured on ahmedabad.mp4: plates >=110px read at 0.96-1.00
-   confidence and were correct, while plates <100px read at 0.38-0.65 and were
-   garbage. Running OCR below the gate does not just waste time, it actively
-   pollutes the vote with confident-looking nonsense.
+   characters. Measured on an approved local representative sample: plates
+   >=110px read at 0.96-1.00 confidence and were correct, while plates <100px
+   read at 0.38-0.65 and were garbage. Running OCR below the gate does not just
+   waste time, it actively pollutes the vote with confident-looking nonsense.
 
 2. PER-TRACK VOTING. A single frame is unreliable; a track is not. The same
-   vehicle in ahmedabad.mp4 produced GJ21W388, GJ21W3884, 6J21W388, GJ21WJB6
-   and GJ21VJBB across five frames. Accumulating reads per track ID and taking
-   a confidence-weighted vote recovers the right answer from noisy parts.
+   vehicle produced several one-character variations and truncations across
+   five frames. Accumulating reads per track ID and taking a confidence-weighted
+   vote recovers a stable answer from noisy parts.
 
 3. FORMAT VALIDATION AND REPAIR. Indian plates have a rigid structure, so most
    OCR errors are provably impossible and the confusable pairs (0/O, 1/I, 6/G,
-   8/B, 5/S) can be resolved by position. This is what separates 6J21W388 from
-   GJ21W388 without any extra model.
+   8/B, 5/S) can be resolved by position without another model.
 """
 
 import os
@@ -51,7 +50,7 @@ def enable_onnx_cuda():
     return False
 
 # Indian plate: <2 state letters><1-2 district digits><0-3 series letters><4 digits>
-# e.g. GJ21W3884, MH12AB1234, DL8CAF5030
+# Synthetic format examples: ZZ00A1234, YY01AB5678, XX9ABC0001
 INDIAN_PLATE_RE = re.compile(r"^[A-Z]{2}[0-9]{1,2}[A-Z]{0,3}[0-9]{4}$")
 
 # OCR confusions, by which direction the fix runs.
@@ -156,8 +155,8 @@ class PlateVote:
 
         The bonus is deliberately a bonus and not an absolute preference. A hard
         "any valid read beats any invalid one" rule lets a single mis-repaired
-        read win outright: GJ21AA809 is a truncated read that repairs to the
-        valid-looking GJ21A4809 with one edit, and reporting that as a plate
+        read win outright: synthetic `ZZ00AA123` is a truncated read that
+        repairs to the valid-looking `ZZ00A4123` with one edit, and reporting it
         would be inventing a vehicle. Weighting instead means a wrong repair has
         to actually out-vote the alternatives.
         """
@@ -183,9 +182,10 @@ class PlateVote:
         """Consensus corroborated by an UNREPAIRED, format-valid read.
 
         Requiring zero edits is the important part. Verified against ground
-        truth on ahmedabad.mp4: a car whose real plate is GJ21AA8093 was read as
-        GJ21AA809 (the OCR truncated the last digit) and then "repaired" into
-        the valid-looking GJ21A4809 by flipping A->4. It collected five votes,
+        truth on an approved representative sample: a synthetic ground-truth
+        label `ZZ00AA1234` was read as `ZZ00AA123` (the OCR truncated the last
+        digit) and then "repaired" into `ZZ00A4123` by flipping A->4. It
+        collected five votes,
         because the truncation is systematic - the same crop geometry produces
         the same wrong read every frame - so corroboration alone cannot detect
         it. Only an exact, unforced format match should ever be reported as a

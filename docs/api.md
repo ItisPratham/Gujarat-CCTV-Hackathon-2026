@@ -1,12 +1,12 @@
 # API and Event Contracts
 
-Status: Draft for checkpoint C1
+Status: Current unversioned surface documented; target `/api/v1` contract remains draft
 
-This document defines provider-neutral contracts so people and agents can work independently without inventing incompatible schemas. Exact framework syntax will be generated after the stack decision.
+This document records the implemented unversioned surface and the provider-neutral target contract. The stack is fixed by ADR 0002, but the target versioned contract has not been implemented or frozen.
 
 ## Implemented Model 1 API (current)
 
-The sections below describe the target contract for the full system (ANPR, watchlists, alerts, journeys), which is not yet built. The Model 1 registry and onboarding pipeline described in [docs/model1-build-spec.md](model1-build-spec.md) is implemented in `backend/` and exposes a narrower, already-working surface at base path `/api` (not yet versioned):
+The unversioned implementation below includes Model 1 registry/onboarding/reporting plus a partial Model 2 observation, watchlist, alert, analytics, and journey slice. It is not the same as the target `/api/v1` contract later in this file, and neither surface is complete against the requirement ledger.
 
 ```
 GET  /api/cameras                 list + filter (department, anpr_viable, is_live)
@@ -44,7 +44,9 @@ GET  /api/analytics/snapshot/:camera_id    latest annotated frame, boxes drawn (
 GET  /api/hls/:camera_id/:viewer/:filename same-origin HLS relay for browser playback -- see note below
 ```
 
-This surface has no authentication yet (out of scope for this build, see spec §8) and diverges from the target contract's resource names and `/api/v1` base path; the target contract remains the design intent for later stages. A live, browsable OpenAPI spec is served by FastAPI at `/docs` and `/openapi.json` while `backend/` is running -- see `backend/README.md` for how to run it.
+This surface has no authentication yet and diverges from the target contract's resource names, error shape, pagination, and `/api/v1` base path. Authentication/RBAC and audit are mandatory gaps, not out-of-scope work. A live OpenAPI document is served at `/docs` and `/openapi.json` while the backend is running.
+
+Security gap: the current `CameraOut` schema returns raw RTSP/HLS/WebRTC values. Probe/capture and worker diagnostics were changed to redact endpoints, but this response contract still makes the application unsuitable for hosting outside a trusted local environment until source endpoints are separated from ordinary camera metadata and protected by RBAC.
 
 **Manual onboarding (`POST /api/cameras`).** camera_id and camera_number are assigned server-side, never supplied by the caller: camera_id is `manual-<n>`, guaranteed disjoint from any catalogue-sourced id so a later `POST /api/sync` can never collide with or silently overwrite a manually-registered row (Stage 1's disappeared-camera check also explicitly excludes `manual-*` ids for the same reason). `rtsp_url`/`hls_url`/`webrtc_url` are nullable on this table specifically to allow metadata-only registration -- a camera can be onboarded before its stream is wired up, and Stage 2/3 already skip cameras with no URL safely.
 
@@ -56,7 +58,7 @@ This surface has no authentication yet (out of scope for this build, see spec §
 
 **Detector telemetry (`/api/analytics/telemetry|snapshot`).** Published by the worker itself as files beside its log (`multi-object-tracking/worker_telemetry.py`), read back by the backend. Exists because a worker previously reported only its end product -- a confirmed plate, or a person-count window -- so on a camera surveyed as unable to resolve plates it could run correctly for an hour and emit nothing at all, which is indistinguishable from being broken. `telemetry` carries rolling detection counts and stream health, and reports `stale: true` rather than presenting an old reading from a dead worker as live. `snapshot` is a detector view, explicitly not a synced overlay: the worker holds its own connection to the stream, so its frames are seconds apart from the browser's player by construction.
 
-## Contract rules
+## Target `/api/v1` contract rules
 
 - Base path: `/api/v1`.
 - JSON field names: `snake_case`.
@@ -152,6 +154,8 @@ The following is a redacted, non-authoritative mapping observed in a team catalo
 `reported_fps` is metadata only and must not drive timing.
 
 ### Observation
+
+The plate values below are synthetic contract examples, not observed vehicle identifiers.
 
 ```json
 {

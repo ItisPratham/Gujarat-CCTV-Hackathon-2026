@@ -21,7 +21,7 @@ Read these files in order before starting work:
 1. [PROJECT_STATE.md](PROJECT_STATE.md) - current status, risks, and next decisions.
 2. [docs/requirements.md](docs/requirements.md) - authoritative requirement ledger and traceability matrix.
 3. [docs/approach.md](docs/approach.md) - recommended execution plan for a three-person team.
-4. [docs/architecture.md](docs/architecture.md) - proposed system shape and data flow.
+4. [docs/architecture.md](docs/architecture.md) - accepted Phase 1 system shape and data flow.
 5. [docs/checkpoints.md](docs/checkpoints.md) - dated milestones and exit criteria.
 6. [docs/context-management.md](docs/context-management.md) - cross-machine and cross-LLM collaboration protocol.
 7. [docs/sandbox-access.md](docs/sandbox-access.md) - redacted local sandbox access checks, limits, and safe diagnostic commands.
@@ -29,11 +29,11 @@ Read these files in order before starting work:
 
 ## Current state
 
-Documentation baseline only. No application stack has been accepted or implemented yet. See [PROJECT_STATE.md](PROJECT_STATE.md).
+The Phase 1 application stack is implemented, but the mandatory checkpoints are not complete. The repository contains a FastAPI/PostgreSQL/PostGIS backend, a React operator console, a legacy fallback UI, and separate media/analytics workers. Model 1 registry/onboarding/GIS/reporting basics and a Model 2 observation-to-alert-to-journey slice exist; RBAC/audit, health history, complete GIS layers, registry export, reproducible evidence, and other requirement-ledger gaps remain. See [PROJECT_STATE.md](PROJECT_STATE.md).
 
-## Proposed solution direction
+## Accepted solution direction
 
-For a three-person hackathon team, the recommended starting point is:
+ADR 0001 accepts:
 
 - mandatory Model 1 registry and GIS foundation;
 - Model 2-style direct feed integration for the Phase 1 sandbox;
@@ -41,7 +41,7 @@ For a three-person hackathon team, the recommended starting point is:
 - metadata-first, edge-ready analytics so the scale story does not require centralising every video stream; and
 - a thin vertical slice first: one catalogue-driven stream -> ANPR observation -> watchlist match -> alert -> GIS journey.
 
-This is a proposal, not an official rule. The decision remains open in [ADR 0001](docs/decisions/0001-proposed-integration-shape.md).
+This is a team implementation decision, not an official rule. See [ADR 0001](docs/decisions/0001-proposed-integration-shape.md) and the accepted stack in [ADR 0002](docs/decisions/0002-phase-1-implementation-stack.md).
 
 ## Repository layout
 
@@ -51,6 +51,10 @@ This is a proposal, not an official rule. The decision remains open in [ADR 0001
 |-- AGENTS.md
 |-- PROJECT_STATE.md
 |-- CONTRIBUTING.md
+|-- backend/
+|-- frontend-v2/
+|-- frontend/
+|-- multi-object-tracking/
 |-- docs/
 |   |-- requirements.md
 |   |-- approach.md
@@ -68,7 +72,7 @@ This is a proposal, not an official rule. The decision remains open in [ADR 0001
     `-- ISSUE_TEMPLATE/
 ```
 
-Application directories will be added after the stack decision. Do not invent a directory layout independently in multiple branches.
+`frontend-v2/` is the active operator console. `frontend/` is retained at `/legacy` as a fallback. The backend and analytics worker remain separate processes even though the backend is a modular monolith.
 
 ## Branch and review workflow
 
@@ -99,7 +103,9 @@ A permanent `develop` branch is intentionally not used.
 
 ## Setup and run commands
 
-The Model 1 registry and onboarding pipeline live in `backend/` (FastAPI + PostgreSQL/PostGIS) with a static frontend in `frontend/`, served by the same process. See [backend/README.md](backend/README.md) for full setup, run, and pipeline commands. ANPR, watchlists, alerts, and journeys (the rest of the target contract in `docs/api.md`) are not implemented yet.
+The API and persistence layer live in `backend/`. The active React console lives in `frontend-v2/`; a production build is served by FastAPI when `frontend-v2/dist/` exists. The vanilla `frontend/` remains the fallback. See [backend/README.md](backend/README.md) and [frontend-v2/README.md](frontend-v2/README.md).
+
+The lightweight smoke suite covers registry CRUD, CSV updates, catalogue sync, gap-report exports, watchlists, observations, matching, alerts, and journeys against a running backend. It does not prove the GIS UI, all-camera probe/survey/geocode completion, RBAC/audit, health history, or ML accuracy. Clean-clone and live-feed evidence must be recorded before a checkpoint is marked `Done`.
 
 ## Source priority
 
