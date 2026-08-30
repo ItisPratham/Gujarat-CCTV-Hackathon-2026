@@ -16,9 +16,13 @@ export default function FocusedPlayer({ camera }) {
   const hlsRef = useRef(null);
   const [latency, setLatency] = useState(null);
 
-  useHlsPlayer(hlsProxyUrl(camera), videoRef, (hls) => {
-    hlsRef.current = hls;
-  });
+  const { reconnects, stalled } = useHlsPlayer(
+    camera?.hls_url ? (viewer) => hlsProxyUrl(camera, viewer) : null,
+    videoRef,
+    (hls) => {
+      hlsRef.current = hls;
+    },
+  );
 
   useEffect(() => {
     if (!camera?.hls_url) {
@@ -44,7 +48,13 @@ export default function FocusedPlayer({ camera }) {
     <div className="focused-player">
       {/* eslint-disable-next-line jsx-a11y/media-has-caption */}
       <video ref={videoRef} muted playsInline autoPlay />
-      {latency != null && <div className="live-lag-indicator">live −{latency.toFixed(0)}s</div>}
+      {latency != null && !stalled && <div className="live-lag-indicator">live −{latency.toFixed(0)}s</div>}
+      {stalled && <div className="live-lag-indicator reconnecting">reconnecting…</div>}
+      {/* Reconnects are shown rather than hidden: this gateway expires a
+          session every ~15-35s, so a long-running player genuinely is a
+          series of sessions, and presenting it as one unbroken feed would
+          misrepresent what the operator is watching. */}
+      {reconnects > 0 && <div className="reconnect-count">{reconnects} reconnect{reconnects === 1 ? "" : "s"}</div>}
     </div>
   );
 }

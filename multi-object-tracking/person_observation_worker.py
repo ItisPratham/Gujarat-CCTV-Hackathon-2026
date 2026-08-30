@@ -30,6 +30,7 @@ from ultralytics import YOLO
 import camera_feeds as feeds
 import tracking_common as tc
 from person_tracking import PERSON_CLASS_ID
+from worker_telemetry import TelemetryWriter
 
 
 def parse_args():
@@ -48,6 +49,9 @@ def parse_args():
                         help="Seconds to wait for the stream to open (default: 60)")
     parser.add_argument("--no-reconnect", action="store_true",
                         help="Exit on stream drop instead of reconnecting")
+    parser.add_argument("--telemetry-dir", type=str, default="worker_logs",
+                        help="Where to publish detector status/snapshot files "
+                             "(default: worker_logs)")
     parser.add_argument("--buffer", type=int, default=30,
                         help="Frames to hold before dropping (default: 30)")
     tc.add_common_args(parser)
@@ -115,6 +119,14 @@ def main():
         return
 
     print(f"[PersonWorker] Connected: {reader.width}x{reader.height} @ {reader.fps:.1f} fps")
+
+    # Person detection is a single class, so every box is a "person"; colour
+    # comes from person_tracking's per-track palette instead of a class map.
+    telemetry = TelemetryWriter(
+        args.camera_id, "person", args.telemetry_dir,
+        class_names={PERSON_CLASS_ID: "person"},
+        class_colors={PERSON_CLASS_ID: (0, 220, 255)},
+    )
 
     timing = tc.Timing()
     stall_since = None
@@ -188,7 +200,7 @@ def main():
                     quantize=quantize, imgsz=args.imgsz, verbose=False,
                 )
             result = results[0]
-            _boxes, track_ids, _class_ids, _confs = tc.unpack_tracks(result)
+            boxes, track_ids, class_ids, confs = tc.unpack_tracks(result)
 
             if window_start_seen_at is None and reader.last_seen_at is not None:
                 window_start_seen_at = reader.last_seen_at
@@ -199,6 +211,19 @@ def main():
                 flush(reader.last_seen_at)
                 next_flush_at = time.time() + args.window_seconds
 
+            telemetry.update(
+                frame, boxes, track_ids, class_ids, confs,
+                extra={
+                    "fps": round(timing.infer_fps, 1),
+                    "dropped_frames": reader.dropped,
+                    "reconnects": reader.reconnects,
+                    "windows_posted": windows_posted,
+                    "window_unique_tracks": len(window_track_ids),
+                    "window_peak": window_peak,
+                    "time_anchored": reader.last_seen_at is not None,
+                },
+            )
+
             if timing.frames % 100 == 0:
                 print(f"  {timing.frames} frames, {timing.infer_fps:.1f} FPS, "
                       f"{reader.dropped} dropped, {reader.reconnects} reconnects, "
@@ -208,6 +233,7 @@ def main():
     finally:
         flush(reader.last_seen_at)
         reader.stop()
+        telemetry.cleanup()
 
     timing.report("PersonWorker")
     print(f"  Windows posted: {windows_posted}")

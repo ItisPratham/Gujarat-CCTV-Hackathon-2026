@@ -83,7 +83,10 @@ def check(name):
             except Exception as exc:  # noqa: BLE001 - a test crashing is a failure, not a crash
                 ok, detail = False, f"raised {type(exc).__name__}: {exc}"
             RESULTS.append((name, ok, detail))
-            status = "PASS" if ok else "FAIL"
+            # ok is None for a check that could not run for a reason that
+            # isn't a defect (an upstream outage) -- reported, but not a
+            # failure, so a red run always means something we can fix.
+            status = "SKIP" if ok is None else ("PASS" if ok else "FAIL")
             print(f"  [{status}] {name} - {detail}")
             return ok
         runner.__name__ = fn.__name__
@@ -199,6 +202,11 @@ def test_bulk_import(ctx):
 def test_sync(ctx):
     before = ctx.client.get("/api/cameras").json()
     r = ctx.client.post("/api/sync")
+    if r.status_code == 502:
+        # The sandbox catalogue is down. That is a real condition to report,
+        # but it is not a defect in this codebase -- failing the run for it
+        # would train us to ignore a red smoke test during every outage.
+        return None, "SKIPPED: sandbox catalogue API unavailable (upstream 502)"
     if r.status_code != 200:
         return False, f"HTTP {r.status_code}"
     result = r.json()
@@ -507,8 +515,12 @@ def main():
 
         print(f"\n{'=' * 60}")
         passed = sum(1 for _, ok, _ in RESULTS if ok)
-        failed = [n for n, ok, _ in RESULTS if not ok]
-        print(f"{passed}/{len(RESULTS)} passed")
+        skipped = [n for n, ok, _ in RESULTS if ok is None]
+        failed = [n for n, ok, _ in RESULTS if ok is not None and not ok]
+        print(f"{passed}/{len(RESULTS) - len(skipped)} passed"
+              + (f" ({len(skipped)} skipped)" if skipped else ""))
+        if skipped:
+            print("SKIPPED: " + ", ".join(skipped))
         if failed:
             print("FAILED: " + ", ".join(failed))
         print(f"{'=' * 60}")

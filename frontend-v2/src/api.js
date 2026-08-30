@@ -26,6 +26,10 @@ export async function api(path, opts = {}) {
 // `camera.hls_url` directly from here. The backend's /hls proxy (see
 // app/routers/hls_proxy.py) relays the same playlist/segments same-origin,
 // sidestepping the browser's CORS check entirely.
-export function hlsProxyUrl(camera) {
-  return camera?.hls_url ? `${API}/hls/${camera.camera_id}/index.m3u8` : null;
+// `viewer` is an opaque per-player token. It scopes the backend's upstream
+// connection so two players never share one gateway session (they would
+// fight over its playback position), and changing it is how a stalled
+// player asks for a genuinely fresh session on reconnect.
+export function hlsProxyUrl(camera, viewer = "default") {
+  return camera?.hls_url ? `${API}/hls/${camera.camera_id}/${viewer}/index.m3u8` : null;
 }

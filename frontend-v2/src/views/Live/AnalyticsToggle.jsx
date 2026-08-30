@@ -4,8 +4,12 @@ import { api } from "../../api.js";
 import { useToast } from "../../components/Toast.jsx";
 import { usePolling } from "../../hooks/usePolling.js";
 
-function StatusDot({ running }) {
-  return <span className={`status-dot ${running ? "status-dot-running" : "status-dot-stopped"}`} />;
+function StatusDot({ state }) {
+  const cls =
+    state === "running" ? "status-dot-running"
+      : state === "queued" ? "status-dot-queued"
+        : "status-dot-stopped";
+  return <span className={`status-dot ${cls}`} />;
 }
 
 /**
@@ -73,8 +77,18 @@ export default function AnalyticsToggle({ camera, onCameraUpdated }) {
   return (
     <div className="analytics-toggle">
       <div className="analytics-row">
-        <StatusDot running={!!vehicleStatus?.running} />
-        <span>ANPR</span>
+        <StatusDot state={vehicleStatus?.state} />
+        <span>
+          ANPR
+          {/* "Enabled but waiting for a free worker slot" and "not running"
+              used to render identically, which made a queued camera look
+              broken. The supervisor reports queue position for exactly this. */}
+          {vehicleStatus?.state === "queued" && (
+            <em className="analytics-note" title="Enabled, waiting for a worker slot to free up">
+              {" "}queued #{vehicleStatus.queue_position}
+            </em>
+          )}
+        </span>
         <label className="switch">
           <input
             type="checkbox"
@@ -85,7 +99,7 @@ export default function AnalyticsToggle({ camera, onCameraUpdated }) {
         </label>
       </div>
       <div className="analytics-row">
-        <StatusDot running={!!personStatus?.running} />
+        <StatusDot state={personStatus?.state} />
         <span>Person</span>
         <button className="link-btn" disabled={busy === "person"} onClick={() => togglePerson(!personStatus?.running)}>
           {personStatus?.running ? "Stop" : "Start"}

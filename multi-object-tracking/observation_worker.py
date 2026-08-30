@@ -34,7 +34,8 @@ from ultralytics import YOLO
 import camera_feeds as feeds
 import plates as plates_mod
 import tracking_common as tc
-from car_tracking import VEHICLE_CLASSES
+from car_tracking import VEHICLE_CLASSES, VEHICLE_COLORS
+from worker_telemetry import TelemetryWriter
 
 
 def parse_args():
@@ -53,6 +54,9 @@ def parse_args():
                         help="Exit on stream drop instead of reconnecting")
     parser.add_argument("--buffer", type=int, default=30,
                         help="Frames to hold before dropping (default: 30)")
+    parser.add_argument("--telemetry-dir", type=str, default="worker_logs",
+                        help="Where to publish detector status/snapshot files "
+                             "(default: worker_logs)")
     plates_mod.add_plate_args(parser)
     tc.add_common_args(parser)
     args = parser.parse_args()
@@ -142,6 +146,11 @@ def main():
     plate_reader = plates_mod.build_reader(args, device, "Worker")
     reported_tracks = set()  # track_ids already POSTed, so a track reports once
 
+    telemetry = TelemetryWriter(
+        args.camera_id, "vehicle", args.telemetry_dir,
+        class_names=VEHICLE_CLASSES, class_colors=VEHICLE_COLORS,
+    )
+
     timing = tc.Timing()
     stall_since = None
     deadline = time.time() + args.duration if args.duration > 0 else None
@@ -184,9 +193,36 @@ def main():
                     quantize=quantize, imgsz=args.imgsz, verbose=False,
                 )
             result = results[0]
-            boxes, track_ids, class_ids, _confs = tc.unpack_tracks(result)
+            boxes, track_ids, class_ids, confs = tc.unpack_tracks(result)
 
             plate_reader.read_vehicles(frame, boxes, track_ids, timing.frames, args.plate_every)
+
+            # Show whatever the plate reader currently believes, marked by
+            # status: a confirmed read is a settled fact, a tentative one is
+            # explicitly suffixed "?" so the detector view can never make an
+            # uncorroborated OCR guess look like an identification.
+            plate_labels = {}
+            for track_id in track_ids:
+                text, _score, _votes = plate_reader.confirmed(track_id)
+                if text is not None:
+                    plate_labels[track_id] = text
+                    continue
+                tentative, _tscore, _tvotes = plate_reader.consensus(track_id)
+                if tentative:
+                    plate_labels[track_id] = f"{tentative}?"
+
+            telemetry.update(
+                frame, boxes, track_ids, class_ids, confs,
+                sublabels=plate_labels,
+                extra={
+                    "fps": round(timing.infer_fps, 1),
+                    "dropped_frames": reader.dropped,
+                    "reconnects": reader.reconnects,
+                    "plates_reported": len(reported_tracks),
+                    "alerts_raised": accepted_alerts,
+                    "time_anchored": seen_at is not None,
+                },
+            )
 
             for track_id, cls_id in zip(track_ids, class_ids):
                 if track_id in reported_tracks:
@@ -226,6 +262,9 @@ def main():
         print("\n[Worker] Interrupted.")
     finally:
         reader.stop()
+        # A snapshot left behind by a dead worker would show a stopped
+        # detector as if it were still watching.
+        telemetry.cleanup()
 
     timing.report("Worker")
     print(f"  Plates reported: {len(reported_tracks)}")

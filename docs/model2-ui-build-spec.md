@@ -74,12 +74,71 @@ that window can't spare. `frontend-v2/src/api.js`'s `hlsProxyUrl()` is the
 only thing that constructs the proxied URL; `CameraTile`/`FocusedPlayer`
 never reference `camera.hls_url` directly for playback.
 
-Known characteristic, not a bug: occasional `502` responses appear in the
-browser console during playback (an upstream LL-HLS part can expire in the
-few hundred ms between the playlist listing it and the proxy fetching it).
-hls.js's own retry/skip logic absorbs these — verified via Playwright that
-the video element still reaches `readyState 4` (`HAVE_ENOUGH_DATA`) with
-`currentTime` advancing normally.
+### Session expiry and reconnection (revised 2026-08-30)
+
+The first version of this proxy shared one upstream client per camera and
+left hls.js in low-latency mode. Both were wrong, found by watching a
+player rather than trusting the initial "readyState 4" check:
+
+- **Playback froze permanently ~15s in** (readyState 4 → 2, `currentTime`
+  stuck). LL-HLS parts here have `PART-TARGET`~0.32s and frequently expired
+  upstream before the relay could fetch them — those were the `502`s an
+  earlier version of this document wrote off as harmless. Fixed by turning
+  `lowLatencyMode` off: full ~10s segments survive the extra hop, at the
+  cost of latency against footage that is recorded and looped anyway.
+- **It still froze, ~40s in.** Measured against the *raw* gateway with a
+  single consumer and no proxy, across nine cameras: the gateway serves a
+  structurally valid but **empty** media playlist once a session expires,
+  which is not an error hls.js can catch, so playback simply stops. The
+  Python workers already survived this by reconnecting (their logs show
+  dozens of reconnects per run); the browser had no equivalent.
+
+So the proxy became viewer-scoped (`/api/hls/{camera}/{viewer}/{file}`,
+token in the path so relative HLS URLs inherit it) and `useHlsPlayer` grew
+a stall watchdog that rebuilds against a fresh session with 2s→30s backoff,
+mirroring what the workers do. The proxy turns an empty playlist into a
+`503` specifically so the client can distinguish it. Reconnect count and a
+"reconnecting…" state are shown in the UI rather than hidden — with this
+gateway a long-running player genuinely is a series of sessions, and
+presenting it as one unbroken feed would misrepresent it.
+
+**Not yet verified end-to-end.** The sandbox gateway went fully down
+(every camera and the ingest API returning 502) before the reconnect path
+could be observed recovering a real stall. The stall itself, the empty-
+playlist behaviour, and the backoff logic were each verified; the
+recovery-after-stall path was not.
+
+## Detector view
+
+`views/Live/DetectorView.jsx` + `/api/analytics/telemetry|snapshot`.
+
+The workers run a full YOLO track on every frame but originally reported
+only their end product — a confirmed plate, or a person-count window. On
+the many sandbox cameras surveyed as unable to resolve a plate, that meant
+a healthy worker could run for an hour and show nothing, indistinguishable
+from a broken one. Detection was happening the whole time with nowhere to
+appear.
+
+The right panel now shows the worker's own annotated frames (boxes, track
+ids, and the plate reader's current belief — confirmed plates plain,
+uncorroborated ones suffixed `?`) plus rolling counts. It is labelled a
+detector view, not an overlay, because the worker holds its own connection
+to the stream and its frames are seconds apart from the browser's player.
+
+When a camera is tracking vehicles but reporting no plates, the panel says
+so explicitly and points at the ANPR-viability survey, so "no plates here"
+reads as the expected result on an unviable camera rather than a failure.
+
+## Supervisor reconciliation
+
+The auto-start supervisor originally only ever *started* workers, which hid
+two failures: turning ANPR off left the worker running forever holding a
+slot, and an ANPR-viable camera enabled later could never start because
+already-running non-viable cameras held every slot (the viability ordering
+applied only at cold start). It now reconciles both directions against
+`analytics_enabled` each tick, and the UI distinguishes "queued behind the
+concurrency cap" from "not running" — previously both rendered as an
+identical grey dot.
 
 ## Out of scope (deliberately)
 

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 
 import { api } from "../../api.js";
@@ -7,6 +7,7 @@ import { useCameras } from "../../context/CamerasContext.jsx";
 import { DEPARTMENTS } from "../Registry/constants.js";
 import AnalyticsToggle from "./AnalyticsToggle.jsx";
 import CameraTile from "./CameraTile.jsx";
+import DetectorView from "./DetectorView.jsx";
 import FocusedPlayer from "./FocusedPlayer.jsx";
 
 // GOV-ING-012: every connected client is a separate stream copy on the
@@ -22,6 +23,7 @@ export default function LiveView() {
   const [focusedId, setFocusedId] = useState(null);
   const [visibleIds, setVisibleIds] = useState(() => new Set());
   const [recentSightings, setRecentSightings] = useState([]);
+  const [detectorMode, setDetectorMode] = useState("vehicle");
 
   const filtered = useMemo(
     () =>
@@ -51,30 +53,56 @@ export default function LiveView() {
     });
   }, []);
 
-  // Shared cap between the focused player and the strip: the focused camera
-  // always gets a slot; remaining slots go to currently-visible strip tiles,
-  // in list order -- a reasonable approximation of "nearest to the focused
-  // tile" without exact DOM-proximity math, unmounting (not pausing) once a
-  // tile scrolls out of view or the cap is otherwise exhausted.
-  const activeIds = useMemo(() => {
-    const ids = new Set();
-    let budget = CONCURRENCY_CAP;
-    if (focusedId) {
-      ids.add(focusedId);
-      budget -= 1;
-    }
-    for (const c of stripCameras) {
-      if (budget <= 0) break;
-      if (!c.hls_url || !visibleIds.has(c.camera_id)) continue;
-      ids.add(c.camera_id);
-      budget -= 1;
-    }
-    return ids;
+  const [activeIds, setActiveIds] = useState(() => new Set());
+  const stripIdsKey = stripCameras.map((c) => c.camera_id).join(",");
+
+  // Which tiles hold a player is sticky, not recomputed from scratch each
+  // time: a tile that is already playing keeps its slot for as long as it
+  // stays visible, and only loses it when the cap forces an eviction. An
+  // earlier version rebuilt the set purely from current visibility, so
+  // scrolling away and back tore the player down and re-attached hls.js --
+  // several seconds of black re-buffering on a feed that had been fine.
+  useEffect(() => {
+    setActiveIds((prev) => {
+      const next = new Set();
+      let budget = CONCURRENCY_CAP;
+      if (focusedId) {
+        next.add(focusedId);
+        budget -= 1;
+      }
+
+      const streamableVisible = (id) => {
+        const cam = stripCameras.find((c) => c.camera_id === id);
+        return cam && cam.hls_url && visibleIds.has(id);
+      };
+
+      // 1. Incumbents that are still visible keep their slots.
+      for (const id of prev) {
+        if (budget <= 0) break;
+        if (id === focusedId || next.has(id)) continue;
+        if (!streamableVisible(id)) continue;
+        next.add(id);
+        budget -= 1;
+      }
+
+      // 2. Fill anything left over with newly-visible tiles, in list order.
+      for (const c of stripCameras) {
+        if (budget <= 0) break;
+        if (next.has(c.camera_id)) continue;
+        if (!c.hls_url || !visibleIds.has(c.camera_id)) continue;
+        next.add(c.camera_id);
+        budget -= 1;
+      }
+
+      if (prev.size === next.size && [...next].every((id) => prev.has(id))) return prev;
+      return next;
+    });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [stripCameras, focusedId, visibleIds]);
+  }, [visibleIds, focusedId, stripIdsKey]);
 
   const streamable = filtered.filter((c) => c.hls_url);
   const streamingCount = streamable.filter((c) => activeIds.has(c.camera_id)).length;
+  const atCap = streamingCount >= CONCURRENCY_CAP;
 
   useEffect(() => {
     if (!focusedCamera) {
@@ -111,8 +139,21 @@ export default function LiveView() {
           <option value="true">Continuous monitoring on</option>
         </select>
         <div className="spacer" />
-        <span className="hint">
-          {streamingCount} of {streamable.length} streaming
+        {/* Says what this number actually is. As "N of M streaming" it read
+            like a health metric -- as though only N cameras worked -- when
+            it is really this console's own concurrency cap. All M are
+            available; we just refuse to hold more than CONCURRENCY_CAP
+            gateway connections open at once (GOV-ING-012). */}
+        <span
+          className="hint"
+          title={
+            `${streamable.length} camera(s) here have a stream. This console plays at most ` +
+            `${CONCURRENCY_CAP} at once, because each open player is a separate stream copy ` +
+            `on the gateway. Scroll or click a camera to choose which ones play.`
+          }
+        >
+          playing {streamingCount} of {streamable.length} available
+          {atCap && <strong> · at {CONCURRENCY_CAP}-stream limit</strong>}
         </span>
       </div>
 
@@ -146,6 +187,29 @@ export default function LiveView() {
               {focusedCamera.camera_type ?? "unknown type"} · {focusedCamera.transport_ok ?? "no transport"}
             </p>
             <AnalyticsToggle camera={focusedCamera} onCameraUpdated={refresh} />
+
+            <h4>
+              Detector view
+              <span
+                className="hint detector-mode-note"
+                title="The worker holds its own connection to this stream, so these frames are seconds apart from the live player above. Shown as a separate detector view rather than an overlay for that reason."
+              >
+                {" "}(worker's own frames)
+              </span>
+            </h4>
+            <div className="detector-mode-switch">
+              {["vehicle", "person"].map((m) => (
+                <button
+                  key={m}
+                  className={detectorMode === m ? "link-btn active" : "link-btn"}
+                  onClick={() => setDetectorMode(m)}
+                >
+                  {m}
+                </button>
+              ))}
+            </div>
+            <DetectorView cameraId={focusedCamera.camera_id} mode={detectorMode} />
+
             <h4>Recent sightings</h4>
             {recentSightings.length === 0 ? (
               <p className="hint">None yet.</p>

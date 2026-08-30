@@ -39,7 +39,9 @@ POST /api/analytics/counts         periodic aggregate from a non-ANPR worker (pe
 GET  /api/analytics/counts         list posted aggregates (?camera_id=)
 GET  /api/vehicles/:plate/journey  ordered, camera-joined movement history for one plate (empty journey if never seen, not a 404)
 
-GET  /api/hls/:camera_id/:filename  same-origin HLS relay for browser playback -- see note below
+GET  /api/analytics/telemetry/:camera_id   what the detector is seeing now (?mode=vehicle|person)
+GET  /api/analytics/snapshot/:camera_id    latest annotated frame, boxes drawn (?mode=)
+GET  /api/hls/:camera_id/:viewer/:filename same-origin HLS relay for browser playback -- see note below
 ```
 
 This surface has no authentication yet (out of scope for this build, see spec §8) and diverges from the target contract's resource names and `/api/v1` base path; the target contract remains the design intent for later stages. A live, browsable OpenAPI spec is served by FastAPI at `/docs` and `/openapi.json` while `backend/` is running -- see `backend/README.md` for how to run it.
@@ -48,7 +50,11 @@ This surface has no authentication yet (out of scope for this build, see spec §
 
 **Model 2 vertical slice (`sightings`/`watchlist`/`alerts`/`analytics`).** See `docs/model2-build-spec.md` for the full design: why `seen_at` is anchored to the HLS playlist's `EXT-X-PROGRAM-DATE-TIME` rather than wall-clock-at-processing, the `epoch_id` discontinuity counter, why a sighting is only reported once a track's plate is `confirmed` (not per accepted OCR read), and the alert dedup window. `POST /api/sightings` is meant to be called by `multi-object-tracking/observation_worker.py`, not by browser clients.
 
-**HLS proxy (`GET /api/hls/:camera_id/:filename`).** Relays a camera's m3u8 playlists and segments through the backend for browser playback (`frontend-v2` Live view). Exists because the sandbox gateway's edge sends a duplicated `Access-Control-Allow-Origin` header that every CORS-enforcing browser rejects outright -- confirmed with `curl -v` against the raw stream URL, not a proxy artifact. Routing through this same-origin endpoint means the browser never evaluates that header. See `backend/app/routers/hls_proxy.py` and `docs/model2-ui-build-spec.md`.
+**HLS proxy (`GET /api/hls/:camera_id/:viewer/:filename`).** Relays a camera's m3u8 playlists and segments through the backend for browser playback (`frontend-v2` Live view). Exists because the sandbox gateway's edge sends a duplicated `Access-Control-Allow-Origin` header that every CORS-enforcing browser rejects outright -- confirmed with `curl -v` against the raw stream URL, not a proxy artifact. Routing through this same-origin endpoint means the browser never evaluates that header.
+
+`:viewer` is an opaque per-player token, in the path rather than the query so HLS's relative child-playlist and segment URLs inherit it automatically. It scopes the backend's upstream connection: the gateway tracks a live playback position per session, so two players sharing one session fight over it, and changing the token is how a stalled player obtains a genuinely fresh session. Idle upstream clients are closed after 120s so a closed player stops consuming a stream copy (GOV-ING-012). An empty upstream playlist -- how this gateway signals an expired session -- is returned as `503` rather than passed through as a structurally-valid-but-empty playlist, so the client can tell "reconnect" apart from "fetched fine". See `backend/app/routers/hls_proxy.py` and `docs/model2-ui-build-spec.md`.
+
+**Detector telemetry (`/api/analytics/telemetry|snapshot`).** Published by the worker itself as files beside its log (`multi-object-tracking/worker_telemetry.py`), read back by the backend. Exists because a worker previously reported only its end product -- a confirmed plate, or a person-count window -- so on a camera surveyed as unable to resolve plates it could run correctly for an hour and emit nothing at all, which is indistinguishable from being broken. `telemetry` carries rolling detection counts and stream health, and reports `stale: true` rather than presenting an old reading from a dead worker as live. `snapshot` is a detector view, explicitly not a synced overlay: the worker holds its own connection to the stream, so its frames are seconds apart from the browser's player by construction.
 
 ## Contract rules
 

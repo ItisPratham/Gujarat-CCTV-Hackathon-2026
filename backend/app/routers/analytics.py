@@ -28,11 +28,13 @@ import json
 import logging
 import os
 import subprocess
+import time
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException
+from fastapi.responses import Response
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -58,7 +60,49 @@ _WORKER_SCRIPTS = {
     "person": _WORKER_DIR / "person_observation_worker.py",
 }
 
-SUPERVISOR_INTERVAL_SECONDS = 60.0
+# A toggle in the UI should visibly do something well within an operator's
+# attention span. 60s made an enabled camera look broken for a full minute.
+SUPERVISOR_INTERVAL_SECONDS = 10.0
+
+# Ordered camera_ids the supervisor wants running in "vehicle" mode, refreshed
+# every tick. Anything in here that isn't in `_workers` is queued behind the
+# concurrency cap -- which the UI must be able to show, because "waiting for a
+# free slot" and "broken" look identical otherwise.
+_desired_vehicle: list[str] = []
+
+# Restart backoff per (camera_id, mode). A worker that dies almost as soon as
+# it starts -- which is what happens during a gateway outage, when it can't
+# even resolve its source -- must not be respawned on every tick. At a 10s
+# tick across several cameras that is a spin loop hammering an already
+# struggling gateway, exactly what GOV-ING-006's backoff and GOV-ING-012's
+# "pace load" exist to prevent.
+_RESTART_BACKOFF_BASE = 10.0
+_RESTART_BACKOFF_MAX = 300.0
+# A worker that ran at least this long is treated as a healthy run that
+# ended, not a failure to launch, so its backoff resets.
+_HEALTHY_RUN_SECONDS = 60.0
+
+_failures: dict[tuple[str, str], int] = {}
+_retry_after: dict[tuple[str, str], float] = {}
+
+
+def _note_worker_exit(key: tuple[str, str], ran_for: float) -> None:
+    if ran_for >= _HEALTHY_RUN_SECONDS:
+        _failures.pop(key, None)
+        _retry_after.pop(key, None)
+        return
+    n = _failures.get(key, 0) + 1
+    _failures[key] = n
+    delay = min(_RESTART_BACKOFF_BASE * (2 ** (n - 1)), _RESTART_BACKOFF_MAX)
+    _retry_after[key] = time.time() + delay
+    logger.warning(
+        "Worker %s/%s exited after %.1fs (failure #%d); not retrying for %.0fs",
+        key[0], key[1], ran_for, n, delay,
+    )
+
+
+def _may_start(key: tuple[str, str]) -> bool:
+    return time.time() >= _retry_after.get(key, 0.0)
 
 
 @dataclass
@@ -76,9 +120,13 @@ _workers: dict[tuple[str, str], _WorkerHandle] = {}
 
 def _reap_finished() -> None:
     """Drop entries for processes that have already exited on their own
-    (stream ended, crashed, etc.) so status/start see live state."""
+    (stream ended, crashed, etc.) so status/start see live state, and record
+    how long each ran so the supervisor can back off on repeated fast
+    failures rather than respawning them every tick."""
     for key in [k for k, h in _workers.items() if h.proc.poll() is not None]:
-        del _workers[key]
+        handle = _workers.pop(key)
+        ran_for = (datetime.now(timezone.utc) - handle.started_at).total_seconds()
+        _note_worker_exit(key, ran_for)
 
 
 def _handle_status(handle: _WorkerHandle) -> dict:
@@ -90,6 +138,8 @@ def _handle_status(handle: _WorkerHandle) -> dict:
         "model": handle.model,
         "started_at": handle.started_at,
         "running": exit_code is None,
+        "state": "running" if exit_code is None else "exited",
+        "queue_position": None,
         "exit_code": exit_code,
         "log_path": str(handle.log_path),
     }
@@ -201,6 +251,11 @@ async def start_analytics(
     model: str = "yolo11n.pt",
     session: AsyncSession = Depends(get_session),
 ):
+    # An explicit operator action overrides any supervisor backoff -- if
+    # someone presses Start, they get an attempt and a real error, not a
+    # silent no-op because an automatic retry timer hasn't elapsed.
+    _failures.pop((camera_id, mode), None)
+    _retry_after.pop((camera_id, mode), None)
     try:
         return await _start_worker(camera_id, mode, model, session)
     except ValueError as exc:
@@ -215,12 +270,12 @@ async def start_analytics(
         raise HTTPException(status_code=429, detail=str(exc))
 
 
-@router.post("/analytics/stop")
-async def stop_analytics(camera_id: str, mode: str = "vehicle"):
-    key = (camera_id, mode)
+def _stop_worker(key: tuple[str, str]) -> dict | None:
+    """Terminate one worker and drop it from the registry. Returns its final
+    status, or None if it wasn't running."""
     handle = _workers.get(key)
     if handle is None:
-        raise HTTPException(status_code=404, detail=f"No {mode} analytics worker running for camera {camera_id!r}")
+        return None
 
     handle.proc.terminate()
     try:
@@ -235,6 +290,14 @@ async def stop_analytics(camera_id: str, mode: str = "vehicle"):
     return status
 
 
+@router.post("/analytics/stop")
+async def stop_analytics(camera_id: str, mode: str = "vehicle"):
+    status = _stop_worker((camera_id, mode))
+    if status is None:
+        raise HTTPException(status_code=404, detail=f"No {mode} analytics worker running for camera {camera_id!r}")
+    return status
+
+
 @router.get("/analytics/status")
 async def analytics_status():
     _reap_finished()
@@ -243,10 +306,98 @@ async def analytics_status():
 
 @router.get("/analytics/status/{camera_id}")
 async def analytics_status_one(camera_id: str):
-    """All modes currently running for this camera (0, 1, or both)."""
+    """Every mode this camera currently has state for.
+
+    Includes a synthetic `state: "queued"` entry when the operator has
+    enabled ANPR but the concurrency cap hasn't freed a slot yet. Without
+    it a queued camera is indistinguishable from a broken one in the UI --
+    both would just show "not running".
+    """
     _reap_finished()
-    matches = [h for (cid, _mode), h in _workers.items() if cid == camera_id]
-    return [_handle_status(h) for h in matches]
+    out = [_handle_status(h) for (cid, _mode), h in _workers.items() if cid == camera_id]
+
+    if camera_id in _desired_vehicle and (camera_id, "vehicle") not in _workers:
+        ahead = [
+            cid for cid in _desired_vehicle
+            if (cid, "vehicle") not in _workers and _desired_vehicle.index(cid) < _desired_vehicle.index(camera_id)
+        ]
+        out.append({
+            "camera_id": camera_id,
+            "mode": "vehicle",
+            "pid": None,
+            "model": None,
+            "started_at": None,
+            "running": False,
+            "state": "queued",
+            "queue_position": len(ahead) + 1,
+            "exit_code": None,
+            "log_path": None,
+        })
+    return out
+
+
+def _telemetry_paths(camera_id: str, mode: str) -> tuple[Path, Path]:
+    stem = f"camera-{camera_id}-{mode}"
+    return _LOG_DIR / f"{stem}.status.json", _LOG_DIR / f"{stem}.jpg"
+
+
+@router.get("/analytics/telemetry/{camera_id}")
+async def analytics_telemetry(camera_id: str, mode: str = "vehicle"):
+    """What this camera's detector is seeing right now.
+
+    Published by the worker itself (multi-object-tracking/worker_telemetry.py)
+    as a file next to its log, then read back here. Exists because a worker
+    on a camera that cannot resolve plates -- most of the sandbox at night --
+    otherwise emits nothing at all for its whole run, which looks identical
+    to a worker that is broken.
+
+    `stale` is the honest bit: the file lingers for a moment after a worker
+    dies, so an old status is reported as stale rather than presented as a
+    live reading.
+    """
+    if mode not in _MODES:
+        raise HTTPException(status_code=422, detail=f"mode must be one of {_MODES}")
+
+    status_path, _ = _telemetry_paths(camera_id, mode)
+    if not status_path.exists():
+        raise HTTPException(status_code=404, detail=f"No {mode} telemetry for camera {camera_id!r}")
+
+    try:
+        payload = json.loads(status_path.read_text())
+    except (json.JSONDecodeError, OSError) as exc:
+        raise HTTPException(status_code=503, detail=f"Telemetry unreadable: {exc}")
+
+    age = time.time() - payload.get("updated_at", 0)
+    payload["age_seconds"] = round(age, 1)
+    payload["stale"] = age > 15
+    return payload
+
+
+@router.get("/analytics/snapshot/{camera_id}")
+async def analytics_snapshot(camera_id: str, mode: str = "vehicle"):
+    """Latest annotated frame from the detector: boxes, track ids, and the
+    plate reader's current belief per track (confirmed plates plain,
+    uncorroborated ones suffixed "?").
+
+    This is a detector view, not evidence and not a synced overlay on the
+    live player -- the worker and the browser hold independent connections
+    to the same stream, so their frames are seconds apart by construction.
+    Labelled as such in the UI.
+    """
+    if mode not in _MODES:
+        raise HTTPException(status_code=422, detail=f"mode must be one of {_MODES}")
+
+    _, snapshot_path = _telemetry_paths(camera_id, mode)
+    if not snapshot_path.exists():
+        raise HTTPException(status_code=404, detail=f"No {mode} snapshot for camera {camera_id!r}")
+
+    return Response(
+        content=snapshot_path.read_bytes(),
+        media_type="image/jpeg",
+        # The file is replaced in place every couple of seconds; without this
+        # the browser would keep showing the first frame it ever fetched.
+        headers={"Cache-Control": "no-store"},
+    )
 
 
 @router.post("/analytics/counts", response_model=AnalyticsCountOut, status_code=201)
@@ -289,26 +440,59 @@ async def list_analytics_counts(camera_id: str | None = None, limit: int = 200, 
 # --------------------------------------------------------------------------
 
 async def supervisor_tick() -> None:
-    """Start a "vehicle" (ANPR) worker for every analytics_enabled camera
-    that doesn't already have one, up to the concurrency cap, ANPR-viable
-    cameras first. Never touches "person" mode -- that stays manual, it's
-    bonus (GOV-FUN-013), not the continuous-monitoring requirement this
-    exists to satisfy.
+    """Reconcile running "vehicle" (ANPR) workers against what the operator
+    asked for via `cameras.analytics_enabled`.
+
+    This is a full reconcile, not start-only. An earlier version only ever
+    started workers, which produced two silent failures: turning ANPR *off*
+    left the worker running forever (holding a slot it no longer deserved),
+    and an ANPR-viable camera enabled later could never start because
+    already-running non-viable cameras held every slot -- the priority
+    ordering only applied at cold start, so it starved. Deciding the desired
+    set first and then reconciling both directions fixes both.
+
+    "person" mode is never touched here: it stays manual (bonus analytics,
+    GOV-FUN-013) rather than being part of the continuous-ANPR requirement
+    this exists to satisfy. It does consume the shared concurrency cap
+    though, so the vehicle budget is whatever person workers leave behind.
     """
+    global _desired_vehicle
+
     _reap_finished()
     settings = get_settings()
+
     async with async_session() as session:
         stmt = (
             select(Camera)
             .where(Camera.analytics_enabled.is_(True))
+            # Cameras that can actually read a plate come first -- a slot
+            # spent on a camera surveyed as unreadable is a slot an
+            # ANPR-viable camera isn't using.
             .order_by(Camera.anpr_viable.desc().nullslast(), Camera.camera_number)
         )
-        cameras = (await session.execute(stmt)).scalars().all()
+        enabled = (await session.execute(stmt)).scalars().all()
+        _desired_vehicle = [c.camera_id for c in enabled]
 
-        for camera in cameras:
-            if len(_workers) >= settings.max_concurrent_analytics_workers:
-                break
+        person_count = sum(1 for (_cid, mode) in _workers if mode == "person")
+        budget = max(0, settings.max_concurrent_analytics_workers - person_count)
+        should_run = {c.camera_id for c in enabled[:budget]}
+
+        # 1. Stop vehicle workers that are no longer wanted -- either the
+        #    operator turned the camera off, or a higher-priority camera
+        #    displaced it. Frees the slot before we try to fill it.
+        for camera_id, mode in [k for k in _workers if k[1] == "vehicle"]:
+            if camera_id not in should_run:
+                _stop_worker((camera_id, "vehicle"))
+                logger.info("Stopped ANPR analytics for camera %s (no longer scheduled)", camera_id)
+
+        # 2. Start what's wanted and isn't running, unless it's still inside
+        #    its restart backoff from a recent failed launch.
+        for camera in enabled:
+            if camera.camera_id not in should_run:
+                continue
             if (camera.camera_id, "vehicle") in _workers:
+                continue
+            if not _may_start((camera.camera_id, "vehicle")):
                 continue
             try:
                 await _start_worker(camera.camera_id, "vehicle", "yolo11n.pt", session)

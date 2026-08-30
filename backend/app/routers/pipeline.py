@@ -1,5 +1,6 @@
 import os
 
+import httpx
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import FileResponse
 from sqlalchemy import select
@@ -19,7 +20,17 @@ router = APIRouter()
 
 @router.post("/sync", response_model=SyncResult)
 async def sync_catalogue(session: AsyncSession = Depends(get_session)):
-    return await run_catalogue_sync(session)
+    try:
+        return await run_catalogue_sync(session)
+    except httpx.HTTPError as exc:
+        # The sandbox catalogue being down is an upstream dependency
+        # failure, not a fault in this service. Reporting it as our own
+        # opaque 500 sent an operator looking for a bug on our side; 502
+        # with the upstream status says where the problem actually is.
+        raise HTTPException(
+            status_code=502,
+            detail=f"Sandbox catalogue API unavailable: {exc}",
+        ) from exc
 
 
 @router.post("/probe", response_model=ProbeRunResult)

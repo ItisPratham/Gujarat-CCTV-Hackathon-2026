@@ -13,7 +13,7 @@ import { useVisibility } from "../../hooks/useVisibility.js";
  */
 export default function CameraTile({ camera, active, focused, onFocus, onVisibilityChange }) {
   const videoRef = useRef(null);
-  const [visRef, visible] = useVisibility({ threshold: 0.25 });
+  const [visRef, visible] = useVisibility();
 
   useEffect(() => {
     onVisibilityChange(camera.camera_id, visible);
@@ -21,7 +21,10 @@ export default function CameraTile({ camera, active, focused, onFocus, onVisibil
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [visible, camera.camera_id]);
 
-  useHlsPlayer(active ? hlsProxyUrl(camera) : null, videoRef);
+  const { stalled } = useHlsPlayer(
+    active ? (viewer) => hlsProxyUrl(camera, viewer) : null,
+    videoRef,
+  );
 
   if (!camera.hls_url) {
     return (
@@ -42,7 +45,10 @@ export default function CameraTile({ camera, active, focused, onFocus, onVisibil
       onClick={() => onFocus(camera.camera_id)}
     >
       {active ? (
-        <video ref={videoRef} muted playsInline autoPlay />
+        <>
+          <video ref={videoRef} muted playsInline autoPlay />
+          {stalled && <div className="tile-reconnecting">reconnecting…</div>}
+        </>
       ) : (
         <div className="camera-tile-placeholder">{visible ? "waiting for a free slot…" : ""}</div>
       )}

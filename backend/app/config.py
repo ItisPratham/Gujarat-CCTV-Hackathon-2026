@@ -25,7 +25,11 @@ class Settings(BaseSettings):
     # Where this backend can be reached by the observation worker subprocess,
     # for its --report-to flag. Only meaningful on localhost for this build.
     backend_base_url: str = "http://127.0.0.1:8000"
-    max_concurrent_analytics_workers: int = 2
+    # Shared across vehicle+person modes. Each worker is a YOLO inference
+    # loop AND a separate gateway stream copy (GOV-ING-012), so this is
+    # bounded by the demo machine, not by ambition. Override via
+    # MAX_CONCURRENT_ANALYTICS_WORKERS (env or .env) on bigger hardware.
+    max_concurrent_analytics_workers: int = 4
     analytics_open_timeout_seconds: float = 60.0
 
 
