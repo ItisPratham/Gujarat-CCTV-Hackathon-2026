@@ -1,5 +1,7 @@
 # Handoff: DOC-M1-STATUS-STACK
 
+Status: Superseded after integration into `main` in commit `f3108eb`.
+
 - Branch: `docs/module1-status-stack`
 - Base commit: `3a28d3a`
 - Last updated: 2026-08-30
