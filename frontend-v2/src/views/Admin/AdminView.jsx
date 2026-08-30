@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 
 import { api } from "../../api.js";
 import { useToast } from "../../components/Toast.jsx";
@@ -22,7 +22,6 @@ export default function AdminView() {
   const [clearances, setClearances] = useState({});
   const [newDepartment, setNewDepartment] = useState("");
   const [newGrants, setNewGrants] = useState({});
-  const [expandedDepartments, setExpandedDepartments] = useState({});
   const [busy, setBusy] = useState(false);
 
   const load = useCallback(async () => {
@@ -125,10 +124,6 @@ export default function AdminView() {
     }, `Created ${name}`);
   }
 
-  function toggleDepartment(name) {
-    setExpandedDepartments((current) => ({ ...current, [name]: !current[name] }));
-  }
-
   return (
     <section className="view active admin-view">
       <div className="admin-heading">
@@ -183,53 +178,41 @@ export default function AdminView() {
       {superAdmin && (
         <>
           <h3>Departments</h3>
-          <div className="table-scroll"><table className="department-directory">
-            <thead><tr><th>Department</th><th>Admins</th><th>Users</th><th /></tr></thead>
-            <tbody>{departments.map((department) => {
+          <div className="department-list">
+            {departments.map((department) => {
               const members = users.filter((account) => account.home_department === department.name);
               const admins = members.filter((account) => account.role === "department_admin");
               const departmentUsers = members.filter((account) => account.role === "department_user");
-              const expanded = expandedDepartments[department.name];
               return (
-                <Fragment key={department.name}>
-                  <tr>
-                    <td><strong>{department.name}</strong></td>
-                    <td>{admins.length}</td>
-                    <td>{departmentUsers.length}</td>
-                    <td className="row-actions">
-                      <button
-                        className="link-btn"
-                        aria-expanded={Boolean(expanded)}
-                        onClick={() => toggleDepartment(department.name)}
-                      >{expanded ? "Hide" : "View"}</button>
-                    </td>
-                  </tr>
-                  {expanded && (
-                    <tr className="department-members">
-                      <td colSpan="4">
-                        {members.length === 0 ? <span className="hint">No approved members yet.</span> : (
-                          <table className="department-members-table">
-                            <thead><tr><th>Name</th><th>Role</th><th>Home clearance</th><th>Status</th></tr></thead>
-                            <tbody>{members.map((account) => {
-                              const homeGrant = account.grants.find((grant) => grant.is_home);
-                              return (
-                                <tr key={account.id}>
-                                  <td><strong>{account.full_name}</strong><br /><small>{account.email}</small></td>
-                                  <td>{title(account.role)}</td>
-                                  <td>{homeGrant?.clearance ?? "—"}</td>
-                                  <td><span className={`badge ${account.status === "active" ? "badge-ok" : "badge-bad"}`}>{account.status}</span></td>
-                                </tr>
-                              );
-                            })}</tbody>
-                          </table>
-                        )}
-                      </td>
-                    </tr>
+                <details className="department-card" key={department.name}>
+                  <summary>
+                    <strong>{department.name}</strong>
+                    <span className="department-card-counts">
+                      {admins.length} admin{admins.length === 1 ? "" : "s"} · {departmentUsers.length} user{departmentUsers.length === 1 ? "" : "s"}
+                    </span>
+                  </summary>
+                  {members.length === 0 ? (
+                    <p className="hint">No approved members yet.</p>
+                  ) : (
+                    <table className="department-members-table">
+                      <thead><tr><th>Name</th><th>Role</th><th>Home clearance</th><th>Status</th></tr></thead>
+                      <tbody>{members.map((account) => {
+                        const homeGrant = account.grants.find((grant) => grant.is_home);
+                        return (
+                          <tr key={account.id}>
+                            <td><strong>{account.full_name}</strong><br /><small>{account.email}</small></td>
+                            <td>{title(account.role)}</td>
+                            <td>{homeGrant?.clearance ?? "—"}</td>
+                            <td><span className={`badge ${account.status === "active" ? "badge-ok" : "badge-bad"}`}>{account.status}</span></td>
+                          </tr>
+                        );
+                      })}</tbody>
+                    </table>
                   )}
-                </Fragment>
+                </details>
               );
-            })}</tbody>
-          </table></div>
+            })}
+          </div>
         </>
       )}
 

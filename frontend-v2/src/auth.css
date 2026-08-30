@@ -35,7 +35,7 @@
 .admin-heading h2 { margin-bottom: 4px; }
 .admin-view h3 { margin: 26px 0 10px; font-size: 14px; }
 .admin-user-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 12px; }
-.admin-user-card { background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 14px; }
+.admin-user-card { background: var(--surface-1); border: 1px solid var(--border); border-radius: 8px; padding: 14px; box-shadow: var(--depth-1); }
 .admin-user-title { justify-content: space-between; }
 .grant-list { margin: 12px 0; display: grid; gap: 6px; }
 .grant-row span { flex: 1; }
@@ -44,12 +44,33 @@
 .row-actions button + button { margin-left: 10px; }
 .link-btn.danger { color: var(--bad); }
 .table-scroll { overflow-x: auto; }
-.department-directory { min-width: 560px; }
-.department-directory th:last-child, .department-directory td:last-child { width: 64px; text-align: right; }
-.department-members:hover td { background: var(--panel); }
-.department-members > td { padding: 0; background: var(--ink-700); }
+
+/* Department directory: a list of <details> cards, not a table with a
+   toggled second row -- <details> can't validly wrap <tr> elements, and
+   this reads better as a list at a handful-of-departments scale anyway. */
+.department-list { display: grid; gap: 8px; margin-bottom: 20px; }
+.department-card {
+  background: var(--surface-1); border: 1px solid var(--border); border-radius: 8px;
+  padding: 10px 14px; box-shadow: var(--depth-1);
+}
+/* display:flex (for the name/counts split) suppresses a <summary>'s native
+   marker -- markers only render on list-item display -- so the triangle is
+   redrawn by hand instead of lost outright. */
+.department-card summary {
+  display: flex; align-items: center; gap: 10px;
+  cursor: pointer; user-select: none; list-style: none;
+}
+.department-card summary::-webkit-details-marker { display: none; }
+.department-card summary::before {
+  content: "▸"; color: var(--haze-400); font-size: 11px; flex: 0 0 auto;
+  transition: transform 0.12s;
+}
+.department-card[open] summary::before { transform: rotate(90deg); }
+.department-card summary strong { flex: 0 0 auto; }
+.department-card-counts { margin-left: auto; }
+.department-card[open] summary { margin-bottom: 10px; }
+.department-card-counts { color: var(--muted); font-size: 12.5px; font-variant-numeric: tabular-nums; }
 .department-members-table { box-shadow: none; border-radius: 0; background: transparent; }
-.department-members-table th, .department-members-table td { padding-left: 24px; }
 .department-members-table th { background: transparent; }
 
 @media (max-width: 1000px) {
