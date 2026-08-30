@@ -4,6 +4,11 @@ import { api } from "../../api.js";
 import { useAuth } from "../../context/AuthContext.jsx";
 import { usePageTitle } from "../../hooks/usePageTitle.js";
 
+// Mirrors the server's own rule (auth_schemas.py's RegistrationRequestIn:
+// `min_length=10`). One constant so the input's validation and the hint that
+// explains it can't drift apart -- the backend stays the enforcement point.
+const PASSWORD_MIN_LENGTH = 10;
+
 export default function AuthView() {
   const { login } = useAuth();
   const [mode, setMode] = useState("login");
@@ -81,7 +86,8 @@ export default function AuthView() {
             <label>Password</label>
             <div className="password-field">
               <input
-                required type={showPassword ? "text" : "password"} minLength={mode === "register" ? 10 : undefined}
+                required type={showPassword ? "text" : "password"}
+                minLength={mode === "register" ? PASSWORD_MIN_LENGTH : undefined}
                 autoComplete={mode === "login" ? "current-password" : "new-password"}
                 value={form.password} onChange={(e) => set("password", e.target.value)}
               />
@@ -94,7 +100,13 @@ export default function AuthView() {
                 {showPassword ? "Hide" : "Show"}
               </button>
             </div>
-            {mode === "register" && <div className="hint">Minimum 10 characters.</div>}
+            {/* Guidance while the requirement is unmet, gone once it's
+                satisfied -- its absence is the confirmation. Keyed on the
+                value rather than on `mode` alone, which left it on screen
+                nagging about a rule the password already passed. */}
+            {mode === "register" && form.password.length < PASSWORD_MIN_LENGTH && (
+              <div className="hint">Minimum {PASSWORD_MIN_LENGTH} characters.</div>
+            )}
           </div>
           {mode === "register" && (
             <>
