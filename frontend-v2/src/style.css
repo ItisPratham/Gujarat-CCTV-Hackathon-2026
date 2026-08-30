@@ -88,6 +88,7 @@ main { padding: 20px; max-width: 1400px; margin: 0 auto; }
 .toolbar select, .toolbar input[type=file] {
   padding: 6px 10px; border: 1px solid var(--border); border-radius: 6px; background: white; font-size: 13px;
 }
+.stream-limit-control { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: 12px; }
 .toolbar .spacer { flex: 1; }
 button.primary {
   background: var(--accent); color: white; border: none; padding: 7px 14px;

@@ -103,7 +103,7 @@ A permanent `develop` branch is intentionally not used.
 
 ## Setup and run commands
 
-The API and persistence layer live in `backend/`. The active React console lives in `frontend-v2/`; a production build is served by FastAPI when `frontend-v2/dist/` exists. The vanilla `frontend/` remains the fallback. See [backend/README.md](backend/README.md) and [frontend-v2/README.md](frontend-v2/README.md).
+The API and persistence layer live in `backend/`. The active React console lives in `frontend-v2/`; a production build is served by FastAPI when `frontend-v2/dist/` exists. The vanilla `frontend/` remains the fallback. The separate ANPR/person analytics environment is documented in [multi-object-tracking/README.md](multi-object-tracking/README.md). See [backend/README.md](backend/README.md) and [frontend-v2/README.md](frontend-v2/README.md).
 
 The lightweight smoke suite covers registry CRUD, CSV updates, catalogue sync, gap-report exports, watchlists, observations, matching, alerts, and journeys against a running backend. It does not prove the GIS UI, all-camera probe/survey/geocode completion, RBAC/audit, health history, or ML accuracy. Clean-clone and live-feed evidence must be recorded before a checkpoint is marked `Done`.
 

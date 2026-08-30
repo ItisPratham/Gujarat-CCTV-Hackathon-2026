@@ -10,24 +10,17 @@ import CameraTile from "./CameraTile.jsx";
 import DetectorView from "./DetectorView.jsx";
 import FocusedPlayer from "./FocusedPlayer.jsx";
 
-// GOV-ING-012: every connected client is a separate stream copy on the
-// gateway. Raising this to cover all ~30 cameras (confirmed unrelated to
-// the separate, GPU-bound ANPR cap) saturated bandwidth badly in practice,
-// so it's back to 9 for now. The real fix is the 3-column grid + tighter
-// viewport lazy-loading below: with those, few tiles are ever "visible"
-// at once regardless of camera count, so this cap should rarely bind.
-// Revisit raising it once there's a bandwidth-aware throttle (see
-// useHlsPlayer.js) rather than a flat number.
-const CONCURRENCY_CAP = 9;
+// GOV-ING-012: every connected player is a separate stream copy on the
+// gateway. Keep the operator choice bounded; this is a preview budget, not
+// the separate, GPU-bound analytics-worker limit.
+const STREAM_LIMITS = [1, 3, 6, 9];
+const DEFAULT_STREAM_LIMIT = 9;
+const STREAM_LIMIT_STORAGE_KEY = "sentinel-live-stream-limit";
 
-// Strip tiles keep streaming while a camera is focused: the focused player
-// takes one slot and the strip shares the rest. An earlier revision dropped
-// this to zero to free the browser's ~6-connections-per-origin budget, which
-// did make the detector view fast but blanked the whole grid to do it --
-// far too blunt, and not something an operator asked for. The connection
-// contention is real and is solved properly at the transport layer instead
-// (one streamed connection for the detector view, not N polled ones).
-const FOCUSED_STRIP_CAP = CONCURRENCY_CAP - 1;
+function initialStreamLimit() {
+  const stored = Number(window.localStorage.getItem(STREAM_LIMIT_STORAGE_KEY));
+  return STREAM_LIMITS.includes(stored) ? stored : DEFAULT_STREAM_LIMIT;
+}
 
 export default function LiveView() {
   const { cameras, refresh } = useCameras();
@@ -38,6 +31,7 @@ export default function LiveView() {
   const [visibleIds, setVisibleIds] = useState(() => new Set());
   const [recentSightings, setRecentSightings] = useState([]);
   const [detectorMode, setDetectorMode] = useState("vehicle");
+  const [streamLimit, setStreamLimit] = useState(initialStreamLimit);
 
   const filtered = useMemo(
     () =>
@@ -52,6 +46,7 @@ export default function LiveView() {
   );
 
   const focusedCamera = cameras.find((c) => c.camera_id === focusedId) ?? null;
+  const focusedHasStream = Boolean(focusedCamera?.hls_url);
   // "Selecting a tile promotes it and demotes the rest to a strip" -- the
   // focused camera is shown once, large, not duplicated in the strip.
   const stripCameras = filtered.filter((c) => c.camera_id !== focusedId);
@@ -94,6 +89,10 @@ export default function LiveView() {
   const [activeIds, setActiveIds] = useState(() => new Set());
   const stripIdsKey = stripCameras.map((c) => c.camera_id).join(",");
 
+  useEffect(() => {
+    window.localStorage.setItem(STREAM_LIMIT_STORAGE_KEY, String(streamLimit));
+  }, [streamLimit]);
+
   // Which tiles hold a player is sticky, not recomputed from scratch each
   // time: a tile that is already playing keeps its slot for as long as it
   // stays visible, and only loses it when the cap forces an eviction. An
@@ -103,12 +102,12 @@ export default function LiveView() {
   useEffect(() => {
     setActiveIds((prev) => {
       const next = new Set();
-      // Focused: the focused player is the only stream we keep (see
-      // FOCUSED_STRIP_CAP). Unfocused: the grid shares the full budget.
-      let budget = CONCURRENCY_CAP;
-      if (focusedId) {
+      // A focused HLS player consumes one preview slot; a camera with no
+      // stream must not consume the budget just because it is focused.
+      let budget = streamLimit;
+      if (focusedId && focusedHasStream) {
         next.add(focusedId);
-        budget = FOCUSED_STRIP_CAP;
+        budget -= 1;
       }
 
       const streamableVisible = (id) => {
@@ -138,11 +137,11 @@ export default function LiveView() {
       return next;
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [visibleIds, focusedId, stripIdsKey]);
+  }, [visibleIds, focusedId, focusedHasStream, streamLimit, stripIdsKey]);
 
   const streamable = filtered.filter((c) => c.hls_url);
   const streamingCount = streamable.filter((c) => activeIds.has(c.camera_id)).length;
-  const atCap = streamingCount >= CONCURRENCY_CAP;
+  const atCap = streamingCount >= streamLimit;
 
   useEffect(() => {
     if (!focusedCamera) {
@@ -178,22 +177,30 @@ export default function LiveView() {
           <option value="">Any analytics status</option>
           <option value="true">Continuous monitoring on</option>
         </select>
+        <label className="stream-limit-control" title="Maximum browser live-preview connections. Lower this if the sandbox gateway becomes unstable.">
+          Preview limit
+          <select value={streamLimit} onChange={(e) => setStreamLimit(Number(e.target.value))}>
+            {STREAM_LIMITS.map((limit) => (
+              <option key={limit} value={limit}>{limit}</option>
+            ))}
+          </select>
+        </label>
         <div className="spacer" />
         {/* Says what this number actually is. As "N of M streaming" it read
             like a health metric -- as though only N cameras worked -- when
             it is really this console's own concurrency cap. All M are
-            available; we just refuse to hold more than CONCURRENCY_CAP
+            available; we just refuse to hold more than the selected limit
             gateway connections open at once (GOV-ING-012). */}
         <span
           className="hint"
           title={
             `${streamable.length} camera(s) here have a stream. This console plays at most ` +
-            `${CONCURRENCY_CAP} at once, because each open player is a separate stream copy ` +
-            `on the gateway. Scroll or click a camera to choose which ones play.`
+            `${streamLimit} at once, because each open player is a separate stream copy ` +
+            `on the gateway. Lower the Preview limit if the gateway becomes unstable.`
           }
         >
           playing {streamingCount} of {streamable.length} available
-          {atCap && <strong> · at {CONCURRENCY_CAP}-stream limit</strong>}
+          {atCap && <strong> · at {streamLimit}-stream limit</strong>}
         </span>
       </div>
 
@@ -210,7 +217,7 @@ export default function LiveView() {
                 key={c.camera_id}
                 camera={c}
                 active={activeIds.has(c.camera_id)}
-                paused={!!focusedId && FOCUSED_STRIP_CAP === 0}
+                paused={!!focusedId && focusedHasStream && streamLimit === 1}
                 onFocus={changeFocus}
                 onVisibilityChange={handleVisibilityChange}
               />
