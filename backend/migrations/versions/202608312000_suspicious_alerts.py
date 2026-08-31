@@ -1,8 +1,15 @@
 """Polymorphic alerts: allow non-watchlist (suspicious-activity) alerts
 
-Revision ID: 202608311200
-Revises: 202608292336
+Revision ID: 202608312000
+Revises: 202608311900
 Create Date: 2026-08-31
+
+(Renumbered during the webrtc-whep-relay merge: this migration was
+authored against 202608292336, a much earlier point in the chain, and
+its original revision id 202608311200 collided with the already-merged
+202608311200_catalogue_sources.py. Content is unchanged from what
+merged into main; only revision/down_revision moved to make this the
+new single head, chained after 202608311900_sighting_evidence.py.)
 
 Adds an `alert_type` discriminator plus self-contained `label`/`severity`
 columns, and relaxes `sighting_id`/`watchlist_entry_id` to nullable, so a
@@ -17,8 +24,8 @@ import sqlalchemy as sa
 from alembic import op
 
 # revision identifiers, used by Alembic.
-revision = "202608311200"
-down_revision = "202608292336"
+revision = "202608312000"
+down_revision = "202608311900"
 branch_labels = None
 depends_on = None
 

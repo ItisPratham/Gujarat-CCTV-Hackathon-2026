@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 
 import { hlsProxyUrl } from "../../api.js";
 import { useHlsPlayer } from "../../hooks/useHlsPlayer.js";
+import { useWebRtcPlayer } from "../../hooks/useWebRtcPlayer.js";
 
 /**
  * Latency here is inherent to HLS (6-15s, driven by segment duration) and
@@ -10,14 +11,35 @@ import { useHlsPlayer } from "../../hooks/useHlsPlayer.js";
  * edge) is surfaced directly: honest, pre-empts the obvious question, costs
  * nothing. The sandbox serves recorded footage, so nothing here is
  * time-critical.
+ *
+ * Transport selection: WebRTC (a local MediaMTX relay -- see
+ * backend/app/pipeline/webrtc_relay.py) is tried first for a genuine
+ * low-latency preview; a one-shot failure (relay never starts, negotiation
+ * rejected) falls back to the existing HLS path below. The two are never
+ * run at once -- that would open a second gateway connection per
+ * GOV-ING-012 for no benefit once one transport is already working.
  */
 export default function FocusedPlayer({ camera }) {
   const videoRef = useRef(null);
   const hlsRef = useRef(null);
   const [latency, setLatency] = useState(null);
+  const [transport, setTransport] = useState("webrtc");
+
+  useEffect(() => {
+    setTransport("webrtc");
+  }, [camera?.camera_id]);
+
+  const { failed: webrtcFailed } = useWebRtcPlayer(
+    transport === "webrtc" ? camera : null,
+    videoRef,
+  );
+
+  useEffect(() => {
+    if (webrtcFailed) setTransport("hls");
+  }, [webrtcFailed]);
 
   const { reconnects, stalled } = useHlsPlayer(
-    camera?.stream_available ? (viewer) => hlsProxyUrl(camera, viewer) : null,
+    transport === "hls" && camera?.stream_available ? (viewer) => hlsProxyUrl(camera, viewer) : null,
     videoRef,
     (hls) => {
       hlsRef.current = hls;
@@ -25,7 +47,7 @@ export default function FocusedPlayer({ camera }) {
   );
 
   useEffect(() => {
-    if (!camera?.stream_available) {
+    if (transport !== "hls") {
       setLatency(null);
       return undefined;
     }
@@ -34,7 +56,7 @@ export default function FocusedPlayer({ camera }) {
       if (typeof l === "number" && Number.isFinite(l)) setLatency(l);
     }, 1000);
     return () => clearInterval(interval);
-  }, [camera?.stream_available]);
+  }, [transport]);
 
   if (!camera) {
     return <div className="focused-player empty">Select a camera to focus it.</div>;
@@ -48,13 +70,20 @@ export default function FocusedPlayer({ camera }) {
     <div className="focused-player">
       {/* eslint-disable-next-line jsx-a11y/media-has-caption */}
       <video ref={videoRef} muted playsInline autoPlay />
-      {latency != null && !stalled && <div className="live-lag-indicator">live −{latency.toFixed(0)}s</div>}
-      {stalled && <div className="live-lag-indicator reconnecting">reconnecting…</div>}
+      <div className={transport === "webrtc" ? "transport-indicator" : "transport-indicator fallback"}>
+        {transport === "webrtc" ? "webrtc" : "hls (fallback)"}
+      </div>
+      {transport === "hls" && latency != null && !stalled && (
+        <div className="live-lag-indicator">live −{latency.toFixed(0)}s</div>
+      )}
+      {transport === "hls" && stalled && <div className="live-lag-indicator reconnecting">reconnecting…</div>}
       {/* Reconnects are shown rather than hidden: this gateway expires a
           session every ~15-35s, so a long-running player genuinely is a
           series of sessions, and presenting it as one unbroken feed would
           misrepresent what the operator is watching. */}
-      {reconnects > 0 && <div className="reconnect-count">{reconnects} reconnect{reconnects === 1 ? "" : "s"}</div>}
+      {transport === "hls" && reconnects > 0 && (
+        <div className="reconnect-count">{reconnects} reconnect{reconnects === 1 ? "" : "s"}</div>
+      )}
     </div>
   );
 }

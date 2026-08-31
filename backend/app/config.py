@@ -97,6 +97,33 @@ class Settings(BaseSettings):
     # real OCR confidence distributions come in.
     alert_min_confidence: float = 0.85
 
+    # WebRTC/WHEP low-latency preview: a local MediaMTX relay, fed by ffmpeg
+    # pulling the same hls_url the ANPR/person workers already consume
+    # directly (the catalogue's own webrtc_url times out before SDP
+    # negotiation on this network -- see docs/sandbox-access.md -- so it is
+    # never used for playback). All three ports are bound to 127.0.0.1 only;
+    # see docs/webrtc-relay-testing.md for the same-machine media-plane
+    # reachability limitation this implies.
+    #
+    # NOTE (merge, live-test fixture collision): scripts/live_test_relay.py's
+    # own mediamtx instance defaults to these exact same ports (8554/9997) --
+    # the two were built on separate branches and never run side by side
+    # before this merge. Only one mediamtx can bind a given port at a time,
+    # so running the live-test fixture and the WebRTC preview relay
+    # concurrently on one machine needs one of the two overridden via env
+    # (e.g. MEDIAMTX_RTSP_PORT / MEDIAMTX_API_PORT here, or edit
+    # live_test_relay.py's RTSP_PORT/API_PORT) until they're unified.
+    mediamtx_bin: str = "mediamtx"
+    mediamtx_rtsp_port: int = 8554
+    mediamtx_webrtc_port: int = 8889
+    mediamtx_api_port: int = 9997
+    webrtc_relay_idle_timeout_seconds: float = 120.0
+    webrtc_relay_start_timeout_seconds: float = 8.0
+    # Only the focused camera gets a relay (see FocusedPlayer.jsx) -- 2, not
+    # 1, gives headroom for the old relay to still be tearing down during a
+    # focus-switch handoff without hitting the cap and evicting itself.
+    max_concurrent_webrtc_relays: int = 2
+
 
 @lru_cache
 def get_settings() -> Settings:
