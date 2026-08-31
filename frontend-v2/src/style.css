@@ -672,6 +672,9 @@ meter { color-scheme: dark; }
 
 /* Investigate */
 .track-thumb { width: 64px; height: 40px; object-fit: cover; border-radius: 4px; border: 1px solid var(--border); }
+.thumb-btn { background: none; border: none; padding: 0; cursor: pointer; line-height: 0; display: inline-block; }
+.thumb-btn .track-thumb, a .result-card-thumb { transition: opacity 0.1s; }
+.thumb-btn:hover .track-thumb, a:hover .result-card-thumb { opacity: 0.75; }
 
 .results-grid {
   display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 14px; margin-top: 10px;

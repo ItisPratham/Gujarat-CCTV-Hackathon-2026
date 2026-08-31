@@ -50,15 +50,17 @@ export default function ResultsGrid({ hits, query }) {
         const occurrences = new Set(recordingHits.map((h) => h.track.occurrence_index)).size;
         return (
           <div key={recording.id} className="result-card">
-            {best.track.thumb_path ? (
-              <img
-                src={trackThumbUrl(best.track.run_id, best.track.track_ref)}
-                alt=""
-                className="result-card-thumb"
-              />
-            ) : (
-              <div className="result-card-thumb result-card-thumb-empty">no thumbnail</div>
-            )}
+            <Link to={`/investigate/recordings/${recording.id}?run=${best.track.run_id}&track=${best.track.track_ref}`}>
+              {best.track.thumb_path ? (
+                <img
+                  src={trackThumbUrl(best.track.run_id, best.track.track_ref)}
+                  alt=""
+                  className="result-card-thumb"
+                />
+              ) : (
+                <div className="result-card-thumb result-card-thumb-empty">no thumbnail</div>
+              )}
+            </Link>
             <div className="result-card-body">
               <Link to={`/investigate/recordings/${recording.id}?run=${best.track.run_id}&track=${best.track.track_ref}`}>
                 {recording.original_filename}

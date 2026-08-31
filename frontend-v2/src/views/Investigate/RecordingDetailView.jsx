@@ -275,11 +275,18 @@ export default function RecordingDetailView() {
                   <td>{(t.best_conf * 100).toFixed(0)}%</td>
                   <td>
                     {t.thumb_path ? (
-                      <img
-                        src={trackThumbUrl(t.run_id, t.track_ref)}
-                        alt=""
-                        className="track-thumb"
-                      />
+                      <button
+                        type="button"
+                        className="thumb-btn"
+                        onClick={() => setActiveTrack(t)}
+                        title="Open this track's clip"
+                      >
+                        <img
+                          src={trackThumbUrl(t.run_id, t.track_ref)}
+                          alt=""
+                          className="track-thumb"
+                        />
+                      </button>
                     ) : (
                       <span className="hint">none</span>
                     )}
