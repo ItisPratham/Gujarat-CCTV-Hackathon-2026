@@ -1,20 +1,25 @@
 # Investigate: manual testing reference
 
 Investigate is the offline forensic-search feature: upload a recording,
-process it for vehicles (Phase 1) or people (Phase 2, not yet built -- no
-ReID embeddings, so photo search and "more like this" aren't wired up),
-then search by plate. Phase 1's frontend (`frontend-v2/src/views/Investigate/`)
-is in place: Recordings list + upload, per-recording ingest run management,
+process it for vehicles or people, then search by plate -- or by uploading a
+person photo, which ranks person tracks by appearance similarity ("more like
+this" and the subject-linking UI are still not wired up). The frontend
+(`frontend-v2/src/views/Investigate/`) is in place: Recordings list +
+upload, per-recording ingest run management,
 plate Search with a results grid grouped by recording, and clip playback
 with a frame-accurate bounding-box overlay drawn on a `<canvas>` over the
 video (`TrackOverlayPlayer.jsx`) -- the app's first non-HLS video player,
 possible here specifically because a recorded file has exact frame timing
-that a live stream doesn't. Subject linking has an endpoint
-(`POST /investigate/runs/{run_id}/tracks/{track_ref}/link`) but no UI yet;
-it's deferred to Phase 2 alongside photo search.
+that a live stream doesn't. Photo search is in place too (`SearchView.jsx` posts to
+`/investigate/search/person`), backed by one appearance embedding per person
+track computed at ingest -- a generic pretrained backbone, not a dedicated
+ReID model, so it ranks candidates and never asserts an identity. Subject
+linking has an endpoint
+(`POST /investigate/runs/{run_id}/tracks/{track_ref}/link`) but no UI yet.
 
 Automated coverage: `backend/scripts/investigate_smoke_test.py` (21/21
-passing as of 2026-08-30), which builds its own fixture via
+passing as of 2026-08-30, and it predates photo search -- that path has no
+automated coverage yet), which builds its own fixture via
 `backend/scripts/make_test_fixture.py` rather than relying on committed
 footage (none is committed, for the same privacy reason
 `backend/survey/*.jpg` is gitignored). This document is the manual/`curl`
