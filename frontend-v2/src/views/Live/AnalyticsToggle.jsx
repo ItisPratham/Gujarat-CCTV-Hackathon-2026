@@ -20,7 +20,7 @@ import { usePolling } from "../../hooks/usePolling.js";
  * so an operator reads the wall the same way for every mode. Every row's
  * running-state comes from the same 5s poll of GET /analytics/status/:id.
  */
-export default function AnalyticsToggle({ camera, onCameraUpdated }) {
+export default function AnalyticsToggle({ camera, onCameraUpdated, onAnprEnabled }) {
   const { user } = useAuth();
   const canOperate = canAccessDepartment(user, camera.department, "operator");
   const [statuses, setStatuses] = useState([]);
@@ -61,10 +61,37 @@ export default function AnalyticsToggle({ camera, onCameraUpdated }) {
       const path = enabled
         ? `/analytics/start?camera_id=${camera.camera_id}&mode=vehicle`
         : `/analytics/stop?camera_id=${camera.camera_id}&mode=vehicle`;
-      await api(path, { method: "POST" }).catch(() => {});
+      try {
+        await api(path, { method: "POST" });
+      } catch (startError) {
+        // 409 means the worker was already running. 429 is an honest queued
+        // state: the persisted intent is retained and the supervisor starts
+        // it when capacity frees. Other errors must surface; swallowing them
+        // made a broken custom stream look as if ANPR had started.
+        const message = String(startError.message || startError);
+        const expectedConflict = enabled
+          ? message.startsWith("409:") || message.startsWith("429:")
+          : message.startsWith("404:");
+        if (!expectedConflict) {
+          // The intent update precedes the explicit launch so the supervisor
+          // can reconcile it. If this immediate launch fails for a real
+          // reason (for example no configured HLS/RTSP source), undo that
+          // intent as well; otherwise it would keep retrying invisibly.
+          if (enabled) {
+            const reverted = await api(`/cameras/${camera.camera_id}`, {
+              method: "PUT",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ analytics_enabled: false }),
+            });
+            onCameraUpdated(reverted);
+          }
+          throw startError;
+        }
+      }
 
       onCameraUpdated(updated);
       setStatuses(await api(`/analytics/status/${camera.camera_id}`));
+      if (enabled) onAnprEnabled?.();
       showToast(enabled ? "ANPR enabled for this camera" : "ANPR stopped");
     } catch (err) {
       showToast("Failed: " + err.message);
@@ -121,7 +148,7 @@ export default function AnalyticsToggle({ camera, onCameraUpdated }) {
           <input
             type="checkbox"
             checked={camera.analytics_enabled}
-            disabled={!canOperate || busy === "vehicle"}
+            disabled={!canOperate || !camera.analytics_stream_available || busy === "vehicle"}
             onChange={(e) => toggleAnpr(e.target.checked)}
           />
         </label>
@@ -163,7 +190,10 @@ export default function AnalyticsToggle({ camera, onCameraUpdated }) {
         </label>
       </div>
 
-      {!canOperate && <span className="analytics-note">view only</span>}
+      {!camera.analytics_stream_available && (
+        <span className="analytics-note">no HLS or RTSP source for analytics</span>
+      )}
+      {!canOperate && <span className="analytics-note">view only — operator clearance is required to change analytics</span>}
     </div>
   );
 }

@@ -3,10 +3,8 @@
 // confirmed, inferred, unknown, withheld -- rendered identically wherever
 // they appear, each paired with a plain word except confirmed, which is the
 // default and stays silent. This replaces the four ad-hoc badge-* pills this
-// file used to export; LiveBadge keeps a coloured pill for its true/false
-// cases because live/offline is urgency (something to act on), not
-// epistemics -- but its null case is a genuine "we don't know", so it now
-// renders through CertaintyMark like everything else.
+// file used to export. `LiveBadge` is deliberately labelled as a catalogue
+// claim: only an active browser player can say it has actually connected.
 //
 // `withheld` has no call site yet: nothing in the current API marks a field
 // as hidden-by-grant rather than merely absent (the journey endpoint's
@@ -44,9 +42,16 @@ export function CertaintyMark({ state, value, label, title }) {
 }
 
 export function LiveBadge({ value }) {
-  if (value === true) return <span className="badge badge-ok">live</span>;
-  if (value === false) return <span className="badge badge-bad">offline</span>;
-  return <CertaintyMark state="unknown" label="unknown" />;
+  if (value === true) return <span className="badge badge-ok" title="Reported by the source catalogue; it does not confirm current browser playback">source live</span>;
+  if (value === false) return <span className="badge badge-bad" title="Reported by the source catalogue">source offline</span>;
+  return <CertaintyMark state="unknown" label="source unknown" />;
+}
+
+export function PlaybackBadge({ state }) {
+  if (state === "connected") return <span className="badge badge-ok" title="This browser has buffered a media fragment from the authenticated relay">connected</span>;
+  if (state === "connecting") return <span className="badge badge-warn">connecting</span>;
+  if (state === "reconnecting") return <span className="badge badge-warn">reconnecting</span>;
+  return null;
 }
 
 // Viable/not-viable are both settled, surveyed facts -- confirmed, not

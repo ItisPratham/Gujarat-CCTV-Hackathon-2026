@@ -112,6 +112,18 @@ class Camera(Base):
         """Public API capability flag; raw source endpoints stay server-side."""
         return bool(self.hls_url)
 
+    @property
+    def analytics_stream_available(self) -> bool:
+        """Whether an analytics worker has a supported source to consume.
+
+        Browser playback deliberately remains HLS-only: a browser cannot play
+        RTSP directly and raw source URLs must never leave the backend. The
+        workers, however, can safely consume either HLS or RTSP/TCP, so this
+        is a separate public capability instead of overloading
+        ``stream_available``.
+        """
+        return bool(self.hls_url or self.rtsp_url)
+
 
 class CameraHealthObservation(Base):
     """One append-only, transport-derived camera health observation."""

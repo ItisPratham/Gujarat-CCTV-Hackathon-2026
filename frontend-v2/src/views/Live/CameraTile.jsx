@@ -1,7 +1,7 @@
 import { useEffect, useRef } from "react";
 
 import { hlsProxyUrl } from "../../api.js";
-import { AnprBadge, LiveBadge } from "../../components/Badge.jsx";
+import { AnprBadge, LiveBadge, PlaybackBadge } from "../../components/Badge.jsx";
 import StatusDot from "../../components/StatusDot.jsx";
 import { useHlsPlayer } from "../../hooks/useHlsPlayer.js";
 import { useVisibility } from "../../hooks/useVisibility.js";
@@ -28,7 +28,7 @@ export default function CameraTile({ camera, active, focused, paused, analyticsS
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [visible, camera.camera_id]);
 
-  const { stalled } = useHlsPlayer(
+  const { stalled, playbackState } = useHlsPlayer(
     active ? (viewer) => hlsProxyUrl(camera, viewer) : null,
     videoRef,
   );
@@ -68,7 +68,7 @@ export default function CameraTile({ camera, active, focused, paused, analyticsS
       )}
       <div className="camera-tile-overlay">
         <span className="camera-tile-name">{camera.name}</span>
-        <LiveBadge value={camera.is_live} />
+        {active ? <PlaybackBadge state={playbackState} /> : <LiveBadge value={camera.is_live} />}
         {/* Both surveyed outcomes render -- an operator relying on this feed
             for plate reads needs "not viable" as plainly as "viable". An
             un-surveyed camera stays silent here; the tile overlay isn't the

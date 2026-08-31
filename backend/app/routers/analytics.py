@@ -10,19 +10,14 @@ no message queue or process supervisor here, per the build spec's "no
 microservices, no orchestration" constraint. GOV-ING-012 pacing is enforced
 by independent per-mode caps (MAX_CONCURRENT_VEHICLE_WORKERS,
 MAX_CONCURRENT_PERSON_WORKERS) rather than by a scheduler. The vehicle cap
-is 1 by default: measured on this demo's GPU, the accurate detector
-(yolo11x.pt) used for ANPR only holds real-time framerate solo, not under
-multi-worker contention -- so this build runs it on exactly one
-operator-focused camera at a time rather than trading accuracy for breadth.
+is a bounded deployment setting (the local demo profile is three); reduce or
+raise it only from measured GPU, decoder, and gateway headroom.
 
-Auto-start (build spec §2.4): a camera with `analytics_enabled=true` gets a
-"vehicle" (ANPR) worker started for it automatically, on startup and on a
-periodic supervisor tick, up to the concurrency cap, ANPR-viable cameras
-first. The frontend enforces that at most one camera has `analytics_enabled`
-at a time (the one currently focused), and clears it when focus moves away
--- this module has no notion of "focus" itself, so it just runs whatever the
-column says. The UI only ever toggles the column; this module is what
-actually spawns/stops the process. Because worker state is in-memory, a backend
+Auto-start (build spec §2.4): every camera with `analytics_enabled=true` is
+scheduled for a "vehicle" (ANPR) worker on the periodic supervisor tick, up
+to the concurrency cap, ANPR-viable cameras first. Focus is a viewing choice,
+not an analytics lifecycle operation. The UI only toggles the column; this
+module spawns/stops the process. Because worker state is in-memory, a backend
 restart doesn't know what was running before -- it writes a small manifest
 (camera_id, mode, pid) on every start/stop specifically so that on the next
 startup it can find and kill any orphaned worker processes left over from the
@@ -40,6 +35,7 @@ import time
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
+from urllib.parse import urlparse
 
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import Response, StreamingResponse
@@ -208,6 +204,39 @@ class _WorkerHandle:
 _workers: dict[tuple[str, str], _WorkerHandle] = {}
 
 
+def _analytics_source(camera: Camera) -> tuple[str, str]:
+    """Choose the worker's source without ever returning it to a browser.
+
+    HLS remains preferred because its program-date-time metadata supplies the
+    source-time anchor used by sightings. A custom RTSP-only camera is still
+    a valid live detector source; it is opened over TCP below.  There is no
+    silent catalogue fallback: manually onboarded cameras are not guaranteed
+    to exist in the configured sandbox catalogue.
+    """
+    if camera.hls_url:
+        return camera.hls_url, "hls"
+    if camera.rtsp_url:
+        scheme = urlparse(camera.rtsp_url).scheme.lower()
+        if scheme not in {"rtsp", "rtsps"}:
+            raise RuntimeError("Camera RTSP endpoint has an unsupported URL scheme")
+        return camera.rtsp_url, "rtsp"
+    raise RuntimeError("Camera has no HLS or RTSP stream configured for analytics")
+
+
+def _rtsp_capture_options(existing: str | None) -> str:
+    """Append OpenCV's FFmpeg RTSP/TCP option without discarding timeouts.
+
+    OpenCV reads this environment variable when its FFmpeg backend opens the
+    capture. It must therefore be set in the child environment *before* the
+    worker imports ``camera_feeds``/``cv2``; changing it in a reader thread is
+    too late and would be process-global anyway.
+    """
+    options = existing or "timeout;60000000|rw_timeout;60000000|live_start_index;-1"
+    if "rtsp_transport;tcp" not in options:
+        options = f"{options}|rtsp_transport;tcp"
+    return options
+
+
 def _reap_finished() -> None:
     """Drop entries for processes that have already exited on their own
     (stream ended, crashed, etc.) so status/start see live state, and record
@@ -295,8 +324,9 @@ async def clear_persisted_intent() -> None:
     the next boot -- GPU load and a live gateway connection that nobody in
     front of the console asked for, and which nothing in the UI explains
     (the toggle only appears once you focus that camera). Since ANPR is now
-    focus-driven and single-camera, "no focus yet" is the correct startup
-    state, and clearing the column is how that gets represented honestly.
+    no operator has explicitly resumed monitoring after a restart, so the
+    correct startup state is off and clearing the column represents that
+    honestly.
     """
     async with async_session() as session:
         result = await session.execute(
@@ -358,18 +388,12 @@ async def _start_worker(camera_id: str, mode: str, model: str, session: AsyncSes
         "--tracker", _TRACKER_CONFIG[mode],
         "--open-timeout", str(settings.analytics_open_timeout_seconds),
     ]
-    # Without --url, the worker re-resolves the stream itself by calling
-    # camera_feeds.resolve_source(), which only ever looks at the raw
-    # external sandbox catalogue (SANDBOX_CATALOGUE_URL) -- it has no idea
-    # this backend's own registry exists, so it can never find a manually-
-    # onboarded or catalogue_sources-synced camera (only ever a bare
-    # catalogue-numeric id), and it fails outright whenever that external
-    # catalogue is briefly unreachable even for a camera that *is* on it.
-    # This row already has hls_url in hand (from this same session's own
-    # sync/manual/catalogue-source paths) -- passing it directly removes
-    # that whole redundant, catalogue-availability-coupled lookup.
-    if camera.hls_url:
-        worker_args += ["--url", camera.hls_url]
+    # Never make a worker resolve the source through the external catalogue:
+    # manually onboarded and named-source cameras are only known to this
+    # registry. Passing the selected source directly also lets an RTSP-only
+    # custom stream run analytics instead of failing back to that catalogue.
+    source_url, source_transport = _analytics_source(camera)
+    worker_args += ["--url", source_url]
     if mode == "vehicle":
         # Absolute, not relative: the worker's cwd is _WORKER_DIR
         # (multi-object-tracking/), not this process's -- a relative
@@ -379,6 +403,11 @@ async def _start_worker(camera_id: str, mode: str, model: str, session: AsyncSes
     worker_env = os.environ.copy()
     worker_env.setdefault("SANDBOX_CATALOGUE_URL", settings.sandbox_catalogue_url)
     worker_env.setdefault("SANDBOX_BROWSER_BASE_URL", settings.sandbox_browser_base_url)
+    if source_transport == "rtsp":
+        # GOV-ING-003: inference must never default to RTSP/UDP.
+        worker_env["OPENCV_FFMPEG_CAPTURE_OPTIONS"] = _rtsp_capture_options(
+            worker_env.get("OPENCV_FFMPEG_CAPTURE_OPTIONS")
+        )
     if settings.worker_api_token:
         worker_env["SENTINEL_WORKER_API_TOKEN"] = settings.worker_api_token
     # See plates.py's _resolve_onnx_providers docstring: a worker spawned

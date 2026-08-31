@@ -27,16 +27,12 @@ class Settings(BaseSettings):
     # Where this backend can be reached by the observation worker subprocess,
     # for its --report-to flag. Only meaningful on localhost for this build.
     backend_base_url: str = "http://127.0.0.1:8000"
-    # Vehicle (ANPR) mode: exactly one worker at a time. Measured on this
-    # demo machine's RTX 5060 laptop GPU: yolo11x.pt runs real-time solo
-    # (27.8 FPS vs ~25fps camera feeds) but degrades to ~9-10 FPS/worker
-    # under 4-way concurrency -- below camera framerate. Rather than trade
-    # detector accuracy for concurrent camera coverage, this build runs the
-    # most accurate detector on exactly one operator-focused camera at a
-    # time; the frontend enforces "only the focused camera has ANPR on".
-    # More GPU headroom is the way to raise this, not a smaller model.
+    # Vehicle (ANPR) mode: a bounded, configurable worker pool. Three is the
+    # verified local-demo profile; production deployments should size this
+    # from measured GPU, decoder, and gateway capacity rather than treating
+    # it as a promise that every machine can sustain three yolo11x workers.
     # Override via MAX_CONCURRENT_VEHICLE_WORKERS (env or .env).
-    max_concurrent_vehicle_workers: int = 1
+    max_concurrent_vehicle_workers: int = 3
     # Person-counting mode: bonus analytics (GOV-FUN-013), manual per camera,
     # a lighter model (yolo11n.pt) than the ANPR path -- kept at the previous
     # shared-pool ceiling. Override via MAX_CONCURRENT_PERSON_WORKERS.

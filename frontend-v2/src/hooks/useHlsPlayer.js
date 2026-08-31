@@ -28,13 +28,16 @@ const RECONNECT_MAX_MS = 30000;
  * the concurrency cap being reached) tears the player down through this
  * same path -- LiveView controls mount/unmount purely by flipping `src`.
  *
- * Returns { reconnects, stalled } so a caller can surface reconnection
- * honestly instead of pretending the feed was continuous.
+ * Returns the actual state of this player (`connecting`, `connected`, or
+ * `reconnecting`) in addition to the reconnect count. A catalogue's `live`
+ * bit and the presence of an HLS URL are both metadata; only a buffered
+ * fragment proves this browser currently has media.
  */
 export function useHlsPlayer(makeSrc, videoRef, onHlsReady) {
   // `epoch` forces a full teardown+rebuild with a new session token.
   const [epoch, setEpoch] = useState(0);
   const [stalled, setStalled] = useState(false);
+  const [playbackState, setPlaybackState] = useState("idle");
   const reconnectsRef = useRef(0);
   const backoffRef = useRef(RECONNECT_BASE_MS);
 
@@ -52,6 +55,7 @@ export function useHlsPlayer(makeSrc, videoRef, onHlsReady) {
   const bumpEpoch = useCallback(() => {
     reconnectsRef.current += 1;
     setStalled(true);
+    setPlaybackState("reconnecting");
     const delay = backoffRef.current;
     backoffRef.current = Math.min(backoffRef.current * 2, RECONNECT_MAX_MS);
     setTimeout(() => setEpoch((e) => e + 1), delay);
@@ -59,13 +63,17 @@ export function useHlsPlayer(makeSrc, videoRef, onHlsReady) {
 
   useEffect(() => {
     const video = videoRef.current;
-    if (!src || !video) return undefined;
+    if (!src || !video) {
+      setPlaybackState("idle");
+      return undefined;
+    }
 
     // Native HLS (Safari) must opt into sending the same host-scoped auth
     // cookie when dev media is sharded from :5173 to :8000.
     video.crossOrigin = "use-credentials";
 
     let destroyed = false;
+    setPlaybackState("connecting");
 
     if (Hls.isSupported()) {
       const hls = new Hls({
@@ -102,6 +110,7 @@ export function useHlsPlayer(makeSrc, videoRef, onHlsReady) {
         // Any successful fragment means this session is healthy again.
         backoffRef.current = RECONNECT_BASE_MS;
         setStalled(false);
+        setPlaybackState("connected");
       });
 
       hls.on(Hls.Events.ERROR, (_evt, data) => {
@@ -146,7 +155,16 @@ export function useHlsPlayer(makeSrc, videoRef, onHlsReady) {
     if (video.canPlayType("application/vnd.apple.mpegurl")) {
       video.src = src;
       video.play().catch(() => {});
+      const onPlaying = () => {
+        setStalled(false);
+        setPlaybackState("connected");
+      };
+      const onError = () => bumpEpoch();
+      video.addEventListener("playing", onPlaying);
+      video.addEventListener("error", onError);
       return () => {
+        video.removeEventListener("playing", onPlaying);
+        video.removeEventListener("error", onError);
         video.removeAttribute("src");
         video.load();
       };
@@ -156,5 +174,5 @@ export function useHlsPlayer(makeSrc, videoRef, onHlsReady) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [src, epoch]);
 
-  return { reconnects: reconnectsRef.current, stalled };
+  return { reconnects: reconnectsRef.current, stalled, playbackState };
 }

@@ -38,7 +38,7 @@ export default function FocusedPlayer({ camera }) {
     if (webrtcFailed) setTransport("hls");
   }, [webrtcFailed]);
 
-  const { reconnects, stalled } = useHlsPlayer(
+  const { reconnects, stalled, playbackState } = useHlsPlayer(
     transport === "hls" && camera?.stream_available ? (viewer) => hlsProxyUrl(camera, viewer) : null,
     videoRef,
     (hls) => {
@@ -75,6 +75,9 @@ export default function FocusedPlayer({ camera }) {
       </div>
       {transport === "hls" && latency != null && !stalled && (
         <div className="live-lag-indicator">live −{latency.toFixed(0)}s</div>
+      )}
+      {transport === "hls" && playbackState === "connecting" && (
+        <div className="live-lag-indicator reconnecting">connecting…</div>
       )}
       {transport === "hls" && stalled && <div className="live-lag-indicator reconnecting">reconnecting…</div>}
       {/* Reconnects are shown rather than hidden: this gateway expires a

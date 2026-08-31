@@ -42,7 +42,7 @@ GET  /api/alerts                   list (?status=, ?camera_id=)
 POST /api/alerts/suspicious        worker-token-only suspicious-person alert; no identity, watchlist, or journey link
 POST /api/alerts/:id/acknowledge
 POST /api/alerts/:id/resolve
-POST /api/analytics/start          launch a worker subprocess for ?camera_id=, ?mode=vehicle|person|suspicious (default vehicle); vehicle workers are also launched by the supervisor after an operator enables cameras.analytics_enabled in the current backend session
+POST /api/analytics/start          launch a worker subprocess for ?camera_id=, ?mode=vehicle|person|suspicious (default vehicle); workers prefer HLS and use RTSP/TCP when an authorised camera is RTSP-only; vehicle workers are also launched by the supervisor after an operator enables cameras.analytics_enabled in the current backend session
 POST /api/analytics/stop           stop it (?camera_id=, ?mode=)
 GET  /api/analytics/status         list running workers, all cameras/modes (or /status/:camera_id for one camera's modes)
 POST /api/analytics/counts         periodic aggregate from a non-ANPR worker (person mode); never writes to sightings
@@ -97,7 +97,7 @@ POST /api/admin/audit-events/archive       super-admin-only delivery of canonica
 
 The surface is authenticated and department-scoped according to ADR 0003, but still diverges from the target contract's resource names, error shape, pagination, and `/api/v1` base path. Login, registration submission/options, and static login assets are public. Health, OpenAPI/Swagger, application data, media relays, and administration require authentication. A live OpenAPI document is served at `/docs` and `/openapi.json` after login. Successful authenticated metadata `GET` calls and authentication/authorisation denials append an audit event using the route template only; query values and raw path parameters are never recorded. HLS/media and high-frequency telemetry *successful reads* are excluded from per-request read audit to avoid unbounded audit volume; their denials are retained. Database migration `202608311800` rejects application-role updates and deletes of `audit_events` (except the existing account-deletion foreign-key actor-reference cleanup); a database superuser can still bypass database controls. External archive delivery is implemented, but immutable retention exists only when `AUDIT_ARCHIVE_DIR` is an approved WORM/object-lock mount or service.
 
-`CameraOut` does not return RTSP/HLS/WebRTC values. It exposes `stream_available`; an authorised browser requests media through `/api/hls/...`, where the backend rechecks its department grant before resolving the source endpoint. Camera creation may accept endpoint values from a super admin, but response serialization never echoes them.
+`CameraOut` does not return RTSP/HLS/WebRTC values. It exposes `stream_available` for browser-safe HLS preview and `analytics_stream_available` for a worker-safe HLS-or-RTSP capability; an authorised browser requests media through `/api/hls/...`, where the backend rechecks its department grant before resolving the source endpoint. Camera creation may accept endpoint values from a super admin, but response serialization never echoes them. RTSP-only analytics can publish detector telemetry, but needs an authoritative source-time mapping before it can create timestamped sightings; the worker never substitutes frame-arrival time.
 
 ### Current access matrix
 

@@ -45,8 +45,9 @@ async def lifespan(_app: FastAPI):
     analytics.kill_orphans_from_previous_run()
     webrtc_relay.kill_orphans_from_previous_run()
     await ensure_seed_super_admin()
-    # ANPR is focus-driven and single-camera now, so nothing should be
-    # running before an operator asks for it -- see clear_persisted_intent.
+    # Monitoring requires an explicit operator action after every backend
+    # restart, so no prior persisted intent may auto-start workers here --
+    # see clear_persisted_intent.
     await analytics.clear_persisted_intent()
     await investigate.reconcile_ingest_on_startup()
     try:

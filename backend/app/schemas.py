@@ -25,6 +25,9 @@ class CameraOut(BaseModel):
     # Raw source URLs remain server-side. Browser playback uses the
     # authenticated HLS relay and only needs to know if one is available.
     stream_available: bool
+    # Analytics can additionally consume RTSP/TCP. This is intentionally a
+    # capability flag rather than an endpoint so it cannot leak source URLs.
+    analytics_stream_available: bool
 
     codec: str | None
     width: int | None

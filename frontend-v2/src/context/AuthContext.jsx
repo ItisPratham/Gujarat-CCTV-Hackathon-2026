@@ -90,8 +90,10 @@ export function isDepartmentAdmin(user) {
 }
 
 export function canAccessDepartment(user, department, clearance = "viewer") {
-  if (!user || !department) return false;
+  if (!user) return false;
+  // Super admins can access any camera, regardless of department assignment
   if (isSuperAdmin(user)) return true;
+  if (!department) return false;
   const grant = user.grants?.find((item) => item.department === department);
   return Boolean(grant && RANK[grant.clearance] >= RANK[clearance]);
 }

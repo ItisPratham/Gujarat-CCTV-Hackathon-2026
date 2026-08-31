@@ -157,6 +157,12 @@ class ProgramDateTimeAnchor:
 
     def __init__(self, master_url):
         self.master_url = master_url
+        # Program-date-time is HLS playlist metadata. An RTSP-only source is
+        # still a valid detector input, but asking urllib to fetch it as a
+        # playlist on every decoded frame wastes the worker's entire budget.
+        # Keep its source PTS/epoch for diagnostics and leave `seen_at` null
+        # rather than inventing an absolute timestamp from frame arrival.
+        self.supports_program_date_time = urllib.parse.urlparse(master_url).scheme in {"http", "https"}
         self._opener = urllib.request.build_opener(
             urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar())
         )
@@ -200,6 +206,8 @@ class ProgramDateTimeAnchor:
         failed - a failed refresh just means the previous anchor keeps being
         extrapolated a bit longer, never a crash.
         """
+        if not self.supports_program_date_time:
+            return False
         now = time.monotonic()
         if not force and (now - self._last_refresh_at) < self.REFRESH_INTERVAL_S:
             return False

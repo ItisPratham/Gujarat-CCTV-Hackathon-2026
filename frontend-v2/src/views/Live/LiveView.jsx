@@ -35,6 +35,7 @@ export default function LiveView() {
   const [visibleIds, setVisibleIds] = useState(() => new Set());
   const [recentSightings, setRecentSightings] = useState([]);
   const [detectorMode, setDetectorMode] = useState("vehicle");
+  const [detectorRestartKey, setDetectorRestartKey] = useState(0);
   const [streamLimit, setStreamLimit] = useState(initialStreamLimit);
 
   const filtered = useMemo(
@@ -66,6 +67,16 @@ export default function LiveView() {
   // its own control.
   const changeFocus = useCallback((nextId) => {
     setFocusedId(nextId);
+  }, []);
+
+  // Starting ANPR must put the newly-started vehicle detector in view. If
+  // the operator previously inspected person/suspicious output, leaving that
+  // mode selected made the ANPR panel look blank until they clicked Vehicle
+  // themselves. The key also discards any stale "no output" state from the
+  // previous attempt and immediately reconnects the detector view.
+  const showVehicleDetector = useCallback(() => {
+    setDetectorMode("vehicle");
+    setDetectorRestartKey((key) => key + 1);
   }, []);
 
   const handleVisibilityChange = useCallback((cameraId, visible) => {
@@ -277,7 +288,11 @@ export default function LiveView() {
               <br />
               {focusedCamera.camera_type ?? "unknown type"} · {focusedCamera.transport_ok ?? "no transport"}
             </p>
-            <AnalyticsToggle camera={focusedCamera} onCameraUpdated={refresh} />
+            <AnalyticsToggle
+              camera={focusedCamera}
+              onCameraUpdated={refresh}
+              onAnprEnabled={showVehicleDetector}
+            />
 
             <h4>
               Detector view
@@ -299,7 +314,11 @@ export default function LiveView() {
                 </button>
               ))}
             </div>
-            <DetectorView cameraId={focusedCamera.camera_id} mode={detectorMode} />
+            <DetectorView
+              cameraId={focusedCamera.camera_id}
+              mode={detectorMode}
+              restartKey={detectorRestartKey}
+            />
 
             <h4>Recent sightings</h4>
             {recentSightings.length === 0 ? (

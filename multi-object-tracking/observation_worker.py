@@ -301,12 +301,18 @@ def main():
                 text, _score, votes = plate_reader.confirmed(track_id)
                 if text is None:
                     continue
-                reported_tracks.add(track_id)
 
                 if seen_at is None:
                     print(f"  [track {track_id}] plate {text} confirmed but stream "
                           f"is not yet time-anchored; skipping report")
                     continue
+
+                # Do not mark the track reported until the source timestamp
+                # exists. At HLS startup a plate can be confirmed before the
+                # first program-date-time fetch succeeds; marking it first
+                # meant the worker silently lost the only report for that
+                # vehicle even though later frames were correctly anchored.
+                reported_tracks.add(track_id)
 
                 raw_text, _raw_conf, _raw_width = plate_reader.best_evidence(track_id)
                 bbox, crop = box_to_bbox_and_crop(frame, box)
