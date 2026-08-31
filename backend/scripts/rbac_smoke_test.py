@@ -236,8 +236,21 @@ def main() -> int:
             "camera_maintenance.created",
             "camera_maintenance.updated",
         } <= actions
+        assert any(
+            event["action"] == "api.read"
+            and event["target_id"] == "/api/cameras"
+            and event["result"] == "success"
+            for event in audit_page["events"][:new_event_count]
+        )
+        assert any(
+            event["action"] == "api.access_denied"
+            and event["actor_email"] == viewer_email
+            and event["target_id"] == "/api/cameras/{camera_id}"
+            and event["details"] == {"method": "GET", "status_code": 403, "reason": "authorisation"}
+            for event in audit_page["events"][:new_event_count]
+        )
 
-        print("PASS: authentication, approvals, home/cross-department scope, camera maintenance controls, scoped CSV export, and audit")
+        print("PASS: authentication, approvals, home/cross-department scope, camera maintenance controls, read/denial audit, scoped CSV export, and audit")
         return 0
     finally:
         for client in (viewer, department_admin, super_client, public):

@@ -26,7 +26,7 @@ Human authentication uses opaque random sessions in an HttpOnly, SameSite cookie
 
 The API remains the enforcement point. Camera lists, live relay, observations, alerts, analytics, journeys, reports, and survey frames are scoped by department before response. Journey results disclose the count of restricted stops but not their camera, location, time, or department. Raw RTSP/HLS/WebRTC endpoints remain server-side; clients receive only `stream_available` and use the authenticated relay.
 
-Application audit events are append-only through the API and record actor, UTC time, action, target, department, result, and optional details for authentication, approvals, grants, account state, registry changes, watchlist changes, and alert transitions.
+Application audit events are append-only through the API and record actor, UTC time, action, target, department, result, and optional details for authentication, approvals, grants, account state, registry changes, watchlist changes, and alert transitions. Authenticated metadata `GET` responses and authentication/authorisation denials are also recorded centrally against the matched route template, never raw URL/query values. High-frequency HLS/media and telemetry *successful reads* are excluded to prevent audit-volume amplification; denials remain auditable.
 
 ## Consequences
 
@@ -42,7 +42,7 @@ Negative:
 
 - local passwords and sessions are suitable only for the demo, not production SSO;
 - audit rows are application-append-only, not protected from a database administrator;
-- security-relevant reads are not yet individually audited;
+- high-frequency HLS/media and telemetry successful reads are deliberately excluded from per-request audit to prevent audit-volume amplification;
 - account recovery, MFA, CSRF tokens, rate limiting, session rotation policy, and central revocation are not production-complete; and
 - the current department name is a stable key, so renaming a department is deliberately unsupported.
 

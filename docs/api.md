@@ -90,7 +90,7 @@ DELETE /api/admin/users/:id/grants/:department
 GET  /api/admin/audit-events               role-scoped, offset-paginated access/change audit (?limit=1..1000, ?offset>=0)
 ```
 
-The surface is authenticated and department-scoped according to ADR 0003, but still diverges from the target contract's resource names, error shape, pagination, and `/api/v1` base path. Login, registration submission/options, and static login assets are public. Health, OpenAPI/Swagger, application data, media relays, and administration require authentication. A live OpenAPI document is served at `/docs` and `/openapi.json` after login.
+The surface is authenticated and department-scoped according to ADR 0003, but still diverges from the target contract's resource names, error shape, pagination, and `/api/v1` base path. Login, registration submission/options, and static login assets are public. Health, OpenAPI/Swagger, application data, media relays, and administration require authentication. A live OpenAPI document is served at `/docs` and `/openapi.json` after login. Successful authenticated metadata `GET` calls and authentication/authorisation denials append an audit event using the route template only; query values and raw path parameters are never recorded. HLS/media and high-frequency telemetry *successful reads* are excluded from per-request read audit to avoid unbounded audit volume; their denials are retained.
 
 `CameraOut` does not return RTSP/HLS/WebRTC values. It exposes `stream_available`; an authorised browser requests media through `/api/hls/...`, where the backend rechecks its department grant before resolving the source endpoint. Camera creation may accept endpoint values from a super admin, but response serialization never echoes them.
 
@@ -134,7 +134,7 @@ already visible to the caller under ADR 0003; it never exports RTSP/HLS/WebRTC
 source endpoints. The export records a `camera_registry.exported` audit event
 with the filter values, row count, and `format`. CSV is the default; set
 `format=json` for a downloadable JSON array using the same public field
-allowlist. Per-read/denial audit remains open.
+allowlist. The request itself also receives the central metadata-read audit event.
 
 **Probe health history.** Each completed `POST /api/probe` writes an
 append-only `camera_health_observations` row for every probed camera. It records

@@ -30,7 +30,7 @@ Read these files in order before starting work:
 
 ## Current state
 
-The Phase 1 application stack is implemented, but the mandatory checkpoints are not complete. The repository contains a FastAPI/PostgreSQL/PostGIS backend, an authenticated React operator console, an unserved legacy UI reference, and separate media/analytics workers. Model 1 registry/onboarding/GIS/reporting basics, department RBAC/state-change audit, server-enforced registry search/type filtering, scoped CSV/JSON export, health and maintenance history, and health-oriented GIS planning controls exist alongside a Model 2 observation-to-alert-to-journey slice; complete audit coverage, reproducible evidence, and other requirement-ledger gaps remain. See [PROJECT_STATE.md](PROJECT_STATE.md).
+The Phase 1 application stack is implemented, but the mandatory checkpoints are not complete. The repository contains a FastAPI/PostgreSQL/PostGIS backend, an authenticated React operator console, an unserved legacy UI reference, and separate media/analytics workers. Model 1 registry/onboarding/GIS/reporting basics, department RBAC/state-change/read/denial audit, server-enforced registry search/type filtering, scoped CSV/JSON export, health and maintenance history, and health-oriented GIS planning controls exist alongside a Model 2 observation-to-alert-to-journey slice; database-level audit retention/export, reproducible evidence, and other requirement-ledger gaps remain. See [PROJECT_STATE.md](PROJECT_STATE.md).
 
 ## Accepted solution direction
 
@@ -106,7 +106,7 @@ A permanent `develop` branch is intentionally not used.
 
 The API and persistence layer live in `backend/`. The active React console lives in `frontend-v2/`; a production build is served by FastAPI when `frontend-v2/dist/` exists. The vanilla `frontend/` is retained only as an unserved migration reference. The separate ANPR/person analytics environment is documented in [multi-object-tracking/README.md](multi-object-tracking/README.md). See [backend/README.md](backend/README.md) and [frontend-v2/README.md](frontend-v2/README.md).
 
-The authenticated general smoke suite covers registry CRUD, health and maintenance history, CSV updates, catalogue sync, gap-report exports, watchlists, observations, matching, alerts, and journeys. A separate synthetic RBAC suite covers roles, approvals, grants, denials, maintenance controls, and state-change audit. They do not prove the GIS/browser UI, all-camera probe/survey/geocode completion, complete read/denial audit, live-feed health transition, production identity security, or ML accuracy. Clean-clone and live-feed evidence must be recorded before a checkpoint is marked `Done`.
+The authenticated general smoke suite covers registry CRUD, health and maintenance history, CSV updates, catalogue sync, gap-report exports, watchlists, observations, matching, alerts, and journeys. A separate synthetic RBAC suite covers roles, approvals, grants, read/denial audit, maintenance controls, and state-change audit. They do not prove the GIS/browser UI, all-camera probe/survey/geocode completion, database-level audit retention/export, live-feed health transition, production identity security, or ML accuracy. Clean-clone and live-feed evidence must be recorded before a checkpoint is marked `Done`.
 
 ## Source priority
 

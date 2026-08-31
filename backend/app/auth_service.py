@@ -18,6 +18,38 @@ logger = logging.getLogger("sentinel.auth")
 _CLEARANCE_RANK = {"viewer": 1, "operator": 2}
 
 
+def _route_pattern(request: Request) -> str:
+    """Return a stable route template without recording request values.
+
+    Query strings can contain plates, names, or filters. Route parameters can
+    too, so audit rows use FastAPI's matched template rather than the raw URL.
+    """
+    route = request.scope.get("route")
+    path = getattr(route, "path", None)
+    return path if isinstance(path, str) else request.url.path
+
+
+async def audit_auth_denial(
+    session: AsyncSession,
+    request: Request,
+    *,
+    reason: str,
+    status_code: int,
+    actor: User | None = None,
+) -> None:
+    """Persist an authentication denial without retaining URL parameters."""
+    add_audit_event(
+        session,
+        actor=actor,
+        action="api.access_denied",
+        target_type="api_route",
+        target_id=_route_pattern(request),
+        result="denied",
+        details={"method": request.method, "reason": reason, "status_code": status_code},
+    )
+    await session.commit()
+
+
 @dataclass(frozen=True)
 class AuthContext:
     user: User
@@ -78,6 +110,7 @@ async def get_current_auth(
     settings = get_settings()
     raw_token = request.cookies.get(settings.auth_cookie_name)
     if not raw_token:
+        await audit_auth_denial(session, request, reason="missing_session", status_code=401)
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Authentication required")
 
     digest = token_digest(raw_token)
@@ -89,15 +122,17 @@ async def get_current_auth(
         )
     ).first()
     if row is None:
+        await audit_auth_denial(session, request, reason="invalid_session", status_code=401)
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Session is invalid")
 
     user_session, user = row
     now = datetime.now(timezone.utc)
     if user_session.expires_at <= now:
         await session.delete(user_session)
-        await session.commit()
+        await audit_auth_denial(session, request, reason="expired_session", status_code=401, actor=user)
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Session has expired")
     if user.status != "active":
+        await audit_auth_denial(session, request, reason="account_disabled", status_code=403, actor=user)
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Account is disabled")
 
     grant_rows = (
@@ -107,7 +142,9 @@ async def get_current_auth(
             )
         )
     ).all()
-    return AuthContext(user=user, grants={department: clearance for department, clearance in grant_rows})
+    auth = AuthContext(user=user, grants={department: clearance for department, clearance in grant_rows})
+    request.state.auth_context = auth
+    return auth
 
 
 async def require_worker_token(

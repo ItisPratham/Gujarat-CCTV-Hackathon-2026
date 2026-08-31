@@ -15,7 +15,7 @@ This is the smallest canonical snapshot of the project. Update it in any PR that
 
 ## Current objective
 
-Close the remaining mandatory Model 1 and reliability gaps and reproduce the non-ML application from a clean clone. The next smallest Model 1 work is complete audit coverage and redacted browser evidence for the GIS controls.
+Close the remaining mandatory Model 1 and reliability gaps and reproduce the non-ML application from a clean clone. The next smallest Model 1 work is database-level audit retention/export planning and redacted browser evidence for the GIS controls.
 
 ## Architecture status
 
@@ -42,7 +42,7 @@ Decision records: [ADR 0001](docs/decisions/0001-proposed-integration-shape.md),
 | Requirements ledger | Ready for review | `docs/requirements.md` |
 | Architecture decision | Ready for review | `docs/architecture.md`, ADR 0001, ADR 0002 |
 | Cross-agent context protocol | Ready for review | `docs/context-management.md` |
-| Camera registry and GIS | In progress | `docs/model1-build-spec.md`, `backend/`, `frontend-v2/` — manual, catalogue, and CSV create/update onboarding; text/type filtering; department-scoped CSV/JSON export; health-oriented GIS markers and opt-in indicative coverage rings; probe-derived health history and application-append-only maintenance work-order history; committed safe synthetic data; and state-change/export audit exist; missing GIS browser evidence and complete audit coverage |
+| Camera registry and GIS | In progress | `docs/model1-build-spec.md`, `backend/`, `frontend-v2/` — manual, catalogue, and CSV create/update onboarding; text/type filtering; department-scoped CSV/JSON export; health-oriented GIS markers and opt-in indicative coverage rings; probe-derived health history and application-append-only maintenance work-order history; committed safe synthetic data; and state-change/export/read/denial audit exist; missing GIS browser evidence and database-level audit retention/export |
 | Named catalogue-source onboarding (`GOV-CORE-004`) | In progress | A second, additive onboarding path alongside the original single-source sync (untouched): a super admin registers a named, credentialed catalogue source (`POST /api/catalogue-sources`), SSRF-hardened and adapter-validated, and triggers a read-only per-source sync with clear camera provenance (`source_id`, `src{id}-{raw_id}` ids). Backend + an Admin-panel UI section (`frontend-v2/src/views/Admin/AdminView.jsx`) both verified end to end 2026-08-31 (secret never returned, private-host rejection/override, insert-then-update idempotency, disappeared-camera detection, delete-blocked-with-cameras vs deactivate, legacy `/api/sync` unaffected). Only one adapter (`sentinel_default`) exists so far; a genuinely different catalogue schema would need a new registered adapter. |
 | Stream ingestion | In progress | `multi-object-tracking/camera_feeds.py`; several `GOV-ING-*` fixture/reliability checks remain incomplete |
 | ANPR and observations | In progress | Worker and ingestion code exist; evidence reference, accuracy limits, deterministic timing fixtures, and reproducible ML lock remain gaps |

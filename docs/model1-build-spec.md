@@ -208,7 +208,7 @@ Do not build the following speculative infrastructure for this increment:
 - Vehicle re-identification or appearance embeddings
 - Central video storage or recording (that is Model 4; this build is Model 1 + 2)
 
-Department authentication/RBAC, registry text/type filtering, department-scoped CSV/JSON exports, health-oriented GIS markers, optional indicative coverage planning rings, probe-health and maintenance work-order history, and application-append-only state-change/export audit events are implemented under ADR 0003. Per-read/denial audit, database-level immutable retention, live-feed health-transition evidence, and browser reproduction evidence remain mandatory Model 1 work. They are not out of scope and cannot be deferred solely by this build spec.
+Department authentication/RBAC, registry text/type filtering, department-scoped CSV/JSON exports, health-oriented GIS markers, optional indicative coverage planning rings, probe-health and maintenance work-order history, and application-append-only state-change/export/read/denial audit events are implemented under ADR 0003. Database-level immutable retention/export, live-feed health-transition evidence, and browser reproduction evidence remain mandatory Model 1 work. They are not out of scope and cannot be deferred solely by this build spec.
 
 ---
 
@@ -243,5 +243,5 @@ Checkpoint completion still requires:
 - [x] A committed, metadata-only synthetic camera and watchlist fixture is seeded by `backend/scripts/seed_synthetic_demo.py`; it deliberately does not emulate a media protocol.
 - [ ] Redacted browser/reproduction evidence for the type/health/coverage GIS controls.
 - [x] Maintenance state/history. Health reason/history and a deterministic offline-probe transition are implemented; application-append-only work-order lifecycle history is visible and role-scoped. Broader live-feed transition evidence remains open.
-- [ ] Complete immutable audit coverage. Department RBAC, text/type filtering, CSV/JSON export, and state-change/export audit are implemented under ADR 0003; the current verification is recorded in `artifacts/public/checkpoint-c3/registry-json-export-2026-08-31.md`. Per-read/denial audit, database-level immutability/retention, and teammate review remain open.
+- [ ] Database-level immutable audit retention/export. Department RBAC, text/type filtering, CSV/JSON export, and state-change/export/read/denial audit are implemented under ADR 0003; the current verification is recorded in `artifacts/public/checkpoint-c3/read-denial-audit-2026-08-31.md`. Database-level immutability/retention/export and teammate review remain open.
 - [ ] Clean-clone reproduction and teammate review.

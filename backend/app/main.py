@@ -9,6 +9,7 @@ from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 
+from app.audit_middleware import append_access_audit
 from app.auth_service import AuthContext, ensure_seed_super_admin, get_current_auth
 from app.routers import (
     alerts,
@@ -80,6 +81,13 @@ app.add_middleware(
     allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
     allow_headers=["*"],
 )
+
+
+@app.middleware("http")
+async def audit_authenticated_access(request, call_next):
+    response = await call_next(request)
+    await append_access_audit(request, response.status_code)
+    return response
 
 app.include_router(cameras.router, prefix="/api", tags=["cameras"])
 app.include_router(catalogue_sources.router, prefix="/api", tags=["catalogue-sources"])
