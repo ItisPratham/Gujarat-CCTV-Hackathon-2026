@@ -111,7 +111,28 @@
 
   /* --- Type scale, rem on a 16px root. ----------------------------------
      display/label: IBM Plex Sans Condensed. body: IBM Plex Sans.
-     data: IBM Plex Mono, tabular, for every machine identifier. */
+     data: IBM Plex Mono, tabular, for every machine identifier.
+
+     These were previously written here as a comment and never turned into
+     tokens, so nothing consumed them: every heading in the app picked its
+     own px value and they all landed between 14 and 16px -- h3 was 14px,
+     identical to body text. That absence of hierarchy, not the typeface,
+     is why headings read as having no presence.
+
+     The jumps are deliberately wide (26 / 19 / 15 / 14) so a level is
+     recognisable at a glance rather than by comparison, and the large
+     steps carry negative tracking: Plex set tight at size reads as a
+     decision, set at default spacing it reads as a default. */
+  --fs-display: 1.625rem;   /* 26px -- view/page titles */
+  --fs-title: 1.1875rem;    /* 19px -- section headings */
+  --fs-section: 0.9375rem;  /* 15px -- panel and modal headings */
+  --fs-body: 0.875rem;      /* 14px */
+  --fs-data: 0.8125rem;     /* 13px -- mono, tabular */
+  --fs-label: 0.6875rem;    /* 11px -- uppercase eyebrows */
+  --track-display: -0.022em;
+  --track-title: -0.012em;
+  --track-label: 0.09em;
+
   --font-display: "IBM Plex Sans Condensed", "IBM Plex Sans", sans-serif;
   --font-body: "IBM Plex Sans", -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
   --font-mono: "IBM Plex Mono", ui-monospace, "SF Mono", Consolas, monospace;
@@ -139,8 +160,34 @@
 body {
   margin: 0;
   font-family: var(--font-body);
+  /* Explicit, so inherited text is 14px like the rest of the console
+     rather than the 16px UA default that nothing else used. rem is
+     relative to the root, so the scale above is unaffected. */
+  font-size: var(--fs-body);
+  line-height: 1.5;
   background: var(--bg);
   color: var(--text);
+}
+
+/* One hierarchy for every heading in the app. Individual components used
+   to set their own px size; they now only set margins.
+
+   Sizes only -- deliberately no text-transform here. An element selector
+   cannot know what a heading contains, and some carry dynamic content
+   (TrackOverlayPlayer renders <h4>{label}</h4>), so globally uppercasing
+   h4 would mangle names the moment someone passes one. The uppercase
+   eyebrow treatment is opt-in via .eyebrow below. */
+h1, h2, h3, h4 { font-family: var(--font-display); font-weight: 700; }
+h1 { font-size: var(--fs-display); letter-spacing: var(--track-display); line-height: 1.15; }
+h2 { font-size: var(--fs-title); letter-spacing: var(--track-title); line-height: 1.2; }
+h3 { font-size: var(--fs-section); letter-spacing: 0; line-height: 1.25; }
+h4 { font-size: var(--fs-body); letter-spacing: 0; line-height: 1.3; }
+
+/* The uppercase eyebrow: a small label naming the block beneath it. Opt-in,
+   applied to the specific headings that mean it. */
+.eyebrow, .live-panel h4, .grant-heading, .unplaced-panel summary {
+  font-family: var(--font-display); font-size: var(--fs-label); font-weight: 600;
+  letter-spacing: var(--track-label); text-transform: uppercase; color: var(--haze-400);
 }
 
 /* Shell (DESIGN.md §6.1): fixed left rail, full-bleed work area, and a
@@ -177,7 +224,9 @@ body {
   overflow-y: auto;
 }
 
-.app-rail h1 { font-family: var(--font-display); font-size: 16px; margin: 0 0 0 8px; font-weight: 700; }
+/* The wordmark is a lockup, not a page title -- it keeps its own small
+   size rather than the h1 display step. */
+.app-rail h1 { font-size: 1rem; letter-spacing: -0.01em; margin: 0 0 0 8px; }
 /* Stacked under the wordmark rather than trailing it: the rail is narrow,
    and "Operator Console" set inline would either wrap awkwardly or force
    the rail wider than its content needs. */
@@ -295,17 +344,17 @@ main { grid-area: main; padding: 20px; min-width: 0; }
    Fields didn't match each other, let alone the surfaces around them --
    6px corners inside 8-12px cards, and a fill lighter than the card,
    which reads as raised. Recessed and consistent now; see --depth-inset.
+
+   Matched on the element, not on a list of five container classes. Those
+   five didn't cover the Investigate views or HealthHistoryView, so half
+   the app would have kept the old flat fields while the other half was
+   restyled -- two field languages at once, worse than one bad one.
+   Element-matching also means views added later are consistent by
+   default rather than by remembering to opt in.
    --------------------------------------------------------------------- */
-.toolbar select,
-.toolbar input,
-.modal input,
-.modal select,
-.modal textarea,
-.location-search input,
-.auth-card input,
-.auth-card select,
-.admin-view input,
-.admin-view select {
+input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]),
+select,
+textarea {
   padding: 8px 11px;
   border: 1px solid var(--ink-600);
   border-radius: var(--radius-control);
@@ -317,16 +366,13 @@ main { grid-area: main; padding: 20px; min-width: 0; }
   line-height: 1.4;
   transition: border-color 0.12s, box-shadow 0.12s;
 }
-.modal textarea { line-height: 1.5; resize: vertical; }
+textarea { line-height: 1.5; resize: vertical; }
 
 /* Native select arrows are drawn by the OS and look like a control from a
    different product on this surface. Replaced with one that matches the
    text colour; the SVG is inline (a data URI) rather than a file so it
    cannot fail to load separately from the stylesheet that positions it. */
-.toolbar select,
-.modal select,
-.auth-card select,
-.admin-view select {
+select {
   appearance: none;
   padding-right: 30px;
   background-image: url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 8'%3E%3Cpath d='M1 1.5 6 6.5 11 1.5' fill='none' stroke='%237a7a7a' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
@@ -335,27 +381,53 @@ main { grid-area: main; padding: 20px; min-width: 0; }
   background-size: 11px;
 }
 
-.toolbar select:hover,
-.modal input:hover, .modal select:hover, .modal textarea:hover,
-.auth-card input:hover, .auth-card select:hover,
-.admin-view input:hover, .admin-view select:hover {
+input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):hover,
+select:hover,
+textarea:hover {
   border-color: var(--haze-400);
 }
 
 /* Focus keeps the recess and adds a ring, rather than swapping the inset
    for an outline -- a focused field is still a field. */
-.toolbar select:focus-visible,
-.toolbar input:focus-visible,
-.modal input:focus-visible, .modal select:focus-visible, .modal textarea:focus-visible,
-.location-search input:focus-visible,
-.auth-card input:focus-visible, .auth-card select:focus-visible,
-.admin-view input:focus-visible, .admin-view select:focus-visible {
+input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):focus-visible,
+select:focus-visible,
+textarea:focus-visible {
   outline: none;
   border-color: var(--entity);
   box-shadow: var(--depth-inset), 0 0 0 3px hsl(221 75% 65% / 0.25);
 }
 
 ::placeholder { color: var(--haze-400); opacity: 1; }
+
+/* File inputs are excluded from the rule above (their internals are drawn
+   by the OS and don't take padding sanely), but two are genuinely visible
+   in the Investigate views, where an unstyled native picker would sit next
+   to fields that had just been themed. The wrapper gets the field
+   treatment and the button half is styled to match .secondary. The CSV
+   importers elsewhere are display:none inside a <label> and unaffected. */
+input[type="file"] {
+  max-width: 100%;
+  padding: 6px 10px;
+  border: 1px solid var(--ink-600);
+  border-radius: var(--radius-control);
+  background: var(--field-bg);
+  box-shadow: var(--depth-inset);
+  color: var(--haze-300);
+  font-family: inherit;
+  font-size: 13px;
+}
+input[type="file"]::file-selector-button {
+  margin-right: 10px;
+  padding: 5px 11px;
+  border: 1px solid var(--ink-600);
+  border-radius: 6px;
+  background: var(--surface-2);
+  box-shadow: var(--depth-1);
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+}
+input[type="file"]::file-selector-button:hover { background: var(--ink-600); }
 .toolbar .spacer { flex: 1; }
 /* Primary is light-on-dark, not a coloured fill -- colour is reserved for
    urgency (DESIGN.md §7 Forms). Depth signals it's actionable.
@@ -475,8 +547,9 @@ tr:hover td { background: var(--ink-700); }
 .leaflet-control-attribution a { color: var(--haze-300); }
 .unplaced-panel { width: 280px; background: var(--surface-1); border: 1px solid var(--border); border-radius: 8px; padding: 12px; max-height: 620px; overflow-y: auto; box-shadow: var(--depth-1); }
 .unplaced-panel summary {
-  font-family: var(--font-display); font-size: 13px; color: var(--muted); text-transform: uppercase;
-  letter-spacing: 0.04em; cursor: pointer; user-select: none;
+  font-family: var(--font-display); font-size: var(--fs-label); color: var(--haze-400);
+  text-transform: uppercase; letter-spacing: var(--track-label); font-weight: 600;
+  cursor: pointer; user-select: none;
 }
 .unplaced-panel[open] summary { margin-bottom: 8px; }
 .unplaced-panel .cam-row { padding: 6px 0; border-bottom: 1px solid var(--border); font-size: 13px; }
@@ -492,7 +565,7 @@ dialog.modal::backdrop {
   background: var(--surface-2); border: 1px solid var(--border); border-radius: 10px; padding: 24px; width: 480px; max-width: 92vw;
   max-height: 88vh; overflow-y: auto; box-shadow: var(--depth-2); color: var(--text);
 }
-.modal h2 { margin-top: 0; font-family: var(--font-display); font-size: 16px; }
+.modal h2 { margin: 0 0 4px; font-size: var(--fs-section); letter-spacing: 0; }
 .modal .field { margin-bottom: 12px; }
 .modal label { display: block; font-size: 12.5px; color: var(--muted); margin-bottom: 4px; font-weight: 600; }
 /* Metrics live in the shared control rule above; only the full-width
@@ -613,8 +686,8 @@ tr.row-hover td { background: var(--accent-bg); }
   flex-shrink: 0; background: var(--surface-1); border: 1px solid var(--border);
   border-radius: 8px; padding: 14px; box-shadow: var(--depth-1);
 }
-.live-panel h3 { margin: 0 0 4px; font-family: var(--font-display); font-size: 15px; }
-.live-panel h4 { margin: 16px 0 6px; font-family: var(--font-display); font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
+.live-panel h3 { margin: 0 0 4px; }
+.live-panel h4 { margin: 18px 0 6px; }
 .live-panel .hint { font-size: 12px; color: var(--muted); margin: 2px 0; }
 
 .live-grid, .live-strip {
@@ -734,7 +807,9 @@ meter::-moz-meter-bar { border-radius: 4px; }
 meter { color-scheme: dark; }
 
 .switch { position: relative; display: inline-block; width: 34px; height: 19px; flex: 0 0 auto; }
-.switch input { opacity: 0; width: 0; height: 0; }
+/* The toggle's real checkbox is visually replaced by ::before/::after, so
+   it must not pick up the shared control padding/border/recess. */
+.switch input { opacity: 0; width: 0; height: 0; padding: 0; border: none; box-shadow: none; }
 .switch::before {
   content: ""; position: absolute; inset: 0; background: var(--ink-600); border-radius: 19px; transition: background 0.15s;
 }

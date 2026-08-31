@@ -16,7 +16,7 @@
 
 .auth-brand { color: var(--accent); font-family: var(--font-display); font-size: 18px; font-weight: 750; }
 .auth-brand span { color: var(--muted); font-weight: 400; }
-.auth-card h1 { font-family: var(--font-display); margin: 24px 0 8px; }
+.auth-card h1 { margin: 20px 0 8px; }
 .auth-card .field { margin: 16px 0; }
 .auth-card label { display: block; margin-bottom: 5px; color: var(--muted); font-size: 12px; font-weight: 650; }
 /* Metrics live in the shared control rule in style.css; only the
@@ -49,7 +49,9 @@
 .admin-heading, .admin-user-title { display: flex; gap: 10px; align-items: center; }
 .admin-heading { justify-content: space-between; }
 .admin-heading h2 { margin-bottom: 4px; }
-.admin-view h3 { margin: 26px 0 10px; font-size: 14px; }
+/* Section headings were 14px -- the same size as body text, which is the
+   whole reason they read as having no presence. They take the h2 step now. */
+.admin-view h3 { margin: 28px 0 12px; font-size: var(--fs-title); letter-spacing: var(--track-title); }
 /* align-items:start so a short card (a super admin, who holds no
    per-department grants) stops stretching to match the tallest in its row
    and sitting mostly empty. 380px, not 340: the add-grant row is two
@@ -75,8 +77,8 @@
 /* The label face rather than a grey pill: role is the most consequential
    fact about an account, and colour can't mark it (colour means urgency). */
 .admin-user-role {
-  font-family: var(--font-display); font-size: 10.5px; font-weight: 600;
-  text-transform: uppercase; letter-spacing: 0.07em; color: var(--haze-400);
+  font-family: var(--font-display); font-size: var(--fs-label); font-weight: 600;
+  text-transform: uppercase; letter-spacing: var(--track-label); color: var(--haze-400);
 }
 .admin-user-state { display: flex; align-items: center; gap: 8px; flex: 0 0 auto; }
 /* A disabled account should be visibly inert in a scan of the list, not
@@ -85,10 +87,7 @@
 
 .grant-block, .grant-add { padding: 12px 14px; }
 .grant-add { border-top: 1px solid var(--border); }
-.grant-heading {
-  margin: 0 0 8px; font-family: var(--font-display); font-size: 10.5px; font-weight: 600;
-  text-transform: uppercase; letter-spacing: 0.07em; color: var(--haze-400);
-}
+.grant-heading { margin: 0 0 8px; }
 .grant-empty { margin: 0; }
 
 /* One grid for the whole list (rows use display:contents) so the clearance
