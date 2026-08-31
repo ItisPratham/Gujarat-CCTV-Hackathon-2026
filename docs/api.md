@@ -39,9 +39,10 @@ PUT  /api/watchlist/:id            update
 DELETE /api/watchlist/:id          delete
 POST /api/watchlist/bulk           CSV import (always inserts; no update-by-key like cameras/bulk)
 GET  /api/alerts                   list (?status=, ?camera_id=)
+POST /api/alerts/suspicious        worker-token-only suspicious-person alert; no identity, watchlist, or journey link
 POST /api/alerts/:id/acknowledge
 POST /api/alerts/:id/resolve
-POST /api/analytics/start          launch a worker subprocess for ?camera_id=, ?mode=vehicle|person (default vehicle); vehicle workers are also launched by the supervisor after an operator enables cameras.analytics_enabled in the current backend session
+POST /api/analytics/start          launch a worker subprocess for ?camera_id=, ?mode=vehicle|person|suspicious (default vehicle); vehicle workers are also launched by the supervisor after an operator enables cameras.analytics_enabled in the current backend session
 POST /api/analytics/stop           stop it (?camera_id=, ?mode=)
 GET  /api/analytics/status         list running workers, all cameras/modes (or /status/:camera_id for one camera's modes)
 POST /api/analytics/counts         periodic aggregate from a non-ANPR worker (person mode); never writes to sightings
@@ -178,6 +179,15 @@ and cancelled records are immutable. Creation and each accepted update append
 **Named catalogue sources (`/api/catalogue-sources`).** The original single-source sync above (`POST /api/sync`, against `settings.sandbox_catalogue_url`) is untouched -- it's the one thing GOV-ING-001 actually requires, so nothing here risks it. This is a separate, additive path for onboarding an arbitrary *second* named catalogue (e.g. a department's own feed) without touching that env-configured source. Registering a source and triggering its sync are both super-admin-only; `auth_secret` is accepted on create/update but never returned by any response, and the request is SSRF-hardened -- the hostname is resolved and a loopback/private/link-local address is rejected unless the source's own `allow_private_host` opts in (needed for local/test catalogues). Each source declares an `adapter` validated against a small registry (`app/pipeline/catalogue_sources.py`; only `sentinel_default` -- the one catalogue shape this project has actually seen -- exists today). Cameras synced from a source are namespaced `src{source.id}-{raw_id}` (two different customer catalogues could easily reuse the same small integers) and carry `source_id` for provenance (`NULL` means the original sync or manual onboarding, unchanged); the disappeared-camera check is scoped per source so one source's absence list can never mention another's. A source with cameras still attached can't be deleted (`409`, matching the "registry is durable" philosophy Stage 1 already follows) -- deactivate it instead.
 
 **Model 2 vertical slice (`sightings`/`watchlist`/`alerts`/`analytics`).** See `docs/model2-build-spec.md` for the full design: why `seen_at` is anchored to the HLS playlist's `EXT-X-PROGRAM-DATE-TIME` rather than wall-clock-at-processing, the `epoch_id` discontinuity counter, why a sighting is only reported once a track's plate is `confirmed` (not per accepted OCR read), and the alert dedup window. `POST /api/sightings` is meant to be called by `multi-object-tracking/observation_worker.py`, not by browser clients.
+
+**Suspicious-activity alerts (`POST /api/alerts/suspicious`).** The separate
+`suspicious` worker mode may post a purpose-trained classifier's confirmed
+potentially-dangerous-person signal using only the worker token. The backend
+creates an `alert_type: "suspicious"` alert, deduplicated per camera/track for
+15 minutes. Because this signal does not identify a person, it deliberately
+does not create a sighting, watchlist match, or journey stop. It is a bonus
+operator-assistance feature, not evidence of face recognition or an identity
+claim; false-positive/accuracy evidence remains required before demo use.
 
 **HLS proxy (`GET /api/hls/:camera_id/:viewer/:filename`).** Relays a camera's m3u8 playlists and segments through the backend for browser playback (`frontend-v2` Live view). Exists because the sandbox gateway's edge sends a duplicated `Access-Control-Allow-Origin` header that every CORS-enforcing browser rejects outright -- confirmed with `curl -v` against the raw stream URL, not a proxy artifact. Routing through this same-origin endpoint means the browser never evaluates that header.
 

@@ -156,12 +156,13 @@ responsiveness and accessibility also lack recorded acceptance evidence.
 
 ## Verification
 
-`backend/scripts/smoke_test.py` contains 12 API checks, but it does not cover
-every endpoint or the React UI. The historical 2026-08-30 evidence run reports
-11/11 executed checks passing with catalogue sync skipped after an upstream
-502. Historical manual browser observations covered the grid, focus flow, HLS
-proxy, viewport mounting, analytics toggle, and recent sightings, but no
-redacted browser artifact or clean-clone results packet is merged. On current
-`main`, the repaired RBAC smoke script and the general non-ML API suite pass as
-recorded in `artifacts/public/checkpoint-c3/rbac-smoke-2026-08-31.md`. The
-frontend, live UI, and ML workers were not rerun in that evidence pass.
+`backend/scripts/smoke_test.py` covers a useful API slice but not every React
+interaction. Current evidence includes authenticated GIS browser verification
+(`artifacts/public/checkpoint-c3/gis-coverage-layer-browser-2026-08-31.md`),
+synthetic live-grid/reconnect screenshots and automated reliability results
+(`artifacts/public/checkpoint-c7/run-1/README.md`), and the C6 three-camera
+live pipeline/reconciliation packet. The repaired RBAC and general non-ML API
+suites also pass as recorded in `artifacts/public/checkpoint-c3/`. The focused
+WebRTC path has protocol/RBAC verification but still needs a normal desktop-
+browser sustained-playback check; official-feed and final-recording evidence
+remain separate gaps.

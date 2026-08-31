@@ -123,10 +123,13 @@ exist. Department RBAC and actor-aware state-change audit are now implemented
 under ADR 0003. Audit rows are protected from application-role mutation by the
 database trigger, and a super admin can produce a digest-verifiable archive;
 placement in immutable external retention remains open. Remaining work is
-tracked in `docs/requirements.md`; key gaps include evidence references on
-sightings/alerts, confidence and ambiguity policy, reproducible timing and
-stream failure fixtures, and a locked ML/demo-machine environment. CoreML acceleration
-is optional optimisation and must not displace these mandatory gaps.
+tracked in `docs/requirements.md`; evidence references on sightings/journey
+stops, configurable confidence gating, deterministic matching-policy tests,
+and protocol-compatible timing/failure fixtures are now recorded in C6/C7.
+Key gaps are an explicit ambiguous-match policy, representative ANPR
+accuracy/error limits, official-feed evidence, and a locked ML/demo-machine
+environment. CoreML acceleration is optional optimisation and must not displace
+these mandatory gaps.
 
 ## 6. Done criteria (this pass)
 
@@ -138,7 +141,7 @@ is optional optimisation and must not displace these mandatory gaps.
 - [x] Alert acknowledge/resolve lifecycle
 - [x] `POST /api/analytics/start|stop`, `GET /api/analytics/status` manage the
       worker without a terminal
-- [ ] Merge a dated, redacted, reproducible evidence packet for the live path.
-      A prior local run reported a confirmed observation and prompted the
-      unbuffered worker-log change, but its observed identifiers were removed
-      from Git and the run is not treated as checkpoint evidence.
+- [x] A dated, redacted, reproducible synthetic live packet is recorded in
+      `artifacts/public/checkpoint-c6/run-1/`; it includes three cameras,
+      evidence URLs, alerts, journey, export reconciliation, checksums, and
+      environment metadata. A real official-feed packet remains open.
