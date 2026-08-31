@@ -76,6 +76,7 @@ Deliberately denormalised — `department`, `ownership`, `camera_type` are const
 | `metadata_confidence` | text | yes | `confirmed` \| `inferred` — see §5 |
 | `is_live` | bool | yes | API `live` |
 | `last_successful_connect` | timestamptz | yes | Written by probe/pipeline — this **is** camera health |
+| `health_reason` | text | yes | Latest failed probe reason; cleared on a successful probe |
 | `created_at` / `updated_at` | timestamptz | no | |
 
 Indexes: `camera_id` (PK), `department`, `anpr_viable`, and a PostGIS geography index on `(longitude, latitude)`.
@@ -117,7 +118,7 @@ ffprobe -v error -select_streams v:0 \
   -show_entries stream=codec_name,width,height,r_frame_rate,bit_rate \
   -of json "<approved-browser-base><hls_live_url>"
 ```
-Write `codec`, `width`, `height`, `fps`, `bitrate_kbps`, `transport_ok`, `last_surveyed_at`, `last_successful_connect`.
+Write `codec`, `width`, `height`, `fps`, `bitrate_kbps`, `transport_ok`, `last_surveyed_at`, `last_successful_connect`, and `health_reason`. Each run also appends one `camera_health_observations` row per camera, preserving the UTC outcome (`healthy`/`offline`), transport, catalogue-live claim, and failure reason without treating source `live` as proof of a successful connection.
 
 Note: HLS is a re-packaged fallback, so properties read there may differ from the RTSP source. Record which transport produced the values.
 
@@ -147,6 +148,7 @@ Minimal. React or server-rendered — whichever is faster to build.
 - **Edit form** — the operator-supplied columns (`department`, `ownership`, `camera_type`, `connectivity`, `storage_location`, `retention_days`, `metadata_confidence`) plus manual lat/lng override. Department and ownership as fixed dropdowns, not free text.
 - **Bulk import** — the CSV endpoint updates operator columns when `camera_id` names an existing row. A blank `camera_id` creates a metadata-first, server-assigned `manual-<n>` camera and requires `name` and `location_text`; a supplied unknown ID is rejected so an operator cannot accidentally claim a current or future catalogue ID. Row-level validation returns created, updated, and failed totals.
 - **GIS map** — React Leaflet, OpenStreetMap tiles, one marker per geocoded camera, department/type/ANPR/live filters, and an explicit unplaced list. Marker colour is current health (live, offline/unreachable, unknown). An operator can opt into 100/250/500 m rings around only live, geocoded cameras for planning; the UI explicitly labels them as indicative radii, never measured fields of view. Browser evidence for this implementation remains outstanding.
+- **Health history** — any authorised viewer can select an authorised camera and see its bounded, newest-first probe observations, current source-live state, latest successful transport time, and latest failure reason. Maintenance work orders are not implemented yet.
 
 ---
 
@@ -231,6 +233,7 @@ Code inspection confirms:
 - [x] CSV creation of metadata-first manual rows and updates of existing operator rows are implemented with row-level validation; the current smoke evidence covers success and independent invalid-row failures.
 - [x] Text/type registry filtering and a department-scoped CSV export are implemented; the CSV contains no source endpoints and creates an export audit event.
 - [x] Map camera-type filtering, health-oriented marker semantics, and opt-in indicative coverage rings are implemented. The rings use only live/geocoded rows and are labelled as planning approximations, not camera field-of-view measurements.
+- [x] Probe outcomes persist as append-only, department-scoped health history; a metadata-only synthetic camera verifies an offline observation and failure reason without contacting a live stream.
 - [x] Gap-analysis JSON/HTML/PDF generation is implemented.
 - [x] `metadata_confidence` badges are implemented.
 
@@ -239,6 +242,6 @@ Checkpoint completion still requires:
 - [ ] A dated, redacted result proving catalogue counts and per-camera probe/survey/geocode outcomes.
 - [ ] A synthetic/protocol-compatible camera fixture and sample dataset.
 - [ ] Redacted browser/reproduction evidence for the type/health/coverage GIS controls.
-- [ ] Health reasons/history, maintenance state/history, and an offline transition test.
+- [ ] Maintenance state/history. Health reason/history and a deterministic offline-probe transition are implemented; broader live-feed transition evidence remains open.
 - [ ] JSON export and complete immutable audit coverage. Department RBAC, text/type filtering, CSV export, and state-change/export audit are implemented under ADR 0003; the current verification is recorded in `artifacts/public/checkpoint-c3/registry-search-export-2026-08-31.md`. Per-read/denial audit, database-level immutability/retention, and teammate review remain open.
 - [ ] Clean-clone reproduction and teammate review.

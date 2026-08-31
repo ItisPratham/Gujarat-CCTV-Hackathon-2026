@@ -20,6 +20,7 @@ from app.db import Base
 OWNERSHIPS = ("government", "private")
 CAMERA_TYPES = ("fixed", "ptz", "analog", "ip")
 TRANSPORTS = ("rtsp", "hls", "none")
+HEALTH_STATUSES = ("healthy", "offline")
 GEOCODE_CONFIDENCES = ("exact", "approximate", "failed")
 METADATA_CONFIDENCES = ("confirmed", "inferred")
 
@@ -89,6 +90,9 @@ class Camera(Base):
 
     is_live: Mapped[bool | None] = mapped_column(Boolean)
     last_successful_connect: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Last probe's operator-readable outcome. The complete, append-only probe
+    # observation sequence is in camera_health_observations.
+    health_reason: Mapped[str | None] = mapped_column(Text)
 
     # Operator toggle for continuous ANPR monitoring (build spec §2.4). The
     # UI only ever sets this column; the analytics supervisor is what
@@ -104,6 +108,29 @@ class Camera(Base):
     def stream_available(self) -> bool:
         """Public API capability flag; raw source endpoints stay server-side."""
         return bool(self.hls_url)
+
+
+class CameraHealthObservation(Base):
+    """One append-only, transport-derived camera health observation."""
+
+    __tablename__ = "camera_health_observations"
+    __table_args__ = (
+        CheckConstraint(f"status IN {HEALTH_STATUSES}", name="ck_camera_health_observations_status"),
+        CheckConstraint(
+            f"transport_ok IN {TRANSPORTS}", name="ck_camera_health_observations_transport_ok"
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    camera_id: Mapped[str] = mapped_column(Text, ForeignKey("cameras.camera_id", ondelete="CASCADE"), nullable=False)
+    observed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    status: Mapped[str] = mapped_column(Text, nullable=False)
+    # `probe` is intentionally explicit. Catalogue `live` remains a source
+    # claim; it is not silently converted into a successful transport check.
+    source: Mapped[str] = mapped_column(Text, nullable=False, server_default="probe")
+    transport_ok: Mapped[str] = mapped_column(Text, nullable=False)
+    is_live: Mapped[bool | None] = mapped_column(Boolean)
+    reason: Mapped[str | None] = mapped_column(Text)
 
 
 class Sighting(Base):

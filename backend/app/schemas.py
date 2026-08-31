@@ -50,6 +50,7 @@ class CameraOut(BaseModel):
 
     is_live: bool | None
     last_successful_connect: datetime | None
+    health_reason: str | None
     analytics_enabled: bool
 
     # A plain internal reference id, not sensitive like the source's URL/
@@ -167,6 +168,18 @@ class BulkImportResult(BaseModel):
     updated: int
     failed: int
     results: list[BulkImportRowResult]
+
+
+class CameraHealthObservationOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    observed_at: datetime
+    status: str
+    source: str
+    transport_ok: str
+    is_live: bool | None
+    reason: str | None
 
 
 class SyncResult(BaseModel):

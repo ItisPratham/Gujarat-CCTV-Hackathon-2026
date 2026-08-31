@@ -13,6 +13,7 @@ GET  /api/cameras                 list + filter (q, department, camera_type, anp
 GET  /api/cameras/export          filtered, department-scoped CSV registry download
 POST /api/cameras                 manual onboarding -- register a camera not in the sandbox catalogue
 GET  /api/cameras/:id             single camera
+GET  /api/cameras/:id/health-history bounded, department-scoped probe observation history (?limit=1..500)
 PUT  /api/cameras/:id             operator field updates
 POST /api/cameras/bulk            validated CSV create/update import
 POST /api/sync                    re-run catalogue sync (Stage 1)
@@ -133,6 +134,16 @@ already visible to the caller under ADR 0003; it never exports RTSP/HLS/WebRTC
 source endpoints. The export records a `camera_registry.exported` audit event
 with the filter values and row count. CSV is the implemented export format;
 JSON export and per-read/denial audit remain open requirement gaps.
+
+**Probe health history.** Each completed `POST /api/probe` writes an
+append-only `camera_health_observations` row for every probed camera. It records
+the UTC observation time, `healthy` or `offline` result, actual transport,
+catalogue `is_live` value, and a redacted operator-readable failure reason when
+the probe could not connect. The latest failure is also exposed as
+`CameraOut.health_reason`; a later successful probe clears it while retaining
+the history. `GET /api/cameras/{camera_id}/health-history` is viewer-scoped by
+department and returns newest observations first. The current API has no
+maintenance work-order model yet.
 
 **Named catalogue sources (`/api/catalogue-sources`).** The original single-source sync above (`POST /api/sync`, against `settings.sandbox_catalogue_url`) is untouched -- it's the one thing GOV-ING-001 actually requires, so nothing here risks it. This is a separate, additive path for onboarding an arbitrary *second* named catalogue (e.g. a department's own feed) without touching that env-configured source. Registering a source and triggering its sync are both super-admin-only; `auth_secret` is accepted on create/update but never returned by any response, and the request is SSRF-hardened -- the hostname is resolved and a loopback/private/link-local address is rejected unless the source's own `allow_private_host` opts in (needed for local/test catalogues). Each source declares an `adapter` validated against a small registry (`app/pipeline/catalogue_sources.py`; only `sentinel_default` -- the one catalogue shape this project has actually seen -- exists today). Cameras synced from a source are namespaced `src{source.id}-{raw_id}` (two different customer catalogues could easily reuse the same small integers) and carry `source_id` for provenance (`NULL` means the original sync or manual onboarding, unchanged); the disappeared-camera check is scoped per source so one source's absence list can never mention another's. A source with cameras still attached can't be deleted (`409`, matching the "registry is durable" philosophy Stage 1 already follows) -- deactivate it instead.
 

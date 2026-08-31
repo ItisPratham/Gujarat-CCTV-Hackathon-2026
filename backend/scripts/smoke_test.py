@@ -198,6 +198,18 @@ def test_manual_camera_lifecycle(ctx):
         if r_bad.status_code != 422:
             return False, f"invalid department should 422, got {r_bad.status_code}"
 
+        # Metadata-only camera has no endpoint, so a single-camera probe is a
+        # deterministic, offline-safe transition to an `offline` observation.
+        probe = ctx.client.post("/api/probe", params={"camera_id": cam["camera_id"]})
+        if probe.status_code != 200 or probe.json()["results"][0]["transport_ok"] != "none":
+            return False, f"metadata-only probe should be offline, got {probe.status_code}: {probe.text[:200]}"
+        history = ctx.client.get(f"/api/cameras/{cam['camera_id']}/health-history")
+        if history.status_code != 200 or not history.json():
+            return False, f"health history -> HTTP {history.status_code}"
+        observation = history.json()[0]
+        if observation["status"] != "offline" or observation["transport_ok"] != "none" or not observation["reason"]:
+            return False, f"offline health observation wrong: {observation}"
+
         searched = ctx.client.get("/api/cameras", params={"q": "SMOKETEST camera", "camera_type": "fixed"})
         if searched.status_code != 200:
             return False, f"camera search -> HTTP {searched.status_code}"
@@ -217,6 +229,8 @@ def test_manual_camera_lifecycle(ctx):
         audited = {(event["action"], event["target_id"]) for event in audit}
         if ("camera.created", cam["camera_id"]) not in audited or ("camera.updated", cam["camera_id"]) not in audited:
             return False, "camera create/update audit events missing"
+        if ("camera.probed", cam["camera_id"]) not in audited:
+            return False, "camera probe audit event missing"
         if not any(
             event["action"] == "camera_registry.exported"
             and event["result"] == "success"
@@ -232,7 +246,7 @@ def test_manual_camera_lifecycle(ctx):
         ):
             return False, "camera CSV export audit event missing"
 
-        return True, f"created {created_ids}, search/type-filter/CSV export/audit all correct"
+        return True, f"created {created_ids}, offline history/search/export/audit all correct"
     finally:
         for cid in created_ids:
             ctx.sql("DELETE FROM cameras WHERE camera_id = %s", (cid,))

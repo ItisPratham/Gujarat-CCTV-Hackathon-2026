@@ -8,14 +8,22 @@ from geoalchemy2.elements import WKTElement
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.auth_service import AuthContext, add_audit_event, authorised_departments, get_current_auth, require_super_admin
+from app.auth_service import (
+    AuthContext,
+    add_audit_event,
+    authorised_departments,
+    get_authorised_camera,
+    get_current_auth,
+    require_super_admin,
+)
 from app.db import get_session
 from app.models.auth import Department
-from app.models.camera import CAMERA_TYPES, Camera
+from app.models.camera import CAMERA_TYPES, Camera, CameraHealthObservation
 from app.schemas import (
     BulkImportResult,
     BulkImportRowResult,
     CameraCreate,
+    CameraHealthObservationOut,
     CameraOperatorUpdate,
     CameraOut,
 )
@@ -77,6 +85,7 @@ _CAMERA_EXPORT_COLUMNS = (
     "is_live",
     "transport_ok",
     "last_successful_connect",
+    "health_reason",
     "anpr_viable",
     "anpr_notes",
     "last_surveyed_at",
@@ -220,6 +229,26 @@ async def get_camera(
     if not auth.has_department(camera.department):
         raise HTTPException(status_code=403, detail="Department access denied")
     return camera
+
+
+@router.get("/cameras/{camera_id}/health-history", response_model=list[CameraHealthObservationOut])
+async def camera_health_history(
+    camera_id: str,
+    limit: int = 100,
+    auth: AuthContext = Depends(get_current_auth),
+    session: AsyncSession = Depends(get_session),
+):
+    """Return bounded, append-only probe observations for an authorised camera."""
+    if not 1 <= limit <= 500:
+        raise HTTPException(status_code=422, detail="limit must be between 1 and 500")
+    await get_authorised_camera(session, auth, camera_id, "viewer")
+    stmt = (
+        select(CameraHealthObservation)
+        .where(CameraHealthObservation.camera_id == camera_id)
+        .order_by(CameraHealthObservation.observed_at.desc(), CameraHealthObservation.id.desc())
+        .limit(limit)
+    )
+    return (await session.execute(stmt)).scalars().all()
 
 
 async def _next_manual_camera_id(session: AsyncSession) -> str:
