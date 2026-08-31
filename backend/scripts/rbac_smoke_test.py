@@ -249,8 +249,19 @@ def main() -> int:
             and event["details"] == {"method": "GET", "status_code": 403, "reason": "authorisation"}
             for event in audit_page["events"][:new_event_count]
         )
+        protected_audit_id = audit_page["events"][0]["id"]
+        for statement, label in (
+            ("UPDATE audit_events SET action = 'tampered' WHERE id = %s", "update"),
+            ("DELETE FROM audit_events WHERE id = %s", "delete"),
+        ):
+            try:
+                sql(statement, (protected_audit_id,))
+            except psycopg2.Error as exc:
+                assert "append-only" in str(exc), f"unexpected audit {label} failure: {exc}"
+            else:
+                raise AssertionError(f"audit {label} should be rejected by the database trigger")
 
-        print("PASS: authentication, approvals, home/cross-department scope, camera maintenance controls, read/denial audit, scoped CSV export, and audit")
+        print("PASS: authentication, approvals, home/cross-department scope, camera maintenance controls, read/denial audit, scoped CSV export, and database-immutable audit")
         return 0
     finally:
         for client in (viewer, department_admin, super_client, public):

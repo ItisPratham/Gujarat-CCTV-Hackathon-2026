@@ -208,7 +208,7 @@ Do not build the following speculative infrastructure for this increment:
 - Vehicle re-identification or appearance embeddings
 - Central video storage or recording (that is Model 4; this build is Model 1 + 2)
 
-Department authentication/RBAC, registry text/type filtering, department-scoped CSV/JSON exports, health-oriented GIS markers, optional indicative coverage planning rings, probe-health and maintenance work-order history, and application-append-only state-change/export/read/denial audit events are implemented under ADR 0003. Database-level immutable retention/export, live-feed health-transition evidence, and browser reproduction evidence remain mandatory Model 1 work. They are not out of scope and cannot be deferred solely by this build spec.
+Department authentication/RBAC, registry text/type filtering, department-scoped CSV/JSON exports, health-oriented GIS markers, optional indicative coverage planning rings, probe-health and maintenance work-order history, and state-change/export/read/denial audit events are implemented under ADR 0003. Database migration `202608311800` also rejects application-role audit-row updates and deletes, except the required account-deletion FK cleanup. External immutable audit retention/export, live-feed health-transition evidence, and browser reproduction evidence remain mandatory Model 1 work. They are not out of scope and cannot be deferred solely by this build spec.
 
 ---
 
