@@ -9,6 +9,7 @@ from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 
+from app import log_stream
 from app.audit_middleware import append_access_audit
 from app.auth_service import AuthContext, ensure_seed_super_admin, get_current_auth
 from app.routers import (
@@ -20,12 +21,17 @@ from app.routers import (
     gap_analysis,
     hls_proxy,
     investigate,
+    logs,
     pipeline,
     sightings,
     watchlist,
 )
 
 logging.basicConfig(level=logging.INFO)
+# Mirror this process's log output into an in-memory ring buffer so the
+# operator console's Logs panel can stream it live (see log_stream.py and
+# routers/logs.py). Installed at import time, before uvicorn emits anything.
+log_stream.install()
 
 
 @asynccontextmanager
@@ -91,6 +97,7 @@ async def audit_authenticated_access(request, call_next):
     await append_access_audit(request, response.status_code)
     return response
 
+app.include_router(logs.router, prefix="/api", tags=["logs"])
 app.include_router(cameras.router, prefix="/api", tags=["cameras"])
 app.include_router(catalogue_sources.router, prefix="/api", tags=["catalogue-sources"])
 app.include_router(auth.router, prefix="/api", tags=["authentication", "authorisation"])

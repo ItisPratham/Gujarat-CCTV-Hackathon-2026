@@ -3,8 +3,56 @@
 // sniffing so a plain-text/PDF response doesn't get force-parsed as JSON.
 export const API = "/api";
 
+// --------------------------------------------------------------------------
+// Client-side API-call log, for the Logs panel's "FE" tab.
+//
+// Every call through api() records one entry (method, path, status, ms, and
+// any error) into a bounded ring buffer. This is the frontend's own view of
+// its traffic -- the counterpart to the backend/worker streams the panel
+// shows in its other tabs -- and it is captured here, at the single choke
+// point every request already passes through, rather than by patching fetch
+// globally. Buffer only; nothing is sent anywhere.
+// --------------------------------------------------------------------------
+const FE_LOG_MAX = 500;
+const _feLogs = [];
+const _feSubs = new Set();
+let _feSeq = 0;
+
+function recordFeLog(entry) {
+  const row = { seq: ++_feSeq, ts: Date.now() / 1000, ...entry };
+  _feLogs.push(row);
+  if (_feLogs.length > FE_LOG_MAX) _feLogs.shift();
+  for (const cb of _feSubs) {
+    try {
+      cb(row);
+    } catch {
+      // a bad subscriber must not break request logging
+    }
+  }
+}
+
+export function getFeLogs() {
+  return _feLogs.slice();
+}
+
+export function subscribeFeLogs(cb) {
+  _feSubs.add(cb);
+  return () => _feSubs.delete(cb);
+}
+
 export async function api(path, opts = {}) {
-  const resp = await fetch(API + path, { credentials: "same-origin", ...opts });
+  const method = (opts.method || "GET").toUpperCase();
+  const started = performance.now();
+  let resp;
+  try {
+    resp = await fetch(API + path, { credentials: "same-origin", ...opts });
+  } catch (err) {
+    // Network-level failure (server down, connection reset) -- never reached
+    // the status line, so log it distinctly as status 0.
+    recordFeLog({ method, path, status: 0, ms: Math.round(performance.now() - started), error: String(err) });
+    throw err;
+  }
+  const ms = Math.round(performance.now() - started);
   if (!resp.ok) {
     let detail = resp.statusText;
     try {
@@ -13,11 +61,13 @@ export async function api(path, opts = {}) {
     } catch {
       // response wasn't JSON; keep statusText
     }
+    recordFeLog({ method, path, status: resp.status, ms, error: detail });
     if (resp.status === 401 && path !== "/auth/login") {
       window.dispatchEvent(new CustomEvent("sentinel:unauthorised"));
     }
     throw new Error(`${resp.status}: ${detail}`);
   }
+  recordFeLog({ method, path, status: resp.status, ms });
   const ct = resp.headers.get("content-type") || "";
   if (resp.status === 204) return null;
   return ct.includes("application/json") ? resp.json() : resp.text();
