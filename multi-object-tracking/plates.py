@@ -242,6 +242,21 @@ class PlateVote:
             return text, score, votes
         return None, score, votes
 
+    def best_evidence(self):
+        """(raw_text, confidence, width) of this track's single
+        highest-confidence read -- for Section 5's evidence-record
+        requirement (raw OCR text, distinct from the normalised/repaired
+        `plate` a sighting reports). "Raw" here means before format-repair,
+        not before normalise() -- reads are stored post-normalise already;
+        capturing the true pre-normalise string would need a second field
+        threaded through read_crop(), deferred as out of scope for what
+        this evidence is actually for (showing an operator what OCR
+        genuinely saw, not exact-byte forensics)."""
+        if not self.reads:
+            return None, 0.0, 0
+        text, conf, width, _edits = max(self.reads, key=lambda r: r[1])
+        return text, conf, width
+
 
 class PlateReader:
     """Detect and read plates inside vehicle crops.
@@ -369,6 +384,13 @@ class PlateReader:
         if track_id not in self.votes:
             return None, 0.0, 0
         return self.votes[track_id].confirmed(min_votes)
+
+    def best_evidence(self, track_id):
+        """(raw_text, confidence, width) of this track's best individual
+        read -- see PlateVote.best_evidence's docstring."""
+        if track_id not in self.votes:
+            return None, 0.0, 0
+        return self.votes[track_id].best_evidence()
 
     def read_vehicles(self, frame, boxes, track_ids, frame_count, every):
         """Run plate OCR on this frame's vehicle crops.

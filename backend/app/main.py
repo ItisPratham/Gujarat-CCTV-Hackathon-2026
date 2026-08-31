@@ -42,11 +42,13 @@ async def lifespan(_app: FastAPI):
     await investigate.reconcile_ingest_on_startup()
     supervisor_task = asyncio.create_task(analytics.supervisor_loop())
     ingest_supervisor_task = asyncio.create_task(investigate.ingest_supervisor_loop())
+    evidence_retention_task = asyncio.create_task(sightings.evidence_retention_loop())
     try:
         yield
     finally:
         supervisor_task.cancel()
         ingest_supervisor_task.cancel()
+        evidence_retention_task.cancel()
 
 
 app = FastAPI(

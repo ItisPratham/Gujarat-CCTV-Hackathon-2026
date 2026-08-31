@@ -343,6 +343,18 @@ class SightingCreate(BaseModel):
     frame_pts_ms: int | None = None
     epoch_id: int = 0
 
+    # Evidence fields (Section 5 live-test Phase 3), all optional -- a
+    # worker without --plates, or a track whose crop never cleared the
+    # size gate, still reports a sighting with none of these. The image
+    # itself is never carried in this JSON payload: the worker (same host
+    # as the backend, same convention as recordings_dir) writes the crop
+    # directly under settings.evidence_dir and reports only the resulting
+    # relative path.
+    raw_ocr_text: str | None = None
+    bbox: dict | None = None
+    model_version: str | None = None
+    evidence_path: str | None = None
+
 
 class SightingOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
@@ -356,6 +368,16 @@ class SightingOut(BaseModel):
     confidence: float | None
     frame_pts_ms: int | None
     epoch_id: int
+    raw_ocr_text: str | None = None
+    bbox: dict | None = None
+    model_version: str | None = None
+
+    # Deliberately not the raw evidence_path -- same "capability flag, not
+    # the endpoint" discipline as Camera.stream_available. A caller that
+    # wants the image requests GET /sightings/{id}/evidence, which
+    # rechecks department authorisation and returns 404 once retention has
+    # actually deleted the file (not just when this flag looks stale).
+    has_evidence: bool = False
 
 
 class SightingIngestResult(BaseModel):
@@ -438,6 +460,7 @@ class JourneyStop(BaseModel):
     confidence: float | None
     vehicle_type: str | None
     epoch_id: int
+    has_evidence: bool = False
 
 
 class VehicleJourney(BaseModel):
@@ -475,6 +498,7 @@ class AlertOut(BaseModel):
     # an alert without these joins resolving would be a data-integrity bug,
     # not a display nicety, since the FKs are non-nullable.
     plate: str
+    has_evidence: bool = False
     camera_name: str
     location_text: str
     department: str | None

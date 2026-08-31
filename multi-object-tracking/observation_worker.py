@@ -29,7 +29,9 @@ import os
 import time
 import urllib.error
 import urllib.request
+from pathlib import Path
 
+import cv2
 from ultralytics import YOLO
 
 import camera_feeds as feeds
@@ -58,6 +60,11 @@ def parse_args():
     parser.add_argument("--telemetry-dir", type=str, default="worker_logs",
                         help="Where to publish detector status/snapshot files "
                              "(default: worker_logs)")
+    parser.add_argument("--evidence-dir", type=str, default=None,
+                        help="Absolute path to write per-sighting evidence crops "
+                             "under (Section 5 Phase 3). Omit to skip evidence "
+                             "capture entirely -- a sighting still reports fine "
+                             "with no evidence_path.")
     plates_mod.add_plate_args(parser)
     tc.add_common_args(parser)
     args = parser.parse_args()
@@ -105,6 +112,40 @@ def confirmed_confidence(plate_reader, track_id, text):
         return None
     matching = [conf for t, conf, _w, _e in vote.reads if t == text]
     return sum(matching) / len(matching) if matching else None
+
+
+def box_to_bbox_and_crop(frame, box):
+    """xywh box -> (bbox dict in pixel coords, cropped ndarray or None).
+
+    Same xywh->xyxy clamp as PlateReader.read_vehicles -- kept separate
+    since that method only returns the crop, not the coordinates the
+    evidence record also needs.
+    """
+    h, w = frame.shape[:2]
+    x, y, bw, bh = box
+    x1, y1 = max(0, int(x - bw / 2)), max(0, int(y - bh / 2))
+    x2, y2 = min(w, int(x + bw / 2)), min(h, int(y + bh / 2))
+    bbox = {"x1": x1, "y1": y1, "x2": x2, "y2": y2, "frame_width": w, "frame_height": h}
+    if x2 - x1 < 2 or y2 - y1 < 2:
+        return bbox, None
+    return bbox, frame[y1:y2, x1:x2]
+
+
+def write_evidence_crop(evidence_dir, camera_id, track_id, seen_at, crop):
+    """Write one evidence crop to <evidence_dir>/<camera_id>/....jpg.
+
+    Returns the path relative to evidence_dir (what the backend stores as
+    sightings.evidence_path), or None if there's nowhere to write it or
+    nothing worth writing.
+    """
+    if evidence_dir is None or crop is None:
+        return None
+    rel_name = f"{camera_id}/track-{track_id}-{int(seen_at.timestamp() * 1000)}.jpg"
+    out_path = Path(evidence_dir) / rel_name
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    if not cv2.imwrite(str(out_path), crop):
+        return None
+    return rel_name
 
 
 def main():
@@ -254,7 +295,7 @@ def main():
                 },
             )
 
-            for track_id, cls_id in zip(track_ids, class_ids):
+            for box, track_id, cls_id in zip(boxes, track_ids, class_ids):
                 if track_id in reported_tracks:
                     continue
                 text, _score, votes = plate_reader.confirmed(track_id)
@@ -267,6 +308,10 @@ def main():
                           f"is not yet time-anchored; skipping report")
                     continue
 
+                raw_text, _raw_conf, _raw_width = plate_reader.best_evidence(track_id)
+                bbox, crop = box_to_bbox_and_crop(frame, box)
+                evidence_path = write_evidence_crop(args.evidence_dir, args.camera_id, track_id, seen_at, crop)
+
                 payload = {
                     "camera_id": args.camera_id,
                     "plate": text,
@@ -275,6 +320,10 @@ def main():
                     "seen_at": seen_at.isoformat(),
                     "frame_pts_ms": int(pts_ms) if pts_ms is not None else None,
                     "epoch_id": epoch_id,
+                    "raw_ocr_text": raw_text,
+                    "bbox": bbox,
+                    "model_version": args.model,
+                    "evidence_path": evidence_path,
                 }
                 response = post_sighting(args.report_to, payload)
                 if response is not None:

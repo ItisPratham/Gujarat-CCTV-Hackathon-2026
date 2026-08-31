@@ -362,6 +362,11 @@ async def _start_worker(camera_id: str, mode: str, model: str, session: AsyncSes
     # that whole redundant, catalogue-availability-coupled lookup.
     if camera.hls_url:
         worker_args += ["--url", camera.hls_url]
+    if mode == "vehicle":
+        # Absolute, not relative: the worker's cwd is _WORKER_DIR
+        # (multi-object-tracking/), not this process's -- a relative
+        # evidence_dir would silently land in the wrong folder.
+        worker_args += ["--evidence-dir", str(Path(settings.evidence_dir).resolve())]
 
     worker_env = os.environ.copy()
     worker_env.setdefault("SANDBOX_CATALOGUE_URL", settings.sandbox_catalogue_url)

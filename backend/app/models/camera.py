@@ -13,6 +13,7 @@ from sqlalchemy import (
     Text,
     func,
 )
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db import Base
@@ -199,3 +200,22 @@ class Sighting(Base):
     # discontinuity (e.g. the sandbox's simulated-live loop). frame_pts_ms is
     # only comparable to another row's within the same (camera_id, epoch_id).
     epoch_id: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+
+    # Evidence fields (Section 5 live-test Phase 3). `plate` above is
+    # already the normalised/format-repaired value the watchlist actually
+    # matches against; raw_ocr_text is what OCR's single best individual
+    # read said before that repair, kept as a separate, honest fact.
+    raw_ocr_text: Mapped[str | None] = mapped_column(Text)
+    bbox: Mapped[dict | None] = mapped_column(JSONB)
+    model_version: Mapped[str | None] = mapped_column(Text)
+    # Relative path under settings.evidence_dir. The row is the durable
+    # record even after the file is removed by retention (see
+    # app/pipeline/evidence.py) -- never nulled on expiry, only the bytes
+    # disappear. Mirrors Track.thumb_path's same split in Investigate.
+    evidence_path: Mapped[str | None] = mapped_column(Text)
+
+    @property
+    def has_evidence(self) -> bool:
+        """Public API capability flag; the raw path stays server-side --
+        same discipline as Camera.stream_available for stream URLs."""
+        return bool(self.evidence_path)

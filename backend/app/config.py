@@ -67,6 +67,16 @@ class Settings(BaseSettings):
     ingest_heartbeat_stale_seconds: float = 90.0
     ffmpeg_normalise_timeout_seconds: float = 1800.0
 
+    # Section 5 live-test Phase 3: a bounded evidence crop per confirmed
+    # sighting (plate.py's PlateReader.best_evidence() + the current
+    # frame's box). Same "files on disk, path in DB" split as recordings_dir
+    # above -- short retention on purpose (a live sighting's evidence is
+    # for immediate operator review, not indefinite storage); the sighting
+    # row and everything derived from it (alert, journey stop) keeps its
+    # evidence_path forever, only the file itself expires.
+    evidence_dir: str = "evidence"
+    evidence_retention_hours: float = 72.0
+
 
 @lru_cache
 def get_settings() -> Settings:

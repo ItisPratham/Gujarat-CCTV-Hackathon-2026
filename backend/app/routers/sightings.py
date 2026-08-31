@@ -1,11 +1,22 @@
-from datetime import datetime, timedelta
+import asyncio
+import logging
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException
+from fastapi.responses import FileResponse
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import plate_format
-from app.auth_service import AuthContext, authorised_departments, get_current_auth, require_worker_token
+from app.auth_service import (
+    AuthContext,
+    authorised_departments,
+    get_current_auth,
+    require_department_access,
+    require_worker_token,
+)
+from app.config import get_settings
 from app.db import get_session
 from app.models.alert import Alert
 from app.models.camera import Camera, Sighting
@@ -13,6 +24,9 @@ from app.models.watchlist import WatchlistEntry
 from app.schemas import JourneyStop, SightingCreate, SightingIngestResult, SightingOut, VehicleJourney
 
 router = APIRouter()
+logger = logging.getLogger(__name__)
+
+EVIDENCE_RETENTION_SWEEP_SECONDS = 3600.0
 
 # How long an OPEN alert for the same (plate, watchlist entry) suppresses a
 # new one. Not specified anywhere in the spec; chosen as a reasonable default
@@ -43,6 +57,10 @@ async def create_sighting(
         confidence=payload.confidence,
         frame_pts_ms=payload.frame_pts_ms,
         epoch_id=payload.epoch_id,
+        raw_ocr_text=payload.raw_ocr_text,
+        bbox=payload.bbox,
+        model_version=payload.model_version,
+        evidence_path=payload.evidence_path,
     )
     session.add(sighting)
     await session.flush()  # assigns sighting.id without ending the transaction
@@ -119,6 +137,29 @@ async def list_sightings(
     return (await session.execute(stmt)).scalars().all()
 
 
+@router.get("/sightings/{sighting_id}/evidence")
+async def get_sighting_evidence(
+    sighting_id: int,
+    auth: AuthContext = Depends(get_current_auth),
+    session: AsyncSession = Depends(get_session),
+):
+    """The evidence crop for one sighting -- mirrors investigate.py's
+    get_track_thumb: 404 if the sighting never had evidence, and 404 (not
+    500) if retention has already deleted the file out from under a still-
+    live evidence_path reference."""
+    sighting = await session.get(Sighting, sighting_id)
+    if sighting is None:
+        raise HTTPException(status_code=404, detail=f"Sighting {sighting_id} not found")
+    camera = await session.get(Camera, sighting.camera_id)
+    require_department_access(auth, camera.department if camera else None)
+    if not sighting.evidence_path:
+        raise HTTPException(status_code=404, detail="No evidence recorded for this sighting")
+    path = Path(get_settings().evidence_dir) / sighting.evidence_path
+    if not path.exists():
+        raise HTTPException(status_code=404, detail="Evidence image has expired and is no longer on disk")
+    return FileResponse(path, media_type="image/jpeg")
+
+
 @router.get("/vehicles/{plate}/journey", response_model=VehicleJourney)
 async def vehicle_journey(
     plate: str,
@@ -163,6 +204,7 @@ async def vehicle_journey(
                 confidence=float(sighting.confidence) if sighting.confidence is not None else None,
                 vehicle_type=sighting.vehicle_type,
                 epoch_id=sighting.epoch_id,
+                has_evidence=sighting.has_evidence,
             )
         )
 
@@ -176,3 +218,43 @@ async def vehicle_journey(
         unplaced_stops=unplaced,
         restricted_stops=restricted,
     )
+
+
+def sweep_expired_evidence_files() -> int:
+    """Delete evidence files older than evidence_retention_hours.
+
+    File-only, same split as everything else here: the sightings row
+    (and evidence_path itself) is never touched -- has_evidence and the
+    GET .../evidence endpoint both key off evidence_path being non-null,
+    not off the file being present, so the endpoint's own 404-on-missing
+    check is what turns "expired" into an honest answer, not this sweep.
+    Runs on the filesystem only (no DB query needed): every evidence file
+    is named track-<id>-<seen_at ms>.jpg, so its age is in its own mtime.
+    """
+    settings = get_settings()
+    root = Path(settings.evidence_dir)
+    if not root.is_dir():
+        return 0
+    cutoff = datetime.now(timezone.utc).timestamp() - settings.evidence_retention_hours * 3600
+    removed = 0
+    for path in root.glob("*/*.jpg"):
+        try:
+            if path.stat().st_mtime < cutoff:
+                path.unlink()
+                removed += 1
+        except OSError as exc:
+            logger.warning("evidence retention: could not remove %s: %s", path, exc)
+    return removed
+
+
+async def evidence_retention_loop() -> None:
+    """Background sweep, same shape as analytics.supervisor_loop -- runs
+    for the lifetime of the app, started from main.py's lifespan."""
+    while True:
+        try:
+            removed = await asyncio.to_thread(sweep_expired_evidence_files)
+            if removed:
+                logger.info("evidence retention: removed %d expired file(s)", removed)
+        except Exception:
+            logger.exception("evidence retention sweep failed")
+        await asyncio.sleep(EVIDENCE_RETENTION_SWEEP_SECONDS)

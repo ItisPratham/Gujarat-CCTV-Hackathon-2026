@@ -24,7 +24,7 @@ def _detail_stmt():
     """Alert joined to the plate/camera/watchlist context the UI needs to
     show anything meaningful -- none of this lives on the alert row itself."""
     return (
-        select(Alert, Sighting.plate, Camera.name, Camera.location_text,
+        select(Alert, Sighting.plate, Sighting.evidence_path, Camera.name, Camera.location_text,
                Camera.department, WatchlistEntry.reason_code, WatchlistEntry.severity)
         .join(Sighting, Sighting.id == Alert.sighting_id)
         .join(Camera, Camera.camera_id == Alert.camera_id)
@@ -33,7 +33,7 @@ def _detail_stmt():
 
 
 def _to_out(row) -> AlertOut:
-    alert, plate, camera_name, location_text, department, reason_code, severity = row
+    alert, plate, evidence_path, camera_name, location_text, department, reason_code, severity = row
     return AlertOut(
         id=alert.id,
         sighting_id=alert.sighting_id,
@@ -47,6 +47,7 @@ def _to_out(row) -> AlertOut:
         resolved_at=alert.resolved_at,
         created_at=alert.created_at,
         plate=plate,
+        has_evidence=bool(evidence_path),
         camera_name=camera_name,
         location_text=location_text,
         department=department,
