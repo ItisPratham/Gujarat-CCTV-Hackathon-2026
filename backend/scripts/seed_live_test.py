@@ -67,6 +67,7 @@ def seed(base_url: str) -> dict:
     resp.raise_for_status()
 
     created_camera_ids = []
+    camera_id_by_role = {}
     watchlist_id = None
     try:
         for cam in manifest["cameras"]:
@@ -88,6 +89,7 @@ def seed(base_url: str) -> dict:
             resp.raise_for_status()
             body = resp.json()
             created_camera_ids.append(body["camera_id"])
+            camera_id_by_role[role] = body["camera_id"]
             print(f"[{role}] camera {body['camera_id']} created, stream_available={body['stream_available']}")
 
         resp = client.post(
@@ -106,7 +108,15 @@ def seed(base_url: str) -> dict:
     finally:
         client.close()
 
-    state = {"camera_ids": created_camera_ids, "watchlist_id": watchlist_id, "plate": manifest["plate"]}
+    state = {
+        "camera_ids": created_camera_ids,
+        # role -> backend camera_id, so a caller (run_live_test.py) that
+        # only knows fixture roles like "test-camera-a" can resolve the
+        # real registry id it needs to call the rest of the API with.
+        "camera_id_by_role": camera_id_by_role,
+        "watchlist_id": watchlist_id,
+        "plate": manifest["plate"],
+    }
     with open(_STATE_PATH, "w") as f:
         json.dump(state, f, indent=2)
     print(f"\nWrote {_STATE_PATH}")

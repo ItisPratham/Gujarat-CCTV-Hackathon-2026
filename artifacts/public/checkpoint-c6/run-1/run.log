@@ -1,0 +1,34 @@
+database reachable
+backend reachable and authenticated
+mediamtx/ffmpeg/ffprobe present
+analytics worker environment present
+[b] real plate at [154, 1025, 249, 1058] (detection_confidence=0.52); compositing 'GJ01TT9911'
+[b] clip: /Users/cjsidharth/projects/sentinel26/Gujarat-CCTV-Hackathon-2026/fixtures/live-test/b_clip.mp4
+[c] locating real plate in cam12.jpg...
+[c] real plate at [461, 433, 496, 453] (detection_confidence=0.62); compositing 'GJ01TT9911'
+[c] clip: /Users/cjsidharth/projects/sentinel26/Gujarat-CCTV-Hackathon-2026/fixtures/live-test/c_clip.mp4
+[decoy] locating real plate in cam21.jpg...
+[decoy] real plate at [438, 693, 521, 719] (detection_confidence=0.74); compositing 'GJ05ZZ4321'
+[decoy] clip: /Users/cjsidharth/projects/sentinel26/Gujarat-CCTV-Hackathon-2026/fixtures/live-test/decoy_clip.mp4
+
+Wrote /Users/cjsidharth/projects/sentinel26/Gujarat-CCTV-Hackathon-2026/fixtures/live-test/manifest.json
+fixture rebuilt with plate GJ01TT9911
+relay serving fresh clips
+seeded 3 camera(s), watchlist entry 139
+manual-4: reachable (transport_ok=rtsp)
+manual-5: reachable (transport_ok=rtsp)
+manual-6: reachable (transport_ok=rtsp)
+watchlist entry 139 already active (seeded)
+analytics enabled on 3 camera(s)
+all 3 worker(s) running
+manual-4: sighting confirmed
+manual-5: sighting confirmed
+manual-6: sighting confirmed
+alert 74 status=open
+journey: 3 sighting(s) across 3 camera(s)
+json/csv/html/pdf all exported
+all formats reconcile: 3 stop(s) agree across json/csv/html; pdf is valid
+detection-to-alert latency: 2.55s
+captured worker telemetry for 3 camera(s)
+analytics disabled on all run cameras
+synthetic seed state torn down (cameras + watchlist entry removed)
