@@ -89,9 +89,10 @@ PUT  /api/admin/users/:id/grants/:department
 DELETE /api/admin/users/:id/grants/:department
 GET  /api/admin/audit-events               role-scoped, offset-paginated access/change audit (?limit=1..1000, ?offset>=0)
 GET  /api/admin/audit-events/export        super-admin-only canonical NDJSON audit archive with SHA-256 response header
+POST /api/admin/audit-events/archive       super-admin-only delivery of canonical NDJSON + detached SHA-256 to configured external retention mount
 ```
 
-The surface is authenticated and department-scoped according to ADR 0003, but still diverges from the target contract's resource names, error shape, pagination, and `/api/v1` base path. Login, registration submission/options, and static login assets are public. Health, OpenAPI/Swagger, application data, media relays, and administration require authentication. A live OpenAPI document is served at `/docs` and `/openapi.json` after login. Successful authenticated metadata `GET` calls and authentication/authorisation denials append an audit event using the route template only; query values and raw path parameters are never recorded. HLS/media and high-frequency telemetry *successful reads* are excluded from per-request read audit to avoid unbounded audit volume; their denials are retained. Database migration `202608311800` rejects application-role updates and deletes of `audit_events` (except the existing account-deletion foreign-key actor-reference cleanup); a database superuser can still bypass database controls, and external immutable export is not yet implemented.
+The surface is authenticated and department-scoped according to ADR 0003, but still diverges from the target contract's resource names, error shape, pagination, and `/api/v1` base path. Login, registration submission/options, and static login assets are public. Health, OpenAPI/Swagger, application data, media relays, and administration require authentication. A live OpenAPI document is served at `/docs` and `/openapi.json` after login. Successful authenticated metadata `GET` calls and authentication/authorisation denials append an audit event using the route template only; query values and raw path parameters are never recorded. HLS/media and high-frequency telemetry *successful reads* are excluded from per-request read audit to avoid unbounded audit volume; their denials are retained. Database migration `202608311800` rejects application-role updates and deletes of `audit_events` (except the existing account-deletion foreign-key actor-reference cleanup); a database superuser can still bypass database controls. External archive delivery is implemented, but immutable retention exists only when `AUDIT_ARCHIVE_DIR` is an approved WORM/object-lock mount or service.
 
 `CameraOut` does not return RTSP/HLS/WebRTC values. It exposes `stream_available`; an authorised browser requests media through `/api/hls/...`, where the backend rechecks its department grant before resolving the source endpoint. Camera creation may accept endpoint values from a super admin, but response serialization never echoes them.
 
@@ -121,6 +122,15 @@ sets `Cache-Control: no-store` and emits an `audit.exported` event *after* the
 snapshot is materialised, so its digest/count describe the exact downloaded
 archive. The operator must store the archive and digest in an approved external
 immutable destination; download alone is not immutable retention.
+
+`POST /api/admin/audit-events/archive` is also super-admin-only. It materialises
+the same canonical oldest-first snapshot and its detached `<archive>.sha256`
+file in `AUDIT_ARCHIVE_DIR`, using exclusive file creation so this process never
+overwrites an existing archive. It returns only archive name, count, and digest,
+then appends `audit.archive_delivered`. The directory must be outside the
+repository and must be a platform-administered WORM/object-lock retention mount;
+an ordinary writable folder, including a local test folder, is delivery testing
+only and does not meet immutable-retention acceptance.
 
 **Manual onboarding (`POST /api/cameras`).** camera_id and camera_number are assigned server-side, never supplied by the caller: camera_id is `manual-<n>`, guaranteed disjoint from any catalogue-sourced id so a later `POST /api/sync` can never collide with or silently overwrite a manually-registered row (Stage 1's disappeared-camera check also explicitly excludes `manual-*` ids for the same reason). `rtsp_url`/`hls_url`/`webrtc_url` are nullable on this table specifically to allow metadata-only registration -- a camera can be onboarded before its stream is wired up, and Stage 2/3 already skip cameras with no URL safely.
 

@@ -1,6 +1,8 @@
 import hashlib
 import json
+import os
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
@@ -61,6 +63,65 @@ def _audit_archive_line(event: AuditEvent) -> str:
         "target_type": event.target_type,
     }
     return json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+
+
+def _write_external_audit_archive(content: str, digest: str) -> str:
+    """Write one snapshot to an administrator-provided external retention mount.
+
+    The target is intentionally configured outside version control and outside
+    the application's database.  Exclusive creation prevents this process from
+    overwriting a prior archive; WORM/object-lock enforcement remains a
+    property of the configured destination, not of ordinary filesystem modes.
+    """
+    configured_dir = get_settings().audit_archive_dir
+    if not configured_dir:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="External audit archive destination is not configured",
+        )
+
+    archive_dir = Path(configured_dir).expanduser().resolve()
+    repo_root = Path(__file__).resolve().parents[3]
+    try:
+        archive_dir.relative_to(repo_root)
+    except ValueError:
+        pass
+    else:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="External audit archive destination must be outside the repository",
+        )
+    if not archive_dir.is_dir():
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="External audit archive destination is unavailable",
+        )
+
+    created_at = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    archive_name = f"sentinel-audit-events-{created_at}-{digest[:12]}.ndjson"
+    archive_path = archive_dir / archive_name
+    checksum_path = archive_dir / f"{archive_name}.sha256"
+    try:
+        with archive_path.open("x", encoding="utf-8", newline="\n") as archive_file:
+            archive_file.write(content)
+            archive_file.flush()
+            os.fsync(archive_file.fileno())
+        with checksum_path.open("x", encoding="ascii", newline="\n") as checksum_file:
+            checksum_file.write(f"{digest}  {archive_name}\n")
+            checksum_file.flush()
+            os.fsync(checksum_file.fileno())
+    except FileExistsError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="An audit archive with this immutable name already exists",
+        ) from exc
+    except OSError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="External audit archive delivery failed",
+        ) from exc
+
+    return archive_name
 
 
 async def _grants_for(session: AsyncSession, user_ids: list[int]) -> dict[int, list[UserDepartmentAccess]]:
@@ -592,3 +653,44 @@ async def export_audit_events(
             "X-Sentinel-Audit-SHA256": digest,
         },
     )
+
+
+@router.post("/admin/audit-events/archive", status_code=status.HTTP_201_CREATED)
+async def archive_audit_events_externally(
+    auth: AuthContext = Depends(get_current_auth),
+    session: AsyncSession = Depends(get_session),
+):
+    """Deliver a canonical snapshot to the configured external retention mount.
+
+    This operation is separate from the download endpoint so a browser download
+    never silently writes server-side data.  It is deliberately super-admin
+    only, produces no response containing audit rows, and records delivery only
+    after both the NDJSON and detached digest have been exclusively created.
+    """
+    require_super_admin(auth)
+    events = (
+        await session.execute(select(AuditEvent).order_by(AuditEvent.occurred_at.asc(), AuditEvent.id.asc()))
+    ).scalars().all()
+    content = "".join(f"{_audit_archive_line(event)}\n" for event in events)
+    digest = hashlib.sha256(content.encode("utf-8")).hexdigest()
+    archive_name = _write_external_audit_archive(content, digest)
+
+    add_audit_event(
+        session,
+        actor=auth.user,
+        action="audit.archive_delivered",
+        target_type="audit_events",
+        result="success",
+        details={
+            "archive_name": archive_name,
+            "event_count": len(events),
+            "format": "ndjson",
+            "sha256": digest,
+        },
+    )
+    await session.commit()
+    return {
+        "archive_name": archive_name,
+        "event_count": len(events),
+        "sha256": digest,
+    }

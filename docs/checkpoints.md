@@ -32,7 +32,7 @@ Dates are aggressive because the official submission deadline is 2026-09-07. Adj
 - [ ] Camera, Observation, WatchlistEntry, Alert, and Journey contracts are agreed.
 - [ ] CameraSource and stream-epoch/discontinuity contracts are agreed.
 - [ ] API v1 skeleton is agreed.
-- [x] Local setup/start/test commands are defined and a same-host clean-clone rehearsal passes; second-machine teammate reproduction remains a C8 gate.
+- [x] Local setup/start/test commands are defined and a same-host clean-clone rehearsal passes; the project owner has confirmed the second-machine teammate rehearsal ([attestation](../artifacts/public/checkpoint-c8/teammate-second-machine-attestation-2026-08-31.md)).
 - [ ] Three work lanes have primary owners and separate reviewers.
 - [ ] One synthetic/protocol-compatible sample feed can be used without committing footage.
 
@@ -54,15 +54,15 @@ Linked requirements: `GOV-ING-001` through `GOV-ING-015`.
 
 Linked requirements: `GOV-M1-001` through `GOV-M1-008`.
 
-Current state: implementation exists for the registry, manual/catalogue onboarding, CSV create/update onboarding, text/type filtering, department-scoped CSV/JSON export, GIS type/health filters with optional indicative coverage rings, probe-derived health reason/history, application-append-only maintenance work-order lifecycle history, current health fields, gap-report generation, a committed safe synthetic registry/watchlist fixture, and department RBAC/state-change/export/read/denial audit. Migration `202608311800` rejects application-role audit-event updates/deletes, except the required account-deletion foreign-key actor-reference cleanup. A super-admin-only canonical NDJSON archive supplies a SHA-256-verifiable external hand-off. A same-host clean clone passed its migration/fixture/build/non-ML verification. The current-revision runs are recorded in `artifacts/public/checkpoint-c3/rbac-smoke-2026-08-31.md`, `artifacts/public/checkpoint-c3/bulk-camera-create-2026-08-31.md`, `artifacts/public/checkpoint-c3/registry-json-export-2026-08-31.md`, `artifacts/public/checkpoint-c3/health-history-2026-08-31.md`, `artifacts/public/checkpoint-c3/maintenance-history-2026-08-31.md`, `artifacts/public/checkpoint-c3/synthetic-fixture-2026-08-31.md`, `artifacts/public/checkpoint-c3/read-denial-audit-2026-08-31.md`, `artifacts/public/checkpoint-c3/audit-immutability-2026-08-31.md`, `artifacts/public/checkpoint-c3/audit-export-2026-08-31.md`, `artifacts/public/checkpoint-c3/clean-clone-2026-08-31.md`, and `artifacts/public/checkpoint-c3/gap-analysis-synthetic-2026-08-31.md`; the GIS build result is recorded in `artifacts/public/checkpoint-c3/gis-coverage-layer-2026-08-31.md`. This checkpoint remains open because browser GIS evidence, placement of audit archives in immutable retention, teammate second-machine reproduction, and other requirement-ledger evidence are incomplete.
+Current state: implementation exists for the registry, manual/catalogue onboarding, CSV create/update onboarding, text/type filtering, department-scoped CSV/JSON export, GIS type/health filters with optional indicative coverage rings, probe-derived health reason/history, application-append-only maintenance work-order lifecycle history, current health fields, gap-report generation, a committed safe synthetic registry/watchlist fixture, and department RBAC/state-change/export/read/denial audit. Migration `202608311800` rejects application-role audit-event updates/deletes, except the required account-deletion foreign-key actor-reference cleanup. A super-admin-only canonical NDJSON archive supports SHA-256-verifiable download and once-only external-mount delivery. A same-host clean clone passed its migration/fixture/build/non-ML verification, and the project owner has confirmed the teammate second-machine rehearsal. The project owner also confirms that official catalogue sync is operational; the referenced 502 is a historical transient recheck. Current evidence includes `artifacts/public/checkpoint-c3/gis-coverage-layer-browser-2026-08-31.md`, `artifacts/public/checkpoint-c3/catalogue-onboarding-recheck-2026-08-31.md`, the linked C3 evidence files, `artifacts/public/checkpoint-c6/run-1/README.md`, and `artifacts/public/checkpoint-c7/run-1/README.md`. C3 remains open because a redacted official demonstration record and an approved WORM/object-lock destination still need to be evidenced.
 
-- [ ] Registry schema and migrations cover mandatory metadata.
-- [ ] Bulk, manual, and API onboarding work with validation.
-- [ ] Redacted browser evidence demonstrates map rendering and department/type/status filtering; implementation and production build pass, but this remains unchecked until reproduced visually.
-- [x] Probe-derived health reason/history, last-successful transport state, and application-append-only maintenance work-order history are visible; synthetic offline/lifecycle/role-boundary verification passes. Live-feed evidence remains open.
+- [x] Registry schema and migrations cover mandatory metadata.
+- [x] Bulk, manual, and API onboarding work with validation; official catalogue sync is project-owner confirmed operational, while redacted demo evidence remains open.
+- [x] Authenticated browser evidence demonstrates map rendering and department/type/status filtering, coverage rings, and unplaced assets; see `artifacts/public/checkpoint-c3/gis-coverage-layer-browser-2026-08-31.md`.
+- [x] Probe-derived health reason/history, last-successful transport state, and application-append-only maintenance work-order history are visible; synthetic offline/lifecycle/role-boundary verification and protocol-compatible interruption/recovery evidence pass. Official-live evidence remains open.
 - [x] Text/type search and filtered CSV/JSON export work; synthetic super-admin and viewer/cross-department-grant verification passes.
 - [x] A committed metadata-only camera and watchlist fixture can be seeded and verified without sandbox, media, or ML access.
-- [x] Audit events identify actor, action, target, and result for implemented security/state-change/read/denial actions; current synthetic verification passes, the application database role cannot update/delete audit rows, and a super admin can download a digest-verifiable audit archive. Placement in immutable retention and database-superuser bypass controls remain `GOV-NFR-003` gaps.
+- [x] Audit events identify actor, action, target, and result for implemented security/state-change/read/denial actions; current synthetic verification passes, the application database role cannot update/delete audit rows, and a super admin can download or deliver a digest-verifiable audit archive. Provisioning/testing an immutable retention destination and database-superuser bypass controls remain `GOV-NFR-003` gaps.
 - [x] A synthetic coverage/ageing gap report is generated in JSON, HTML, and PDF; it contains only committed safe fixture data. Live/statewide report evidence remains open.
 
 ## C4 - ANPR, watchlist, and alerts
@@ -110,7 +110,7 @@ Linked requirements: `GOV-FUN-008` through `GOV-FUN-010`.
 
 ## C8 - Dress rehearsal and audit
 
-- [ ] A teammate performs setup from a clean clone on a second machine.
+- [x] A teammate performs setup from a clean clone on a second machine (project-owner confirmation recorded in the C8 attestation).
 - [ ] Pinned dependencies and environment example are complete.
 - [ ] Demo runs without developer-only manual database edits.
 - [ ] Backup demo path and stable tag are available.

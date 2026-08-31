@@ -238,6 +238,18 @@ def main() -> int:
             "target_id", "target_type",
         } for row in archive_rows)
 
+        delivered_archive = super_client.post("/api/admin/audit-events/archive")
+        if delivered_archive.status_code != 201:
+            raise AssertionError(
+                "external audit archive delivery: expected 201, got "
+                f"{delivered_archive.status_code}: {delivered_archive.text[:300]}"
+            )
+        delivered = delivered_archive.json()
+        assert set(delivered) == {"archive_name", "event_count", "sha256"}
+        assert delivered["archive_name"].endswith(".ndjson")
+        assert delivered["event_count"] >= len(archive_rows)
+        assert len(delivered["sha256"]) == 64
+
         audit_page = require(
             super_client.get("/api/admin/audit-events", params={"limit": 1000}),
             200,
@@ -257,6 +269,7 @@ def main() -> int:
             "camera_maintenance.created",
             "camera_maintenance.updated",
             "audit.exported",
+            "audit.archive_delivered",
         } <= actions
         assert any(
             event["action"] == "api.read"

@@ -26,7 +26,7 @@ Human authentication uses opaque random sessions in an HttpOnly, SameSite cookie
 
 The API remains the enforcement point. Camera lists, live relay, observations, alerts, analytics, journeys, reports, and survey frames are scoped by department before response. Journey results disclose the count of restricted stops but not their camera, location, time, or department. Raw RTSP/HLS/WebRTC endpoints remain server-side; clients receive only `stream_available` and use the authenticated relay.
 
-Application audit events are append-only through the API and record actor, UTC time, action, target, department, result, and optional details for authentication, approvals, grants, account state, registry changes, watchlist changes, and alert transitions. Authenticated metadata `GET` responses and authentication/authorisation denials are also recorded centrally against the matched route template, never raw URL/query values. High-frequency HLS/media and telemetry *successful reads* are excluded to prevent audit-volume amplification; denials remain auditable. Migration `202608311800` adds a database trigger that rejects audit-row updates and deletes for the application database role. It permits only the database-managed `actor_user_id` → `NULL` update required by the existing account-deletion foreign key.
+Application audit events are append-only through the API and record actor, UTC time, action, target, department, result, and optional details for authentication, approvals, grants, account state, registry changes, watchlist changes, and alert transitions. Authenticated metadata `GET` responses and authentication/authorisation denials are also recorded centrally against the matched route template, never raw URL/query values. High-frequency HLS/media and telemetry *successful reads* are excluded to prevent audit-volume amplification; denials remain auditable. Migration `202608311800` adds a database trigger that rejects audit-row updates and deletes for the application database role. It permits only the database-managed `actor_user_id` → `NULL` update required by the existing account-deletion foreign key. A super admin may download a canonical snapshot or explicitly deliver it, with a detached SHA-256 checksum and exclusive-create semantics, to an administrator-configured external retention mount.
 
 ## Consequences
 
@@ -41,7 +41,7 @@ Positive:
 Negative:
 
 - local passwords and sessions are suitable only for the demo, not production SSO;
-- the trigger protects audit rows from application-role `UPDATE`/`DELETE`, but a database superuser or schema owner can still alter the trigger or table; immutable external retention/export remains necessary before a hosted or production use;
+- the trigger protects audit rows from application-role `UPDATE`/`DELETE`, but a database superuser or schema owner can still alter the trigger or table; the application now delivers snapshots to an external mount, but that destination must be provisioned with WORM/object-lock retention before a hosted or production use;
 - high-frequency HLS/media and telemetry successful reads are deliberately excluded from per-request audit to prevent audit-volume amplification;
 - account recovery, MFA, CSRF tokens, rate limiting, session rotation policy, and central revocation are not production-complete; and
 - the current department name is a stable key, so renaming a department is deliberately unsupported.
@@ -56,4 +56,4 @@ Negative:
 
 - `backend/scripts/rbac_smoke_test.py` must pass against a migrated local database.
 - The general smoke suite must continue to pass with authentication and worker credentials enabled.
-- Revisit before any hosted or production pilot to integrate an authorised identity provider, MFA, stronger session controls, CSRF/rate-limit protections, immutable audit export, and centrally managed secrets.
+- Revisit before any hosted or production pilot to integrate an authorised identity provider, MFA, stronger session controls, CSRF/rate-limit protections, a tested WORM/object-lock audit-retention destination, and centrally managed secrets.

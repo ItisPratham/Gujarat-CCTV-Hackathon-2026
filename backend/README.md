@@ -106,17 +106,18 @@ cd backend
 
 `scripts/smoke_test.py` exercises a useful API slice against a running backend: authenticated camera CRUD, deterministic offline probe/health-history and maintenance-work-order lifecycle verification, CSV create/update validation, catalogue sync, gap-analysis export, watchlist CRUD/bulk import, worker-authenticated sighting ingestion, watchlist matching, alert deduplication/lifecycle, and journey lookup. Its created rows use a `SMOKETEST` marker and are cleaned up afterward. The test process must have the same `SUPER_ADMIN_*` and `WORKER_API_TOKEN` settings as the backend.
 
-`scripts/rbac_smoke_test.py` uses synthetic accounts/cameras to verify unauthenticated denial, the two-level approval flow, viewer/operator boundaries, home and cross-department grants, camera-maintenance controls, read/denial audit coverage, the paginated audit-event response, database-trigger rejection of direct audit `UPDATE`/`DELETE`, and the super-admin-only digest-verifiable NDJSON audit archive. It cleans up those synthetic rows afterward. The 2026-08-31 candidate run is recorded in `artifacts/public/checkpoint-c3/audit-export-2026-08-31.md`.
+`scripts/rbac_smoke_test.py` uses synthetic accounts/cameras to verify unauthenticated denial, the two-level approval flow, viewer/operator boundaries, home and cross-department grants, camera-maintenance controls, read/denial audit coverage, the paginated audit-event response, database-trigger rejection of direct audit `UPDATE`/`DELETE`, and super-admin-only digest-verifiable NDJSON archive download and external delivery. Configure `AUDIT_ARCHIVE_DIR` to an empty approved test/retention mount before this test; it deliberately leaves a newly delivered archive there. The mount must enforce WORM/object-lock retention in real use—an ordinary local directory only proves delivery, not immutability.
 
 ```bash
 cd backend
 .venv/bin/python scripts/smoke_test.py                        # non-ML API checks; catalogue sync still contacts the configured sandbox
 .venv/bin/python scripts/smoke_test.py --live                 # + starts a real analytics worker against a live camera
 .venv/bin/python scripts/smoke_test.py --live --camera-id 10  # pin a camera instead of auto-probing
-.venv/bin/python scripts/rbac_smoke_test.py                    # department RBAC workflow
+# Start the backend itself with AUDIT_ARCHIVE_DIR configured, then:
+.venv/bin/python scripts/rbac_smoke_test.py                    # RBAC + archive delivery
 ```
 
-The default run is not a complete offline or deterministic test suite: its catalogue-sync check can contact the configured sandbox and skip when unavailable. When both scripts pass on the recorded revision, they provide API-level RBAC/audit evidence including health/maintenance history and registry export, but they do not prove the GIS UI, browser playback, probe/survey/geocode completion, a live-feed health transition, ML accuracy, production identity security, or teammate second-machine reproduction. A same-host Python 3.13 clean-clone rehearsal is recorded in `artifacts/public/checkpoint-c3/clean-clone-2026-08-31.md`. Record the command, revision, environment, redacted output, and skips before treating a run as checkpoint evidence.
+The default run is not a complete offline or deterministic test suite: its catalogue-sync check can contact the configured sandbox and skip when unavailable. When both scripts pass on the recorded revision, they provide API-level RBAC/audit evidence including health/maintenance history and registry export, but they do not prove a provisioned WORM/object-lock policy, probe/survey/geocode completion, successful official-live health, ML accuracy, or production identity security. Authenticated GIS browser and project-owner-confirmed second-machine evidence are recorded separately. Record the command, revision, environment, redacted output, and skips before treating a run as checkpoint evidence.
 
 The optional `--live` test probes for a currently reachable camera rather than assuming a fixed ID. It reports worker lifecycle separately from whether a plate happened to be confirmed during the run. Do not use `--live` for routine verification, and never retain observed identifiers or footage in Git or shared logs.
 
