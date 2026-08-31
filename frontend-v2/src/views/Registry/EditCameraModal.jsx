@@ -17,6 +17,7 @@ const emptyForm = {
 export default function EditCameraModal({ camera, onClose, onSaved }) {
   const [form, setForm] = useState(emptyForm);
   const [saving, setSaving] = useState(false);
+  const [deleting, setDeleting] = useState(false);
   const showToast = useToast();
   const { user } = useAuth();
   const { names: departments } = useDepartments();
@@ -71,6 +72,22 @@ export default function EditCameraModal({ camera, onClose, onSaved }) {
       showToast("Save failed: " + err.message);
     } finally {
       setSaving(false);
+    }
+  }
+
+  async function handleDelete() {
+    if (!window.confirm(`Delete camera "${camera.name}" (${camera.camera_id})? This only works if it has no ` +
+      "sightings, alerts, or analytics history on record.")) return;
+    setDeleting(true);
+    try {
+      await api(`/cameras/${camera.camera_id}`, { method: "DELETE" });
+      showToast("Camera deleted");
+      onClose();
+      await onSaved();
+    } catch (err) {
+      showToast("Delete failed: " + err.message);
+    } finally {
+      setDeleting(false);
     }
   }
 
@@ -215,6 +232,17 @@ export default function EditCameraModal({ camera, onClose, onSaved }) {
               </div>
             </div>
             <div className="actions">
+              {isSuperAdmin(user) && (
+                <button
+                  type="button"
+                  className="link-btn danger"
+                  onClick={handleDelete}
+                  disabled={deleting || saving}
+                  style={{ marginRight: "auto" }}
+                >
+                  Delete camera
+                </button>
+              )}
               <button type="button" className="secondary" onClick={onClose}>
                 Cancel
               </button>
