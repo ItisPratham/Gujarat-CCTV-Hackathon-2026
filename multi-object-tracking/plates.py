@@ -38,7 +38,23 @@ def _resolve_onnx_providers(device):
     not exist here, and silently fell back to CPU at the ~90ms/crop this
     module already warns about. CoreMLExecutionProvider was never in the
     list despite onnxruntime having it available.
+
+    SENTINEL_FORCE_CPU_PLATES overrides all of the above to plain CPU.
+    Found 2026-08-31: a worker spawned by the backend's own
+    subprocess.Popen (app/routers/analytics.py's _start_worker) crashed
+    with SIGABRT a few seconds into a run -- a macOS crash report showed
+    an uncaught C++ exception inside onnxruntime's CoreML execution
+    provider itself, not this project's Python code. Reproducing the
+    identical subprocess.Popen call (same env, same stdin redirect, same
+    cwd) standalone did not crash, repeatedly -- this looks like a
+    load/timing-sensitive native CoreML bug specific to how/when the
+    backend actually spawns workers, not something patchable here. The
+    backend sets this env var for every worker it spawns; a manual/
+    interactive invocation (this module's own dev/test use) leaves it
+    unset and keeps CoreML's ~10ms/crop instead of CPU's ~90ms/crop.
     """
+    if os.environ.get("SENTINEL_FORCE_CPU_PLATES") == "1":
+        return ["CPUExecutionProvider"]
     if device == "cuda":
         return ["CUDAExecutionProvider", "CPUExecutionProvider"]
     if platform.system() == "Darwin":
@@ -254,10 +270,20 @@ class PlateReader:
         # makes fast_plate_ocr resolve `ort.get_available_providers()`
         # itself, which already includes CoreML on this platform -- the
         # symmetric fix to `providers` above for the detector stage.
+        #
+        # SENTINEL_FORCE_CPU_PLATES must override *both* independently:
+        # `providers` above only ever controlled the detector session, and
+        # this line's "auto" still resolved to CoreML for the OCR session
+        # regardless of it -- so the SIGABRT this override exists for
+        # (see _resolve_onnx_providers's docstring) kept happening even
+        # with the detector forced to CPU, because the OCR stage's own
+        # CoreML session was the one actually crashing.
+        force_cpu = os.environ.get("SENTINEL_FORCE_CPU_PLATES") == "1"
+        ocr_device = "cuda" if device == "cuda" else ("cpu" if force_cpu else "auto")
         self.alpr = ALPR(
             detector_model=detector_model,
             ocr_model=ocr_model,
-            ocr_device="cuda" if device == "cuda" else "auto",
+            ocr_device=ocr_device,
             detector_providers=providers,
         )
         self.min_plate_width = min_plate_width

@@ -337,12 +337,32 @@ async def _start_worker(camera_id: str, mode: str, model: str, session: AsyncSes
         "--tracker", _TRACKER_CONFIG[mode],
         "--open-timeout", str(settings.analytics_open_timeout_seconds),
     ]
+    # Without --url, the worker re-resolves the stream itself by calling
+    # camera_feeds.resolve_source(), which only ever looks at the raw
+    # external sandbox catalogue (SANDBOX_CATALOGUE_URL) -- it has no idea
+    # this backend's own registry exists, so it can never find a manually-
+    # onboarded or catalogue_sources-synced camera (only ever a bare
+    # catalogue-numeric id), and it fails outright whenever that external
+    # catalogue is briefly unreachable even for a camera that *is* on it.
+    # This row already has hls_url in hand (from this same session's own
+    # sync/manual/catalogue-source paths) -- passing it directly removes
+    # that whole redundant, catalogue-availability-coupled lookup.
+    if camera.hls_url:
+        worker_args += ["--url", camera.hls_url]
 
     worker_env = os.environ.copy()
     worker_env.setdefault("SANDBOX_CATALOGUE_URL", settings.sandbox_catalogue_url)
     worker_env.setdefault("SANDBOX_BROWSER_BASE_URL", settings.sandbox_browser_base_url)
     if settings.worker_api_token:
         worker_env["SENTINEL_WORKER_API_TOKEN"] = settings.worker_api_token
+    # See plates.py's _resolve_onnx_providers docstring: a worker spawned
+    # this way (vs. run by hand for dev/test) has been observed to crash
+    # with SIGABRT inside onnxruntime's CoreML execution provider a few
+    # seconds in -- a native crash, not a Python bug, and one that did not
+    # reproduce when the identical subprocess.Popen call was made outside
+    # this backend process. CPU is slower (~90ms/crop vs ~10ms/crop) but
+    # was never observed to crash.
+    worker_env["SENTINEL_FORCE_CPU_PLATES"] = "1"
 
     proc = subprocess.Popen(
         worker_args,

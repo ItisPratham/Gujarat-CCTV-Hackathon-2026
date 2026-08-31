@@ -59,6 +59,12 @@ backend/recordings/
 # checked in for the same reason).
 /.fixtures/
 
+# Section 5 live-test fixture (backend/scripts/build_live_test_fixture.py):
+# real survey stills with a synthetic plate composited on, panned into
+# looping clips. Same privacy reasoning as backend/survey/*.jpg -- never
+# checked in.
+/fixtures/live-test/
+
 # IDE and OS
 .DS_Store
 .idea/
