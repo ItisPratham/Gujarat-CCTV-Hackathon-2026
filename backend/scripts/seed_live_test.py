@@ -122,24 +122,28 @@ def teardown(base_url: str) -> None:
 
     settings = get_settings()
 
-    # Alerts/sightings first: a live-test run's whole point is producing
-    # real ones against these cameras, and both cameras.camera_id
-    # (fk_sightings_camera_id, RESTRICT) and watchlist_entries.id
-    # (alerts.watchlist_entry_id) are referenced by them -- deleting the
-    # camera or the watchlist entry first would always fail on that FK.
+    # Every table with a camera_id FK back to cameras (checked directly
+    # against information_schema, not assumed -- this list has grown twice
+    # already as real exploration exercised paths a first pass missed:
+    # alerts and sightings from ANPR, then analytics_counts from Person
+    # mode. recordings is included for the same reason even though a
+    # live-test camera is unlikely to have one -- cheap to cover, expensive
+    # to rediscover the hard way a third time.
     if state.get("camera_ids"):
         conn = psycopg2.connect(_pg_dsn(settings.sync_database_url))
         conn.autocommit = True
         with conn.cursor() as cur:
             cur.execute(
                 "DELETE FROM alerts WHERE sighting_id IN "
-                "(SELECT id FROM sightings WHERE camera_id = ANY(%s))",
-                (state["camera_ids"],),
+                "(SELECT id FROM sightings WHERE camera_id = ANY(%s)) OR camera_id = ANY(%s)",
+                (state["camera_ids"], state["camera_ids"]),
             )
             cur.execute("DELETE FROM sightings WHERE camera_id = ANY(%s)", (state["camera_ids"],))
+            cur.execute("DELETE FROM analytics_counts WHERE camera_id = ANY(%s)", (state["camera_ids"],))
+            cur.execute("UPDATE recordings SET camera_id = NULL WHERE camera_id = ANY(%s)", (state["camera_ids"],))
             cur.execute("DELETE FROM cameras WHERE camera_id = ANY(%s)", (state["camera_ids"],))
         conn.close()
-        print(f"deleted cameras {state['camera_ids']} (and their sightings/alerts)")
+        print(f"deleted cameras {state['camera_ids']} (and their sightings/alerts/analytics_counts)")
 
     client = httpx.Client(base_url=base_url, timeout=30.0)
     resp = client.post("/api/auth/login", json={"email": settings.super_admin_email, "password": settings.super_admin_password})

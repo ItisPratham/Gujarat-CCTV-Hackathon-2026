@@ -2,6 +2,7 @@ import { useEffect, useRef } from "react";
 
 import { hlsProxyUrl } from "../../api.js";
 import { AnprBadge, LiveBadge } from "../../components/Badge.jsx";
+import StatusDot from "../../components/StatusDot.jsx";
 import { useHlsPlayer } from "../../hooks/useHlsPlayer.js";
 import { useVisibility } from "../../hooks/useVisibility.js";
 
@@ -10,8 +11,14 @@ import { useVisibility } from "../../hooks/useVisibility.js";
  * global concurrency cap) is the only thing that mounts/unmounts this
  * tile's player -- passing null to useHlsPlayer tears it down, never just
  * pauses it (a paused player still holds its connection open).
+ *
+ * `analyticsState` ("running"/"queued"/undefined) is this tile's own ANPR
+ * state from LiveView's single bulk GET /analytics/status poll -- several
+ * cameras can run ANPR at once now (see AnalyticsToggle.jsx), so a strip/
+ * grid tile needs to show its own state rather than only the focused
+ * camera's side panel knowing it.
  */
-export default function CameraTile({ camera, active, focused, paused, onFocus, onVisibilityChange }) {
+export default function CameraTile({ camera, active, focused, paused, analyticsState, onFocus, onVisibilityChange }) {
   const videoRef = useRef(null);
   const [visRef, visible] = useVisibility();
 
@@ -69,6 +76,15 @@ export default function CameraTile({ camera, active, focused, paused, onFocus, o
             the wall. */}
         {camera.anpr_viable !== null && camera.anpr_viable !== undefined && (
           <AnprBadge value={camera.anpr_viable} />
+        )}
+        {/* Silent for the vast majority of tiles that never have ANPR
+            enabled -- only rendered once there's an actual state to show,
+            so it doesn't add noise to every camera on the wall. */}
+        {(analyticsState === "running" || analyticsState === "queued") && (
+          <StatusDot
+            state={analyticsState}
+            title={analyticsState === "running" ? "ANPR running" : "ANPR enabled, waiting for a worker slot"}
+          />
         )}
       </div>
     </div>

@@ -3,10 +3,10 @@ import { Link } from "react-router-dom";
 
 import { api } from "../../api.js";
 import { MetadataBadge } from "../../components/Badge.jsx";
-import { canAccessDepartment, useAuth } from "../../context/AuthContext.jsx";
 import { useCameras } from "../../context/CamerasContext.jsx";
 import { useDepartments } from "../../context/DepartmentsContext.jsx";
 import { usePageTitle } from "../../hooks/usePageTitle.js";
+import { usePolling } from "../../hooks/usePolling.js";
 import AnalyticsToggle from "./AnalyticsToggle.jsx";
 import CameraTile from "./CameraTile.jsx";
 import DetectorView from "./DetectorView.jsx";
@@ -27,7 +27,6 @@ function initialStreamLimit() {
 export default function LiveView() {
   usePageTitle("Live");
   const { cameras, refresh } = useCameras();
-  const { user } = useAuth();
   const { names: departments } = useDepartments();
   const [dept, setDept] = useState("");
   const [anpr, setAnpr] = useState("");
@@ -56,32 +55,18 @@ export default function LiveView() {
   // focused camera is shown once, large, not duplicated in the strip.
   const stripCameras = filtered.filter((c) => c.camera_id !== focusedId);
 
-  // ANPR runs on exactly one camera system-wide (this demo's GPU can only
-  // hold real-time accuracy for one worker at a time -- see
-  // backend/app/config.py's max_concurrent_vehicle_workers). Tying it to
-  // focus means "watching a camera closely" and "running ANPR on it" are
-  // the same operator gesture: leaving focus turns ANPR off so it never
-  // keeps running unattended, and focusing elsewhere is a clean handoff
-  // rather than requiring a manual off-then-on.
-  const changeFocus = useCallback(
-    (nextId) => {
-      const leaving = cameras.find((c) => c.camera_id === focusedId);
-      if (
-        leaving && leaving.analytics_enabled && leaving.camera_id !== nextId
-        && canAccessDepartment(user, leaving.department, "operator")
-      ) {
-        api(`/cameras/${leaving.camera_id}`, {
-          method: "PUT",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ analytics_enabled: false }),
-        })
-          .then(refresh)
-          .catch(() => {});
-      }
-      setFocusedId(nextId);
-    },
-    [cameras, focusedId, refresh, user]
-  );
+  // Several cameras may run ANPR at once now (up to
+  // max_concurrent_vehicle_workers -- demo default 3, production-safe
+  // default 1; see backend/app/config.py), so changing focus is purely a
+  // viewing choice and must not touch analytics_enabled on the camera
+  // being left. The toggle control still only lives on the focused
+  // camera's side panel (see AnalyticsToggle below) -- an operator builds
+  // up the enabled set by focusing each camera in turn and switching it
+  // on, and turns one off the same way, rather than every tile carrying
+  // its own control.
+  const changeFocus = useCallback((nextId) => {
+    setFocusedId(nextId);
+  }, []);
 
   const handleVisibilityChange = useCallback((cameraId, visible) => {
     setVisibleIds((prev) => {
@@ -96,6 +81,42 @@ export default function LiveView() {
 
   const [activeIds, setActiveIds] = useState(() => new Set());
   const stripIdsKey = stripCameras.map((c) => c.camera_id).join(",");
+
+  // One bulk poll drives both the toolbar's "N of M running" summary and
+  // each tile's status dot -- polling GET /analytics/status/:camera_id per
+  // visible tile instead would mean one request per camera every 5s.
+  const [analyticsStatus, setAnalyticsStatus] = useState([]);
+  const [vehicleCapacity, setVehicleCapacity] = useState(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    api("/analytics/capacity")
+      .then((c) => {
+        if (!cancelled) setVehicleCapacity(c.vehicle);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  usePolling(async () => {
+    try {
+      setAnalyticsStatus(await api("/analytics/status"));
+    } catch {
+      // a failed poll just tries again next tick
+    }
+  }, 5000);
+
+  const vehicleStatusByCameraId = useMemo(() => {
+    const map = new Map();
+    for (const entry of analyticsStatus) {
+      if (entry.mode === "vehicle") map.set(entry.camera_id, entry);
+    }
+    return map;
+  }, [analyticsStatus]);
+  const vehicleRunningCount = analyticsStatus.filter((e) => e.mode === "vehicle" && e.state === "running").length;
+  const vehicleQueuedCount = analyticsStatus.filter((e) => e.mode === "vehicle" && e.state === "queued").length;
 
   useEffect(() => {
     window.localStorage.setItem(STREAM_LIMIT_STORAGE_KEY, String(streamLimit));
@@ -210,6 +231,19 @@ export default function LiveView() {
           playing {streamingCount} of {streamable.length} available
           {atCap && <strong> · at {streamLimit}-stream limit</strong>}
         </span>
+        {/* The actual configured cap (demo vs production; see
+            backend/app/config.py's max_concurrent_vehicle_workers), never
+            assumed -- vehicleCapacity comes from GET /analytics/capacity,
+            not a hardcoded "1". */}
+        {vehicleCapacity != null && (
+          <span
+            className="hint"
+            title="How many cameras are running ANPR right now against the configured concurrency cap. A queued camera is enabled and waiting for a free worker slot, not broken."
+          >
+            {" "}· ANPR {vehicleRunningCount} of {vehicleCapacity} running
+            {vehicleQueuedCount > 0 && <strong> · {vehicleQueuedCount} queued</strong>}
+          </span>
+        )}
       </div>
 
       <div className="live-layout">
@@ -226,6 +260,7 @@ export default function LiveView() {
                 camera={c}
                 active={activeIds.has(c.camera_id)}
                 paused={!!focusedId && focusedHasStream && streamLimit === 1}
+                analyticsState={vehicleStatusByCameraId.get(c.camera_id)?.state}
                 onFocus={changeFocus}
                 onVisibilityChange={handleVisibilityChange}
               />
@@ -242,14 +277,7 @@ export default function LiveView() {
               <br />
               {focusedCamera.camera_type ?? "unknown type"} · {focusedCamera.transport_ok ?? "no transport"}
             </p>
-            <AnalyticsToggle
-              camera={focusedCamera}
-              onCameraUpdated={refresh}
-              otherEnabledCameraId={
-                cameras.find((c) => c.analytics_enabled && c.camera_id !== focusedCamera.camera_id)
-                  ?.camera_id ?? null
-              }
-            />
+            <AnalyticsToggle camera={focusedCamera} onCameraUpdated={refresh} />
 
             <h4>
               Detector view

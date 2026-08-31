@@ -157,9 +157,17 @@ _HEALTHY_RUN_SECONDS = 60.0
 
 _failures: dict[tuple[str, str], int] = {}
 _retry_after: dict[tuple[str, str], float] = {}
+# What actually went wrong last time, for a camera currently backing off or
+# queued. Without this, "queued" and "silently, repeatedly failing" look
+# identical to a caller -- exactly what made an earlier misdiagnosis in this
+# project opaque even with direct log access. Not cleared alongside
+# _failures/_retry_after on a healthy run: worth keeping "last known issue"
+# visible for a beat after recovery, cleared explicitly on the next failure
+# or on an operator-initiated start (see start_analytics).
+_last_error: dict[tuple[str, str], str] = {}
 
 
-def _note_worker_exit(key: tuple[str, str], ran_for: float) -> None:
+def _note_worker_exit(key: tuple[str, str], ran_for: float, error: str | None = None) -> None:
     if ran_for >= _HEALTHY_RUN_SECONDS:
         _failures.pop(key, None)
         _retry_after.pop(key, None)
@@ -168,6 +176,8 @@ def _note_worker_exit(key: tuple[str, str], ran_for: float) -> None:
     _failures[key] = n
     delay = min(_RESTART_BACKOFF_BASE * (2 ** (n - 1)), _RESTART_BACKOFF_MAX)
     _retry_after[key] = time.time() + delay
+    if error:
+        _last_error[key] = error
     logger.warning(
         "Worker %s/%s exited after %.1fs (failure #%d); not retrying for %.0fs",
         key[0], key[1], ran_for, n, delay,
@@ -199,7 +209,10 @@ def _reap_finished() -> None:
     for key in [k for k, h in _workers.items() if h.proc.poll() is not None]:
         handle = _workers.pop(key)
         ran_for = (datetime.now(timezone.utc) - handle.started_at).total_seconds()
-        _note_worker_exit(key, ran_for)
+        _note_worker_exit(
+            key, ran_for,
+            error=f"exited with code {handle.proc.returncode} after {ran_for:.0f}s; see {handle.log_path}",
+        )
 
 
 def _handle_status(handle: _WorkerHandle) -> dict:
@@ -396,6 +409,7 @@ async def start_analytics(
     # silent no-op because an automatic retry timer hasn't elapsed.
     _failures.pop((camera_id, mode), None)
     _retry_after.pop((camera_id, mode), None)
+    _last_error.pop((camera_id, mode), None)
     try:
         return await _start_worker(camera_id, mode, model or _DEFAULT_MODEL.get(mode, "yolo11n.pt"), session)
     except ValueError as exc:
@@ -444,21 +458,70 @@ async def stop_analytics(
     return status
 
 
+def _queued_entry(camera_id: str) -> dict | None:
+    """A synthetic status row for a camera that's enabled but hasn't been
+    given a worker slot yet -- without it, "queued" and "silently, repeatedly
+    failing to start" both just look like "not running" to a caller. Shared
+    by both status endpoints below so a bulk poll gets the exact same
+    queued/failure picture a per-camera poll would, in one round trip
+    instead of one-per-camera."""
+    if camera_id not in _desired_vehicle or (camera_id, "vehicle") in _workers:
+        return None
+    ahead = [
+        cid for cid in _desired_vehicle
+        if (cid, "vehicle") not in _workers and _desired_vehicle.index(cid) < _desired_vehicle.index(camera_id)
+    ]
+    key = (camera_id, "vehicle")
+    retry_after = _retry_after.get(key)
+    return {
+        "camera_id": camera_id,
+        "mode": "vehicle",
+        "pid": None,
+        "model": None,
+        "started_at": None,
+        "running": False,
+        "state": "queued",
+        "queue_position": len(ahead) + 1,
+        "exit_code": None,
+        "log_path": None,
+        "failure_count": _failures.get(key, 0),
+        "retry_after": datetime.fromtimestamp(retry_after, tz=timezone.utc) if retry_after else None,
+        "last_error": _last_error.get(key),
+    }
+
+
+@router.get("/analytics/capacity")
+async def analytics_capacity(_auth: AuthContext = Depends(get_current_auth)):
+    """The configured concurrency ceiling for each mode, so the frontend can
+    render an honest "N of M running" instead of a hardcoded assumption --
+    this is exactly what MAX_CONCURRENT_VEHICLE_WORKERS's demo-vs-production
+    value (see config.py) is for. Static for the process lifetime; worth
+    fetching once, not polling."""
+    settings = get_settings()
+    return {"vehicle": settings.max_concurrent_vehicle_workers, "person": settings.max_concurrent_person_workers}
+
+
 @router.get("/analytics/status")
 async def analytics_status(
     auth: AuthContext = Depends(get_current_auth), session: AsyncSession = Depends(get_session)
 ):
+    """Running workers plus queued/backing-off cameras, in one poll -- the
+    bulk view needs the same "why isn't this running" picture the per-camera
+    endpoint already gave, or a caller has to poll every camera individually
+    just to render a capacity summary."""
     _reap_finished()
-    handles = list(_workers.values())
+    entries = [_handle_status(handle) for handle in _workers.values()]
+    entries += [e for e in (_queued_entry(cid) for cid in _desired_vehicle) if e is not None]
+
     allowed = authorised_departments(auth)
     if allowed is None:
-        return [_handle_status(handle) for handle in handles]
-    camera_ids = {handle.camera_id for handle in handles}
+        return entries
+    camera_ids = {e["camera_id"] for e in entries}
     rows = (
         await session.execute(select(Camera.camera_id, Camera.department).where(Camera.camera_id.in_(camera_ids)))
     ).all() if camera_ids else []
     visible_ids = {camera_id for camera_id, department in rows if department in allowed}
-    return [_handle_status(handle) for handle in handles if handle.camera_id in visible_ids]
+    return [e for e in entries if e["camera_id"] in visible_ids]
 
 
 @router.get("/analytics/status/{camera_id}")
@@ -477,24 +540,9 @@ async def analytics_status_one(
     await get_authorised_camera(session, auth, camera_id, "viewer")
     _reap_finished()
     out = [_handle_status(h) for (cid, _mode), h in _workers.items() if cid == camera_id]
-
-    if camera_id in _desired_vehicle and (camera_id, "vehicle") not in _workers:
-        ahead = [
-            cid for cid in _desired_vehicle
-            if (cid, "vehicle") not in _workers and _desired_vehicle.index(cid) < _desired_vehicle.index(camera_id)
-        ]
-        out.append({
-            "camera_id": camera_id,
-            "mode": "vehicle",
-            "pid": None,
-            "model": None,
-            "started_at": None,
-            "running": False,
-            "state": "queued",
-            "queue_position": len(ahead) + 1,
-            "exit_code": None,
-            "log_path": None,
-        })
+    queued = _queued_entry(camera_id)
+    if queued is not None:
+        out.append(queued)
     return out
 
 
@@ -746,6 +794,7 @@ async def supervisor_tick() -> None:
                 await _start_worker(camera.camera_id, "vehicle", _DEFAULT_MODEL["vehicle"], session)
                 logger.info("Auto-started ANPR analytics for camera %s (analytics_enabled)", camera.camera_id)
             except Exception as exc:  # noqa: BLE001 - one camera's failure must not stop the tick
+                _last_error[(camera.camera_id, "vehicle")] = f"failed to start: {exc}"
                 logger.warning("Auto-start failed for camera %s: %s", camera.camera_id, exc)
 
 

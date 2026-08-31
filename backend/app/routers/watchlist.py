@@ -3,6 +3,7 @@ import io
 
 from fastapi import APIRouter, Depends, HTTPException, UploadFile
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import plate_format
@@ -116,6 +117,21 @@ async def delete_watchlist_entry(
     if entry is None:
         raise HTTPException(status_code=404, detail=f"Watchlist entry {entry_id} not found")
     await session.delete(entry)
+    try:
+        await session.flush()
+    except IntegrityError as exc:
+        # An entry that has ever matched keeps its alerts (fk_alerts_
+        # watchlist_entry_id is RESTRICT, deliberately -- an alert's history
+        # must not silently disappear because someone deleted the watchlist
+        # entry that triggered it). Surfaced as a clear, actionable 409
+        # instead of an unhandled 500 from the raw FK violation.
+        await session.rollback()
+        raise HTTPException(
+            status_code=409,
+            detail="This entry has one or more alerts on record and cannot be deleted -- "
+            "resolve or otherwise handle those alerts first, or deactivate the entry instead "
+            "(PUT with active: false) to stop new matches without losing the history.",
+        ) from exc
     add_audit_event(
         session,
         actor=auth.user,
