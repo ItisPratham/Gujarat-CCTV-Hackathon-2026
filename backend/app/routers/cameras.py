@@ -8,8 +8,10 @@ from fastapi import APIRouter, Depends, HTTPException, UploadFile
 from fastapi.responses import Response
 from geoalchemy2.elements import WKTElement
 from sqlalchemy import func, or_, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.routers import analytics
 from app.auth_service import (
     AuthContext,
     add_audit_event,
@@ -630,6 +632,64 @@ async def update_camera(
     await session.commit()
     await session.refresh(camera)
     return camera
+
+
+@router.delete("/cameras/{camera_id}", status_code=204)
+async def delete_camera(
+    camera_id: str,
+    auth: AuthContext = Depends(get_current_auth),
+    session: AsyncSession = Depends(get_session),
+):
+    """Delete a camera from the registry.
+
+    Same "registry is durable" philosophy already applied to catalogue
+    sources and watchlist entries: a camera with real ANPR history
+    (sightings, alerts, or person-mode analytics_counts -- all NO ACTION
+    FKs onto cameras.camera_id) can't be deleted, only a camera nobody has
+    ever actually observed anything through. Health/maintenance history
+    cascades away with it (operational log, not evidence); any recording
+    that happened to reference it keeps existing with camera_id set to
+    NULL rather than being destroyed. Reserved for cleaning up a
+    mistakenly-created or duplicate registry row, not for retiring a
+    camera that has been in real use -- deactivate analytics and leave
+    the row in place for that instead.
+    """
+    require_super_admin(auth)
+    camera = await session.get(Camera, camera_id)
+    if camera is None:
+        raise HTTPException(status_code=404, detail=f"Camera {camera_id!r} not found")
+
+    if any(cid == camera_id for cid, _mode in analytics._workers):
+        raise HTTPException(
+            status_code=409,
+            detail="This camera has an analytics worker running -- disable analytics "
+            "(PUT with analytics_enabled: false) before deleting it.",
+        )
+
+    department = camera.department
+    await session.delete(camera)
+    try:
+        await session.flush()
+    except IntegrityError as exc:
+        await session.rollback()
+        raise HTTPException(
+            status_code=409,
+            detail="This camera has sightings, alerts, or analytics history on record and "
+            "cannot be deleted -- the registry keeps that history durable by design. "
+            "There is nothing to deactivate on a camera row itself; if it should stop "
+            "being monitored, disable its analytics instead.",
+        ) from exc
+
+    add_audit_event(
+        session,
+        actor=auth.user,
+        action="camera.deleted",
+        target_type="camera",
+        target_id=camera_id,
+        department=department,
+        result="success",
+    )
+    await session.commit()
 
 
 def _apply_operator_row(camera: Camera, row: dict) -> list[str]:
