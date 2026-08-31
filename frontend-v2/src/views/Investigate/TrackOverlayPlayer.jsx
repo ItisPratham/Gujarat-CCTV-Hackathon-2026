@@ -22,10 +22,11 @@ function boxAt(boxes, tMs) {
 // The app's first non-HLS video: a recorded file has exact frame timing, so
 // (unlike the live detector view, which can only show a side-by-side
 // annotated frame) a real frame-accurate overlay on the actual video is
-// correct here. Clips are virtual -- seek/pause around the track's window
-// rather than cutting a file with ffmpeg, so switching between hits is
-// instant and no extra storage is used.
-export default function TrackOverlayPlayer({ recordingId, runId, trackRef, firstMs, lastMs, label }) {
+// correct here. The clip is virtual -- seek to the track's start rather
+// than cutting a file with ffmpeg, so switching between hits is instant and
+// no extra storage is used. Playback itself is a normal video element from
+// there on; it does not stop at the track's own end.
+export default function TrackOverlayPlayer({ recordingId, runId, trackRef, firstMs, label }) {
   const videoRef = useRef(null);
   const canvasRef = useRef(null);
   const boxesRef = useRef(null);
@@ -52,19 +53,21 @@ export default function TrackOverlayPlayer({ recordingId, runId, trackRef, first
     const video = videoRef.current;
     if (!video) return undefined;
 
+    // Jump straight to where this occurrence starts -- that's the useful
+    // part, and stays. Deliberately no longer auto-pausing at the
+    // occurrence's end: that made playback stop with no visible reason a
+    // couple of seconds in, which reads as broken rather than as "this
+    // occurrence is over" -- an operator watching a hit through into
+    // whatever happens next in the recording is normal video-player
+    // behaviour, not something this view should fight.
     function onLoadedMetadata() {
       video.currentTime = Math.max(0, (firstMs - PAD_MS) / 1000);
     }
-    function onTimeUpdate() {
-      if (video.currentTime * 1000 > lastMs + PAD_MS) video.pause();
-    }
     video.addEventListener("loadedmetadata", onLoadedMetadata);
-    video.addEventListener("timeupdate", onTimeUpdate);
     return () => {
       video.removeEventListener("loadedmetadata", onLoadedMetadata);
-      video.removeEventListener("timeupdate", onTimeUpdate);
     };
-  }, [firstMs, lastMs]);
+  }, [firstMs]);
 
   useEffect(() => {
     const video = videoRef.current;

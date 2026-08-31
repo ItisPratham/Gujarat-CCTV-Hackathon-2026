@@ -6,6 +6,7 @@ import { usePolling } from "../../hooks/usePolling.js";
 import { usePageTitle } from "../../hooks/usePageTitle.js";
 import { canAccessDepartment, useAuth } from "../../context/AuthContext.jsx";
 import { CertaintyMark } from "../../components/Badge.jsx";
+import ImageLightbox from "../../components/ImageLightbox.jsx";
 import { useToast } from "../../components/Toast.jsx";
 import TrackOverlayPlayer from "./TrackOverlayPlayer.jsx";
 
@@ -48,6 +49,7 @@ export default function RecordingDetailView() {
   const [selectedRunId, setSelectedRunId] = useState(null);
   const [tracks, setTracks] = useState([]);
   const [activeTrack, setActiveTrack] = useState(null);
+  const [lightboxTrack, setLightboxTrack] = useState(null);
   const [kind, setKind] = useState("vehicle");
   const [imgsz, setImgsz] = useState("");
   const [busy, setBusy] = useState(false);
@@ -278,8 +280,8 @@ export default function RecordingDetailView() {
                       <button
                         type="button"
                         className="thumb-btn"
-                        onClick={() => setActiveTrack(t)}
-                        title="Open this track's clip"
+                        onClick={() => setLightboxTrack(t)}
+                        title="View this crop full-size"
                       >
                         <img
                           src={trackThumbUrl(t.run_id, t.track_ref)}
@@ -309,10 +311,16 @@ export default function RecordingDetailView() {
           runId={activeTrack.run_id}
           trackRef={activeTrack.track_ref}
           firstMs={activeTrack.first_ms}
-          lastMs={activeTrack.last_ms}
           label={`Occurrence ${activeTrack.occurrence_index} — ${occurrenceLabel(recording, activeTrack)}`}
         />
       )}
+
+      <ImageLightbox
+        src={lightboxTrack ? trackThumbUrl(lightboxTrack.run_id, lightboxTrack.track_ref) : null}
+        filename={lightboxTrack ? `track-${lightboxTrack.track_ref}.jpg` : null}
+        open={!!lightboxTrack}
+        onClose={() => setLightboxTrack(null)}
+      />
     </>
   );
 }
