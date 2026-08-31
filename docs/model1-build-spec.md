@@ -146,7 +146,7 @@ Minimal. React or server-rendered — whichever is faster to build.
 - **Camera list** — all cameras, with live status, ANPR viability, and geocode status visible at a glance.
 - **Edit form** — the operator-supplied columns (`department`, `ownership`, `camera_type`, `connectivity`, `storage_location`, `retention_days`, `metadata_confidence`) plus manual lat/lng override. Department and ownership as fixed dropdowns, not free text.
 - **Bulk import** — the CSV endpoint updates operator columns when `camera_id` names an existing row. A blank `camera_id` creates a metadata-first, server-assigned `manual-<n>` camera and requires `name` and `location_text`; a supplied unknown ID is rejected so an operator cannot accidentally claim a current or future catalogue ID. Row-level validation returns created, updated, and failed totals.
-- **GIS map** — React Leaflet, OpenStreetMap tiles, one marker per geocoded camera, current department/ANPR/live filters, and an explicit unplaced list. Camera-type filtering, coverage layers, and health-layer semantics remain mandatory gaps.
+- **GIS map** — React Leaflet, OpenStreetMap tiles, one marker per geocoded camera, department/type/ANPR/live filters, and an explicit unplaced list. Marker colour is current health (live, offline/unreachable, unknown). An operator can opt into 100/250/500 m rings around only live, geocoded cameras for planning; the UI explicitly labels them as indicative radii, never measured fields of view. Browser evidence for this implementation remains outstanding.
 
 ---
 
@@ -206,7 +206,7 @@ Do not build the following speculative infrastructure for this increment:
 - Vehicle re-identification or appearance embeddings
 - Central video storage or recording (that is Model 4; this build is Model 1 + 2)
 
-Department authentication/RBAC, registry text/type filtering, a department-scoped CSV export, and application-append-only state-change/export audit events are implemented under ADR 0003. Per-read/denial audit, database-level immutable retention, health/maintenance history, JSON export, and the missing GIS layers remain mandatory Model 1 work. They are not out of scope and cannot be deferred solely by this build spec.
+Department authentication/RBAC, registry text/type filtering, a department-scoped CSV export, health-oriented GIS markers, optional indicative coverage planning rings, and application-append-only state-change/export audit events are implemented under ADR 0003. Per-read/denial audit, database-level immutable retention, health/maintenance history, JSON export, and browser reproduction evidence remain mandatory Model 1 work. They are not out of scope and cannot be deferred solely by this build spec.
 
 ---
 
@@ -230,6 +230,7 @@ Code inspection confirms:
 - [x] The active map renders geocoded cameras with department, ANPR, and live filters.
 - [x] CSV creation of metadata-first manual rows and updates of existing operator rows are implemented with row-level validation; the current smoke evidence covers success and independent invalid-row failures.
 - [x] Text/type registry filtering and a department-scoped CSV export are implemented; the CSV contains no source endpoints and creates an export audit event.
+- [x] Map camera-type filtering, health-oriented marker semantics, and opt-in indicative coverage rings are implemented. The rings use only live/geocoded rows and are labelled as planning approximations, not camera field-of-view measurements.
 - [x] Gap-analysis JSON/HTML/PDF generation is implemented.
 - [x] `metadata_confidence` badges are implemented.
 
@@ -237,7 +238,7 @@ Checkpoint completion still requires:
 
 - [ ] A dated, redacted result proving catalogue counts and per-camera probe/survey/geocode outcomes.
 - [ ] A synthetic/protocol-compatible camera fixture and sample dataset.
-- [ ] Camera-type and coverage GIS layers.
+- [ ] Redacted browser/reproduction evidence for the type/health/coverage GIS controls.
 - [ ] Health reasons/history, maintenance state/history, and an offline transition test.
 - [ ] JSON export and complete immutable audit coverage. Department RBAC, text/type filtering, CSV export, and state-change/export audit are implemented under ADR 0003; the current verification is recorded in `artifacts/public/checkpoint-c3/registry-search-export-2026-08-31.md`. Per-read/denial audit, database-level immutability/retention, and teammate review remain open.
 - [ ] Clean-clone reproduction and teammate review.

@@ -30,7 +30,7 @@ Read these files in order before starting work:
 
 ## Current state
 
-The Phase 1 application stack is implemented, but the mandatory checkpoints are not complete. The repository contains a FastAPI/PostgreSQL/PostGIS backend, an authenticated React operator console, an unserved legacy UI reference, and separate media/analytics workers. Model 1 registry/onboarding/GIS/reporting basics, department RBAC/state-change audit, server-enforced registry search/type filtering, and scoped CSV export exist alongside a Model 2 observation-to-alert-to-journey slice; health history, complete GIS layers, JSON export, complete audit coverage, reproducible evidence, and other requirement-ledger gaps remain. See [PROJECT_STATE.md](PROJECT_STATE.md).
+The Phase 1 application stack is implemented, but the mandatory checkpoints are not complete. The repository contains a FastAPI/PostgreSQL/PostGIS backend, an authenticated React operator console, an unserved legacy UI reference, and separate media/analytics workers. Model 1 registry/onboarding/GIS/reporting basics, department RBAC/state-change audit, server-enforced registry search/type filtering, scoped CSV export, and health-oriented GIS planning controls exist alongside a Model 2 observation-to-alert-to-journey slice; health history, JSON export, complete audit coverage, reproducible evidence, and other requirement-ledger gaps remain. See [PROJECT_STATE.md](PROJECT_STATE.md).
 
 ## Accepted solution direction
 
