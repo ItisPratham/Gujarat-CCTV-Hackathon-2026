@@ -231,7 +231,7 @@ Code inspection confirms:
 - [x] Failed geocodes remain visibly unplaced.
 - [x] The active map renders geocoded cameras with department, ANPR, and live filters.
 - [x] CSV creation of metadata-first manual rows and updates of existing operator rows are implemented with row-level validation; the current smoke evidence covers success and independent invalid-row failures.
-- [x] Text/type registry filtering and a department-scoped CSV export are implemented; the CSV contains no source endpoints and creates an export audit event.
+- [x] Text/type registry filtering and department-scoped CSV/JSON export are implemented; neither format contains source endpoints and both create format-specific export audit events.
 - [x] Map camera-type filtering, health-oriented marker semantics, and opt-in indicative coverage rings are implemented. The rings use only live/geocoded rows and are labelled as planning approximations, not camera field-of-view measurements.
 - [x] Probe outcomes persist as append-only, department-scoped health history; a metadata-only synthetic camera verifies an offline observation and failure reason without contacting a live stream.
 - [x] Gap-analysis JSON/HTML/PDF generation is implemented.
@@ -240,8 +240,8 @@ Code inspection confirms:
 Checkpoint completion still requires:
 
 - [ ] A dated, redacted result proving catalogue counts and per-camera probe/survey/geocode outcomes.
-- [ ] A synthetic/protocol-compatible camera fixture and sample dataset.
+- [x] A committed, metadata-only synthetic camera and watchlist fixture is seeded by `backend/scripts/seed_synthetic_demo.py`; it deliberately does not emulate a media protocol.
 - [ ] Redacted browser/reproduction evidence for the type/health/coverage GIS controls.
-- [ ] Maintenance state/history. Health reason/history and a deterministic offline-probe transition are implemented; broader live-feed transition evidence remains open.
+- [x] Maintenance state/history. Health reason/history and a deterministic offline-probe transition are implemented; application-append-only work-order lifecycle history is visible and role-scoped. Broader live-feed transition evidence remains open.
 - [ ] Complete immutable audit coverage. Department RBAC, text/type filtering, CSV/JSON export, and state-change/export audit are implemented under ADR 0003; the current verification is recorded in `artifacts/public/checkpoint-c3/registry-json-export-2026-08-31.md`. Per-read/denial audit, database-level immutability/retention, and teammate review remain open.
 - [ ] Clean-clone reproduction and teammate review.

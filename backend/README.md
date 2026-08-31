@@ -31,7 +31,21 @@ cp .env.example .env
 .venv/bin/alembic upgrade head
 ```
 
-For offline registry/API work, leave the example `.invalid` sandbox URLs unchanged and do not call the live sync/probe/survey stages. Use a synthetic fixture when one is available; that fixture is still a tracked Module 1 gap.
+For offline registry/API work, leave the example `.invalid` sandbox URLs unchanged and do not call the live sync/probe/survey stages. Use the committed synthetic fixture described below.
+
+## Safe synthetic demo data
+
+After migrating, load the committed metadata-only camera and watchlist dataset:
+
+```bash
+cd backend
+.venv/bin/python scripts/seed_synthetic_demo.py
+.venv/bin/python scripts/seed_synthetic_demo.py --verify
+```
+
+It upserts only `demo-cam-*` cameras and watchlist entries from the dedicated
+`sentinel-synthetic-demo-v1` source. No stream URLs, credentials, footage, or
+real identifiers are included. See [fixtures/README.md](fixtures/README.md).
 
 ## Build the active frontend
 

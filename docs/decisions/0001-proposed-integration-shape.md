@@ -48,6 +48,6 @@ Negative:
 
 - Catalogue/HLS consumption paths exist in merged code; prior local use was reported, but a redacted reproducible evidence packet is still required.
 - The observation-to-alert-to-journey vertical slice exists in merged code.
-- Core department RBAC, application-level state-change audit, health/maintenance history, registry search/export, and bulk creation are now implemented. Mandatory Model 1 gaps—especially complete read/denial and immutable audit coverage, a committed synthetic fixture, live-feed health evidence, and complete GIS/browser evidence—remain implementation work and are not waived by this decision.
+- Core department RBAC, application-level state-change audit, health/maintenance history, registry search/export, bulk creation, and a safe metadata-only fixture are now implemented. Mandatory Model 1 gaps—especially complete read/denial and immutable audit coverage, live-feed health evidence, and complete GIS/browser evidence—remain implementation work and are not waived by this decision.
 - Add a protocol-compatible connector fixture before claiming replacement without core changes.
 - Revisit the integration shape if the organiser requires federation middleware in Phase 1, if the direct connector cannot support the official feeds, or if the quantified statewide plan shows that the current boundary cannot evolve safely.
