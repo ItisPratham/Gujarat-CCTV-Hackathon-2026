@@ -479,6 +479,43 @@ class VehicleJourney(BaseModel):
     restricted_stops: int = 0
 
 
+class JourneyExportStop(BaseModel):
+    """One row of GET /vehicles/{plate}/journey/export -- a superset of
+    JourneyStop with the extra fields the Section 5 live-test plan's
+    report spec calls for (sequence, evidence reference, alert status)
+    that the browser map/timeline view doesn't need."""
+    sequence: int
+    sighting_id: int
+    camera_id: str
+    camera_name: str
+    department: str | None
+    location_text: str
+    latitude: float | None
+    longitude: float | None
+    geocode_confidence: str | None
+    seen_at: datetime
+    confidence: float | None
+    # Server-relative path to GET .../evidence, never the raw file --
+    # same discipline as has_evidence elsewhere; the endpoint it points at
+    # re-checks department authorisation on every request regardless of
+    # who generated this report.
+    evidence_url: str | None
+    alert_id: int | None
+    alert_status: str | None
+
+
+class JourneyExportReport(BaseModel):
+    plate: str
+    generated_at: datetime
+    sighting_count: int
+    camera_count: int
+    first_seen: datetime | None
+    last_seen: datetime | None
+    unplaced_stops: int
+    restricted_stops: int
+    stops: list[JourneyExportStop]
+
+
 class AlertOut(BaseModel):
     id: int
     sighting_id: int

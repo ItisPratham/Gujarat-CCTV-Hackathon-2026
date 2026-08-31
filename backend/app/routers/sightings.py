@@ -1,10 +1,14 @@
 import asyncio
+import csv
+import io
 import logging
+import os
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, HTMLResponse, Response
+from jinja2 import Environment, FileSystemLoader
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -21,12 +25,23 @@ from app.db import get_session
 from app.models.alert import Alert
 from app.models.camera import Camera, Sighting
 from app.models.watchlist import WatchlistEntry
-from app.schemas import JourneyStop, SightingCreate, SightingIngestResult, SightingOut, VehicleJourney
+from app.schemas import (
+    JourneyExportReport,
+    JourneyExportStop,
+    JourneyStop,
+    SightingCreate,
+    SightingIngestResult,
+    SightingOut,
+    VehicleJourney,
+)
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
 
 EVIDENCE_RETENTION_SWEEP_SECONDS = 3600.0
+
+_TEMPLATE_DIR = os.path.join(os.path.dirname(os.path.dirname(__file__)), "templates")
+_jinja_env = Environment(loader=FileSystemLoader(_TEMPLATE_DIR), autoescape=True)
 
 # How long an OPEN alert for the same (plate, watchlist entry) suppresses a
 # new one. Not specified anywhere in the spec; chosen as a reasonable default
@@ -235,6 +250,142 @@ async def vehicle_journey(
         stops=stops,
         unplaced_stops=unplaced,
         restricted_stops=restricted,
+    )
+
+
+async def build_journey_export(session: AsyncSession, auth: AuthContext, plate: str) -> JourneyExportReport:
+    """Shared by every format the export endpoint serves (JSON/CSV/HTML/PDF)
+    -- one query, one authorisation pass, so the reconciliation requirement
+    ("JSON, CSV and HTML/PDF contain the same stops and timestamps") holds
+    by construction rather than by keeping four code paths in sync by hand.
+    """
+    normalised = plate_format.normalise(plate)
+    stmt = (
+        select(Sighting, Camera)
+        .join(Camera, Camera.camera_id == Sighting.camera_id)
+        .where(Sighting.plate == normalised)
+        .order_by(Sighting.seen_at.asc())
+    )
+    all_rows = (await session.execute(stmt)).all()
+    allowed = authorised_departments(auth)
+    rows = all_rows if allowed is None else [(s, c) for s, c in all_rows if c.department in allowed]
+    restricted = len(all_rows) - len(rows)
+
+    sighting_ids = [s.id for s, _c in rows]
+    # Latest alert per sighting -- a plate can in principle match more than
+    # one active watchlist entry (create_sighting loops over all matches),
+    # so more than one Alert can share a sighting_id; ordering by
+    # created_at desc and keeping the first per sighting_id picks the most
+    # recent one deterministically rather than an arbitrary row.
+    alerts_by_sighting: dict[int, tuple[int, str]] = {}
+    if sighting_ids:
+        alert_rows = (
+            await session.execute(
+                select(Alert.sighting_id, Alert.id, Alert.status)
+                .where(Alert.sighting_id.in_(sighting_ids))
+                .order_by(Alert.sighting_id, Alert.created_at.desc())
+            )
+        ).all()
+        for sighting_id, alert_id, status in alert_rows:
+            alerts_by_sighting.setdefault(sighting_id, (alert_id, status))
+
+    stops: list[JourneyExportStop] = []
+    camera_ids: set[str] = set()
+    unplaced = 0
+    for sequence, (sighting, camera) in enumerate(rows, start=1):
+        camera_ids.add(camera.camera_id)
+        if camera.latitude is None or camera.longitude is None:
+            unplaced += 1
+        alert_id, alert_status = alerts_by_sighting.get(sighting.id, (None, None))
+        stops.append(
+            JourneyExportStop(
+                sequence=sequence,
+                sighting_id=sighting.id,
+                camera_id=camera.camera_id,
+                camera_name=camera.name,
+                department=camera.department,
+                location_text=camera.location_text,
+                latitude=float(camera.latitude) if camera.latitude is not None else None,
+                longitude=float(camera.longitude) if camera.longitude is not None else None,
+                geocode_confidence=camera.geocode_confidence,
+                seen_at=sighting.seen_at,
+                confidence=float(sighting.confidence) if sighting.confidence is not None else None,
+                evidence_url=f"/api/sightings/{sighting.id}/evidence" if sighting.has_evidence else None,
+                alert_id=alert_id,
+                alert_status=alert_status,
+            )
+        )
+
+    return JourneyExportReport(
+        plate=normalised,
+        generated_at=datetime.now(timezone.utc),
+        sighting_count=len(stops),
+        camera_count=len(camera_ids),
+        first_seen=stops[0].seen_at if stops else None,
+        last_seen=stops[-1].seen_at if stops else None,
+        unplaced_stops=unplaced,
+        restricted_stops=restricted,
+        stops=stops,
+    )
+
+
+@router.get("/vehicles/{plate}/journey/export")
+async def vehicle_journey_export(
+    plate: str,
+    format: str = "json",
+    auth: AuthContext = Depends(get_current_auth),
+    session: AsyncSession = Depends(get_session),
+):
+    if format not in {"json", "csv", "html", "pdf"}:
+        raise HTTPException(status_code=422, detail="format must be one of json, csv, html, pdf")
+
+    report = await build_journey_export(session, auth, plate)
+    date = datetime.now(timezone.utc).date().isoformat()
+
+    if format == "json":
+        return Response(
+            content=report.model_dump_json(),
+            media_type="application/json",
+            headers={"Content-Disposition": f'attachment; filename="journey-{report.plate}-{date}.json"'},
+        )
+
+    if format == "csv":
+        output = io.StringIO(newline="")
+        writer = csv.writer(output)
+        writer.writerow([
+            "sequence", "seen_at", "camera_id", "camera_name", "department",
+            "location_text", "latitude", "longitude", "geocode_confidence",
+            "confidence", "evidence_url", "alert_id", "alert_status",
+        ])
+        for stop in report.stops:
+            # Match Pydantic's own JSON datetime serialisation (trailing Z,
+            # not +00:00) so a byte-for-byte diff of the two export formats
+            # doesn't false-positive on an aware-datetime formatting choice.
+            seen_at_iso = stop.seen_at.isoformat().replace("+00:00", "Z")
+            writer.writerow([
+                stop.sequence, seen_at_iso, stop.camera_id, stop.camera_name,
+                stop.department or "", stop.location_text, stop.latitude, stop.longitude,
+                stop.geocode_confidence or "", stop.confidence, stop.evidence_url or "",
+                stop.alert_id or "", stop.alert_status or "",
+            ])
+        return Response(
+            content=output.getvalue(),
+            media_type="text/csv",
+            headers={"Content-Disposition": f'attachment; filename="journey-{report.plate}-{date}.csv"'},
+        )
+
+    template = _jinja_env.get_template("journey_report.html")
+    html = template.render(report=report)
+    if format == "html":
+        return HTMLResponse(content=html)
+
+    from weasyprint import HTML
+
+    pdf_bytes = HTML(string=html, base_url=_TEMPLATE_DIR).write_pdf()
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="journey-{report.plate}-{date}.pdf"'},
     )
 
 
