@@ -58,6 +58,12 @@ class Settings(BaseSettings):
     auth_session_hours: int = 12
     auth_cookie_secure: bool = False
 
+    # An administrator-controlled mount outside the repository and database
+    # used to deliver audit snapshots to a retention service.  The application
+    # writes a new archive once only; the mount itself must enforce WORM/object
+    # retention because a normal filesystem permission bit is not immutability.
+    audit_archive_dir: str | None = None
+
     # Service-to-service authentication for analytics workers posting
     # observations/counts. This is separate from human browser sessions.
     worker_api_token: str | None = None
