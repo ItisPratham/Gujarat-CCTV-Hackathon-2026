@@ -80,6 +80,17 @@
      to the shadow side instead: a dark inset line at the *bottom* edge,
      standing in for the same light source's falloff lower on the surface. */
   --depth-1-light: inset 0 -1px 0 hsl(0 0% 0% / 0.1), 0 1px 2px hsl(0 0% 0% / 0.45), 0 4px 8px hsl(0 0% 0% / 0.3);
+  /* The inverse of --depth-1, for things you put something *into* rather
+     than press: a shadow cast inward from the top edge, and a faint lit
+     lower inner edge. Buttons rise, fields recess -- the two shouldn't have
+     read as the same kind of object, and previously both were flat-ish
+     rectangles distinguished only by fill. */
+  --depth-inset: inset 0 2px 3px hsl(0 0% 0% / 0.55), inset 0 -1px 0 hsl(0 0% 100% / 0.045);
+  /* Darker than every card surface (5-12%) so a field reads as a well cut
+     into its container. It had been --ink-700 at 10% -- lighter than the
+     cards holding it, which is backwards for a recessed control. */
+  --field-bg: hsl(var(--ground-h) var(--ground-s) 4%);
+  --radius-control: 0.5rem;
   --surface-1: linear-gradient(180deg, hsl(var(--ground-h) var(--ground-s) 7%), var(--ink-800));
   --surface-2: linear-gradient(180deg, hsl(var(--ground-h) var(--ground-s) 12%), var(--ink-700));
 
@@ -273,10 +284,78 @@ main { grid-area: main; padding: 20px; min-width: 0; }
 .view.active { display: block; }
 
 .toolbar { display: flex; gap: 10px; align-items: center; margin-bottom: 14px; flex-wrap: wrap; }
-.toolbar select, .toolbar input[type=file] {
-  padding: 6px 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--ink-700); color: var(--text); font-size: 13px;
-}
 .stream-limit-control { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: 12px; }
+
+/* ---------------------------------------------------------------------
+   Form controls. One rule for every field in the app.
+
+   These were four near-duplicate blocks (.toolbar, .modal, .auth-card,
+   .location-search) whose values had drifted apart: padding 8px 10px vs
+   6px 10px vs 7px 9px vs 6px 8px, font-size 13px vs 13.5px vs inherited.
+   Fields didn't match each other, let alone the surfaces around them --
+   6px corners inside 8-12px cards, and a fill lighter than the card,
+   which reads as raised. Recessed and consistent now; see --depth-inset.
+   --------------------------------------------------------------------- */
+.toolbar select,
+.toolbar input,
+.modal input,
+.modal select,
+.modal textarea,
+.location-search input,
+.auth-card input,
+.auth-card select,
+.admin-view input,
+.admin-view select {
+  padding: 8px 11px;
+  border: 1px solid var(--ink-600);
+  border-radius: var(--radius-control);
+  background: var(--field-bg);
+  box-shadow: var(--depth-inset);
+  color: var(--text);
+  font-family: inherit;
+  font-size: 13px;
+  line-height: 1.4;
+  transition: border-color 0.12s, box-shadow 0.12s;
+}
+.modal textarea { line-height: 1.5; resize: vertical; }
+
+/* Native select arrows are drawn by the OS and look like a control from a
+   different product on this surface. Replaced with one that matches the
+   text colour; the SVG is inline (a data URI) rather than a file so it
+   cannot fail to load separately from the stylesheet that positions it. */
+.toolbar select,
+.modal select,
+.auth-card select,
+.admin-view select {
+  appearance: none;
+  padding-right: 30px;
+  background-image: url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 8'%3E%3Cpath d='M1 1.5 6 6.5 11 1.5' fill='none' stroke='%237a7a7a' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 10px center;
+  background-size: 11px;
+}
+
+.toolbar select:hover,
+.modal input:hover, .modal select:hover, .modal textarea:hover,
+.auth-card input:hover, .auth-card select:hover,
+.admin-view input:hover, .admin-view select:hover {
+  border-color: var(--haze-400);
+}
+
+/* Focus keeps the recess and adds a ring, rather than swapping the inset
+   for an outline -- a focused field is still a field. */
+.toolbar select:focus-visible,
+.toolbar input:focus-visible,
+.modal input:focus-visible, .modal select:focus-visible, .modal textarea:focus-visible,
+.location-search input:focus-visible,
+.auth-card input:focus-visible, .auth-card select:focus-visible,
+.admin-view input:focus-visible, .admin-view select:focus-visible {
+  outline: none;
+  border-color: var(--entity);
+  box-shadow: var(--depth-inset), 0 0 0 3px hsl(221 75% 65% / 0.25);
+}
+
+::placeholder { color: var(--haze-400); opacity: 1; }
 .toolbar .spacer { flex: 1; }
 /* Primary is light-on-dark, not a coloured fill -- colour is reserved for
    urgency (DESIGN.md §7 Forms). Depth signals it's actionable.
@@ -416,15 +495,18 @@ dialog.modal::backdrop {
 .modal h2 { margin-top: 0; font-family: var(--font-display); font-size: 16px; }
 .modal .field { margin-bottom: 12px; }
 .modal label { display: block; font-size: 12.5px; color: var(--muted); margin-bottom: 4px; font-weight: 600; }
-.modal input, .modal select, .modal textarea {
-  width: 100%; padding: 7px 9px; border: 1px solid var(--border); border-radius: 6px; background: var(--ink-700); color: var(--text); font-size: 13.5px;
-}
+/* Metrics live in the shared control rule above; only the full-width
+   behaviour is specific to a stacked modal form. */
+.modal input, .modal select, .modal textarea { width: 100%; }
 /* The rule above is written for text-shaped fields; a checkbox/radio caught
    by the same selector was getting stretched to full width with a padded,
    bordered, dark-filled box around it -- the actual control lost inside its
    own oversized hit area. Native rendering, sized to sit next to its label. */
 .modal input[type="checkbox"], .modal input[type="radio"] {
   width: auto; padding: 0; border: none; background: none; flex: 0 0 auto;
+  /* Also clear the recessed treatment: a checkbox is not a well you type
+     into, and the inset shadow drew a dark box around the native control. */
+  box-shadow: none; border-radius: 0;
 }
 .modal .row2 { display: flex; gap: 10px; }
 .modal .row2 > div { flex: 1; }
@@ -444,10 +526,7 @@ dialog.modal::backdrop {
 .location-picker .leaflet-popup-content { font-size: 12px; }
 
 .location-search { position: relative; }
-.location-search input {
-  width: 100%; box-sizing: border-box; padding: 6px 8px; font-size: 13px;
-  border: 1px solid var(--border); border-radius: 6px; background: var(--ink-700); color: var(--text);
-}
+.location-search input { width: 100%; box-sizing: border-box; }
 .location-search-status {
   position: absolute; right: 8px; top: 7px; font-size: 11px; color: var(--muted);
 }

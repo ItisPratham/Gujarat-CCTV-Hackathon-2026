@@ -19,9 +19,9 @@
 .auth-card h1 { font-family: var(--font-display); margin: 24px 0 8px; }
 .auth-card .field { margin: 16px 0; }
 .auth-card label { display: block; margin-bottom: 5px; color: var(--muted); font-size: 12px; font-weight: 650; }
-.auth-card input, .auth-card select, .admin-view input, .admin-view select {
-  width: 100%; padding: 8px 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--ink-700); color: var(--text);
-}
+/* Metrics live in the shared control rule in style.css; only the
+   full-width behaviour of a stacked auth/admin form is specific here. */
+.auth-card input, .auth-card select, .admin-view input, .admin-view select { width: 100%; }
 /* A toolbar lays its controls out in one row. The full-width rule above is
    right for stacked form fields but wrong here: it made the "New department"
    input consume the entire flex line, wrapping the Create button onto a row
