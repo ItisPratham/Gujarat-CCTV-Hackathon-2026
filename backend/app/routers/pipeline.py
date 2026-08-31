@@ -6,7 +6,7 @@ from fastapi.responses import FileResponse
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.auth_service import AuthContext, get_authorised_camera, get_current_auth, require_super_admin
+from app.auth_service import AuthContext, add_audit_event, get_authorised_camera, get_current_auth, require_super_admin
 from app.config import get_settings
 from app.db import get_session
 from app.models.camera import Camera
@@ -48,9 +48,20 @@ async def probe_streams(
     else:
         await get_authorised_camera(session, auth, camera_id, "operator")
     try:
-        return await run_stream_probe(session, camera_id=camera_id)
+        result = await run_stream_probe(session, camera_id=camera_id)
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc))
+    add_audit_event(
+        session,
+        actor=auth.user,
+        action="camera.probed",
+        target_type="camera" if camera_id else "camera_registry",
+        target_id=camera_id,
+        result="success" if all(item.transport_ok != "none" for item in result.results) else "partial",
+        details={"probed": result.probed, "offline": sum(item.transport_ok == "none" for item in result.results)},
+    )
+    await session.commit()
+    return result
 
 
 @router.post("/geocode", response_model=GeocodeRunResult)

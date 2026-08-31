@@ -222,7 +222,7 @@ Scale assumptions must be quantified in the HLD:
 - TLS protects service and external connections where supported.
 - Camera/media networks are isolated from public/operator networks.
 - Department and purpose constrain access to streams, observations, watchlists, and alerts.
-- Implemented security and state-changing operations append application audit events. Per-read audit, denied-authorisation audit, database-level immutability/retention, and external audit export remain explicit `GOV-NFR-003` gaps.
+- Implemented security and state-changing operations append audit events; successful authenticated metadata reads and denied authorisation are audited too. A database trigger rejects application-role audit-row updates/deletes, except the foreign-key actor-reference cleanup on account deletion. A super-admin-only canonical NDJSON archive provides a SHA-256-verifiable external hand-off, but storage in an approved immutable destination remains an explicit `GOV-NFR-003` gap, and a database superuser can still alter database controls.
 - Development uses synthetic data or explicitly approved representative material only.
 - Evidence retention is selective, configurable, encrypted, and shorter than source video retention unless authorised.
 - Biometric or person-identification features require explicit legal/organiser approval and a documented privacy assessment.

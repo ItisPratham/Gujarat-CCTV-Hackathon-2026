@@ -120,10 +120,12 @@ scheduler/queue. Worker stdout/stderr goes to
 
 The journey endpoint and the React Watchlist, Alerts, and Journey views now
 exist. Department RBAC and actor-aware state-change audit are now implemented
-under ADR 0003. Remaining work is tracked in `docs/requirements.md`; key gaps
-include evidence references on sightings/alerts, confidence and ambiguity
-policy, complete read/denial audit, reproducible timing and stream failure
-fixtures, and a locked ML/demo-machine environment. CoreML acceleration
+under ADR 0003. Audit rows are protected from application-role mutation by the
+database trigger, and a super admin can produce a digest-verifiable archive;
+placement in immutable external retention remains open. Remaining work is
+tracked in `docs/requirements.md`; key gaps include evidence references on
+sightings/alerts, confidence and ambiguity policy, reproducible timing and
+stream failure fixtures, and a locked ML/demo-machine environment. CoreML acceleration
 is optional optimisation and must not displace these mandatory gaps.
 
 ## 6. Done criteria (this pass)

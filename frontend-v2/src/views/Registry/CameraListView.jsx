@@ -64,13 +64,14 @@ export default function CameraListView() {
     e.target.value = "";
   }
 
-  function exportRegistry() {
+  function exportRegistry(format) {
     const params = new URLSearchParams();
     if (query.trim()) params.set("q", query.trim());
     if (dept) params.set("department", dept);
     if (cameraType) params.set("camera_type", cameraType);
     if (anpr) params.set("anpr_viable", anpr);
     if (live) params.set("is_live", live);
+    params.set("format", format);
     window.location.assign(`${API}/cameras/export?${params.toString()}`);
   }
 
@@ -108,7 +109,8 @@ export default function CameraListView() {
           <option value="true">Live</option>
           <option value="false">Offline</option>
         </select>
-        <button className="secondary" onClick={exportRegistry}>Export CSV</button>
+        <button className="secondary" onClick={() => exportRegistry("csv")}>Export CSV</button>
+        <button className="secondary" onClick={() => exportRegistry("json")}>Export JSON</button>
         <div className="spacer" />
         {superAdmin && (
           <>

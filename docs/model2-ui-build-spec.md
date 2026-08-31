@@ -148,8 +148,10 @@ identical grey dot.
 
 Next.js/SSR, WebSockets/SSE, face recognition, video recording/clip export,
 and past-footage playback are not Phase 1 dependencies. Department authentication,
-RBAC, role-aware controls, and state-change audit are implemented under ADR 0003;
-complete read/denial audit and production identity hardening remain gaps. Tablet/mobile
+RBAC, role-aware controls, state-change audit, database-trigger audit-row
+immutability, and a digest-verifiable super-admin audit archive are implemented
+under ADR 0003; immutable external retention and production identity hardening
+remain gaps. Tablet/mobile
 responsiveness and accessibility also lack recorded acceptance evidence.
 
 ## Verification

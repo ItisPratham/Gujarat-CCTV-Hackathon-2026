@@ -10,9 +10,10 @@ The unversioned implementation below includes Model 1 registry/onboarding/report
 
 ```
 GET  /api/cameras                 list + filter (q, department, camera_type, anpr_viable, is_live)
-GET  /api/cameras/export          filtered, department-scoped CSV registry download
+GET  /api/cameras/export          filtered, department-scoped CSV/JSON registry download (?format=csv|json)
 POST /api/cameras                 manual onboarding -- register a camera not in the sandbox catalogue
 GET  /api/cameras/:id             single camera
+GET  /api/cameras/:id/health-history bounded, department-scoped probe observation history (?limit=1..500)
 PUT  /api/cameras/:id             operator field updates
 POST /api/cameras/bulk            validated CSV create/update import
 POST /api/sync                    re-run catalogue sync (Stage 1)
@@ -87,9 +88,10 @@ PUT  /api/admin/users/:id/status           enable/disable account
 PUT  /api/admin/users/:id/grants/:department
 DELETE /api/admin/users/:id/grants/:department
 GET  /api/admin/audit-events               role-scoped, offset-paginated access/change audit (?limit=1..1000, ?offset>=0)
+GET  /api/admin/audit-events/export        super-admin-only canonical NDJSON audit archive with SHA-256 response header
 ```
 
-The surface is authenticated and department-scoped according to ADR 0003, but still diverges from the target contract's resource names, error shape, pagination, and `/api/v1` base path. Login, registration submission/options, and static login assets are public. Health, OpenAPI/Swagger, application data, media relays, and administration require authentication. A live OpenAPI document is served at `/docs` and `/openapi.json` after login.
+The surface is authenticated and department-scoped according to ADR 0003, but still diverges from the target contract's resource names, error shape, pagination, and `/api/v1` base path. Login, registration submission/options, and static login assets are public. Health, OpenAPI/Swagger, application data, media relays, and administration require authentication. A live OpenAPI document is served at `/docs` and `/openapi.json` after login. Successful authenticated metadata `GET` calls and authentication/authorisation denials append an audit event using the route template only; query values and raw path parameters are never recorded. HLS/media and high-frequency telemetry *successful reads* are excluded from per-request read audit to avoid unbounded audit volume; their denials are retained. Database migration `202608311800` rejects application-role updates and deletes of `audit_events` (except the existing account-deletion foreign-key actor-reference cleanup); a database superuser can still bypass database controls, and external immutable export is not yet implemented.
 
 `CameraOut` does not return RTSP/HLS/WebRTC values. It exposes `stream_available`; an authorised browser requests media through `/api/hls/...`, where the backend rechecks its department grant before resolving the source endpoint. Camera creation may accept endpoint values from a super admin, but response serialization never echoes them.
 
@@ -112,6 +114,14 @@ The registration password hash is transferred to the approved user and removed f
 "events": [...]}`. `total` is calculated after the caller's role/department
 scope is applied, so it does not disclose the number of hidden events.
 
+`GET /api/admin/audit-events/export` is intentionally super-admin-only: it
+returns the complete cross-department history as canonical oldest-first NDJSON,
+with `X-Sentinel-Audit-Event-Count` and `X-Sentinel-Audit-SHA256` headers. It
+sets `Cache-Control: no-store` and emits an `audit.exported` event *after* the
+snapshot is materialised, so its digest/count describe the exact downloaded
+archive. The operator must store the archive and digest in an approved external
+immutable destination; download alone is not immutable retention.
+
 **Manual onboarding (`POST /api/cameras`).** camera_id and camera_number are assigned server-side, never supplied by the caller: camera_id is `manual-<n>`, guaranteed disjoint from any catalogue-sourced id so a later `POST /api/sync` can never collide with or silently overwrite a manually-registered row (Stage 1's disappeared-camera check also explicitly excludes `manual-*` ids for the same reason). `rtsp_url`/`hls_url`/`webrtc_url` are nullable on this table specifically to allow metadata-only registration -- a camera can be onboarded before its stream is wired up, and Stage 2/3 already skip cameras with no URL safely.
 
 **Bulk onboarding (`POST /api/cameras/bulk`).** The upload must be UTF-8 CSV and
@@ -131,8 +141,27 @@ with those totals.
 /api/cameras/export` accepts the same filters and returns only matching cameras
 already visible to the caller under ADR 0003; it never exports RTSP/HLS/WebRTC
 source endpoints. The export records a `camera_registry.exported` audit event
-with the filter values and row count. CSV is the implemented export format;
-JSON export and per-read/denial audit remain open requirement gaps.
+with the filter values, row count, and `format`. CSV is the default; set
+`format=json` for a downloadable JSON array using the same public field
+allowlist. The request itself also receives the central metadata-read audit event.
+
+**Probe health history.** Each completed `POST /api/probe` writes an
+append-only `camera_health_observations` row for every probed camera. It records
+the UTC observation time, `healthy` or `offline` result, actual transport,
+catalogue `is_live` value, and a redacted operator-readable failure reason when
+the probe could not connect. The latest failure is also exposed as
+`CameraOut.health_reason`; a later successful probe clears it while retaining
+the history. `GET /api/cameras/{camera_id}/health-history` is viewer-scoped by
+department and returns newest observations first.
+
+**Maintenance work orders.** `GET /api/cameras/{camera_id}/maintenance-work-orders`
+is viewer-scoped by department and returns current work-order state together
+with its oldest-first, application-append-only lifecycle events. A super admin or the
+camera's home-department admin may open one with `POST` and progress it with
+`PATCH /api/cameras/{camera_id}/maintenance-work-orders/{work_order_id}`.
+Valid states are `open`, `in_progress`, `resolved`, and `cancelled`; resolved
+and cancelled records are immutable. Creation and each accepted update append
+`camera_maintenance.created` or `camera_maintenance.updated` audit events.
 
 **Named catalogue sources (`/api/catalogue-sources`).** The original single-source sync above (`POST /api/sync`, against `settings.sandbox_catalogue_url`) is untouched -- it's the one thing GOV-ING-001 actually requires, so nothing here risks it. This is a separate, additive path for onboarding an arbitrary *second* named catalogue (e.g. a department's own feed) without touching that env-configured source. Registering a source and triggering its sync are both super-admin-only; `auth_secret` is accepted on create/update but never returned by any response, and the request is SSRF-hardened -- the hostname is resolved and a loopback/private/link-local address is rejected unless the source's own `allow_private_host` opts in (needed for local/test catalogues). Each source declares an `adapter` validated against a small registry (`app/pipeline/catalogue_sources.py`; only `sentinel_default` -- the one catalogue shape this project has actually seen -- exists today). Cameras synced from a source are namespaced `src{source.id}-{raw_id}` (two different customer catalogues could easily reuse the same small integers) and carry `source_id` for provenance (`NULL` means the original sync or manual onboarding, unchanged); the disappeared-camera check is scoped per source so one source's absence list can never mention another's. A source with cameras still attached can't be deleted (`409`, matching the "registry is durable" philosophy Stage 1 already follows) -- deactivate it instead.
 
@@ -317,8 +346,10 @@ The plate values below are synthetic contract examples, not observed vehicle ide
 | `POST` | `/cameras` | Manual onboarding. |
 | `POST` | `/cameras/bulk` | Validated bulk onboarding. |
 | `GET` | `/cameras/{camera_id}` | Camera metadata and current health. |
-| `PATCH` | `/cameras/{camera_id}` | Authorised metadata/maintenance update. |
+| `PATCH` | `/cameras/{camera_id}` | Authorised camera metadata update. |
 | `GET` | `/cameras/{camera_id}/health-history` | Health transitions. |
+| `GET`, `POST` | `/cameras/{camera_id}/maintenance-work-orders` | Viewer-scoped history; home-department/super-admin creation. |
+| `PATCH` | `/cameras/{camera_id}/maintenance-work-orders/{work_order_id}` | Progress an open work order and append a lifecycle event. |
 | `POST` | `/sources/sentinel/refresh` | Authorised read-only catalogue refresh. |
 | `GET` | `/coverage/gaps` | Sample coverage/ageing gap report. |
 

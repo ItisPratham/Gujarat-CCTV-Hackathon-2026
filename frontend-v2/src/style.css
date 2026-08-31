@@ -367,6 +367,9 @@ tr:hover td { background: var(--ink-700); }
 #map { height: 620px; border-radius: 8px; border: 1px solid var(--border); }
 .map-layout { display: flex; gap: 16px; }
 .map-layout #map { flex: 1; }
+.coverage-toggle { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: 13px; }
+.coverage-toggle input { accent-color: var(--nominal); }
+.map-note { color: var(--muted); font-size: 12px; margin: -5px 0 12px; }
 
 /* DarkTileLayer.jsx: standard OSM tiles inverted and re-tuned in CSS rather
    than a third-party dark-tile service (see that file for why). Applied to

@@ -32,7 +32,7 @@ Dates are aggressive because the official submission deadline is 2026-09-07. Adj
 - [ ] Camera, Observation, WatchlistEntry, Alert, and Journey contracts are agreed.
 - [ ] CameraSource and stream-epoch/discontinuity contracts are agreed.
 - [ ] API v1 skeleton is agreed.
-- [ ] Local setup/start/test commands are defined for a clean clone.
+- [x] Local setup/start/test commands are defined and a same-host clean-clone rehearsal passes; second-machine teammate reproduction remains a C8 gate.
 - [ ] Three work lanes have primary owners and separate reviewers.
 - [ ] One synthetic/protocol-compatible sample feed can be used without committing footage.
 
@@ -54,15 +54,16 @@ Linked requirements: `GOV-ING-001` through `GOV-ING-015`.
 
 Linked requirements: `GOV-M1-001` through `GOV-M1-008`.
 
-Current state: implementation exists for the registry, manual/catalogue onboarding, CSV create/update onboarding, text/type filtering, department-scoped CSV export, basic GIS, current health fields, gap-report generation, and department RBAC/state-change/export audit. The synthetic current-revision runs are recorded in `artifacts/public/checkpoint-c3/rbac-smoke-2026-08-31.md`, `artifacts/public/checkpoint-c3/bulk-camera-create-2026-08-31.md`, and `artifacts/public/checkpoint-c3/registry-search-export-2026-08-31.md`. This checkpoint remains open because complete GIS layers, health/maintenance history, JSON export, complete read/denial audit coverage, a committed synthetic camera fixture, and teammate reproduction are incomplete.
+Current state: implementation exists for the registry, manual/catalogue onboarding, CSV create/update onboarding, text/type filtering, department-scoped CSV/JSON export, GIS type/health filters with optional indicative coverage rings, probe-derived health reason/history, application-append-only maintenance work-order lifecycle history, current health fields, gap-report generation, a committed safe synthetic registry/watchlist fixture, and department RBAC/state-change/export/read/denial audit. Migration `202608311800` rejects application-role audit-event updates/deletes, except the required account-deletion foreign-key actor-reference cleanup. A super-admin-only canonical NDJSON archive supplies a SHA-256-verifiable external hand-off. A same-host clean clone passed its migration/fixture/build/non-ML verification. The current-revision runs are recorded in `artifacts/public/checkpoint-c3/rbac-smoke-2026-08-31.md`, `artifacts/public/checkpoint-c3/bulk-camera-create-2026-08-31.md`, `artifacts/public/checkpoint-c3/registry-json-export-2026-08-31.md`, `artifacts/public/checkpoint-c3/health-history-2026-08-31.md`, `artifacts/public/checkpoint-c3/maintenance-history-2026-08-31.md`, `artifacts/public/checkpoint-c3/synthetic-fixture-2026-08-31.md`, `artifacts/public/checkpoint-c3/read-denial-audit-2026-08-31.md`, `artifacts/public/checkpoint-c3/audit-immutability-2026-08-31.md`, `artifacts/public/checkpoint-c3/audit-export-2026-08-31.md`, `artifacts/public/checkpoint-c3/clean-clone-2026-08-31.md`, and `artifacts/public/checkpoint-c3/gap-analysis-synthetic-2026-08-31.md`; the GIS build result is recorded in `artifacts/public/checkpoint-c3/gis-coverage-layer-2026-08-31.md`. This checkpoint remains open because browser GIS evidence, placement of audit archives in immutable retention, teammate second-machine reproduction, and other requirement-ledger evidence are incomplete.
 
 - [ ] Registry schema and migrations cover mandatory metadata.
 - [ ] Bulk, manual, and API onboarding work with validation.
-- [ ] Map renders cameras and filters by department, type, and status.
-- [ ] Camera health and last-seen state are visible.
-- [x] Text/type search and filtered CSV export work; synthetic super-admin and viewer/cross-department-grant verification passes. JSON export remains open.
-- [x] Audit events identify actor, action, target, and result for implemented security/state-change actions; current synthetic verification passes. Per-read/denial coverage remains a `GOV-NFR-003` gap.
-- [ ] A sample coverage/ageing gap report is generated.
+- [ ] Redacted browser evidence demonstrates map rendering and department/type/status filtering; implementation and production build pass, but this remains unchecked until reproduced visually.
+- [x] Probe-derived health reason/history, last-successful transport state, and application-append-only maintenance work-order history are visible; synthetic offline/lifecycle/role-boundary verification passes. Live-feed evidence remains open.
+- [x] Text/type search and filtered CSV/JSON export work; synthetic super-admin and viewer/cross-department-grant verification passes.
+- [x] A committed metadata-only camera and watchlist fixture can be seeded and verified without sandbox, media, or ML access.
+- [x] Audit events identify actor, action, target, and result for implemented security/state-change/read/denial actions; current synthetic verification passes, the application database role cannot update/delete audit rows, and a super admin can download a digest-verifiable audit archive. Placement in immutable retention and database-superuser bypass controls remain `GOV-NFR-003` gaps.
+- [x] A synthetic coverage/ageing gap report is generated in JSON, HTML, and PDF; it contains only committed safe fixture data. Live/statewide report evidence remains open.
 
 ## C4 - ANPR, watchlist, and alerts
 

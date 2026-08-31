@@ -16,7 +16,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
-from app.models.camera import Camera
+from app.models.camera import Camera, CameraHealthObservation
 from app.schemas import ProbeResult, ProbeRunResult
 
 logger = logging.getLogger("sentinel.pipeline.probe")
@@ -142,6 +142,17 @@ async def run_stream_probe(session: AsyncSession, camera_id: str | None = None) 
         cam.last_surveyed_at = now
         if result.transport_ok != "none":
             cam.last_successful_connect = now
+        cam.health_reason = result.error
+        session.add(
+            CameraHealthObservation(
+                camera_id=cam.camera_id,
+                observed_at=now,
+                status="healthy" if result.transport_ok != "none" else "offline",
+                transport_ok=result.transport_ok,
+                is_live=cam.is_live,
+                reason=result.error,
+            )
+        )
 
     await session.commit()
 
