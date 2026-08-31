@@ -8,7 +8,9 @@ same SUPER_ADMIN_* settings as this process.
 
 import argparse
 import csv
+import hashlib
 import io
+import json
 import re
 import secrets
 import sys
@@ -217,6 +219,25 @@ def main() -> int:
             "operator passes authorisation to analytics action",
         )
 
+        require(
+            department_admin.get("/api/admin/audit-events/export"),
+            403,
+            "department admin cannot export cross-department audit archive",
+        )
+        archive = super_client.get("/api/admin/audit-events/export")
+        if archive.status_code != 200:
+            raise AssertionError(f"audit archive: expected 200, got {archive.status_code}: {archive.text[:300]}")
+        assert archive.headers.get("content-type", "").startswith("application/x-ndjson")
+        assert archive.headers.get("cache-control") == "no-store"
+        assert archive.headers.get("x-sentinel-audit-sha256") == hashlib.sha256(archive.content).hexdigest()
+        archive_rows = [json.loads(line) for line in archive.text.splitlines()]
+        assert len(archive_rows) == int(archive.headers["x-sentinel-audit-event-count"])
+        assert archive_rows == sorted(archive_rows, key=lambda row: (row["occurred_at"], row["id"]))
+        assert all(set(row) == {
+            "action", "actor_email", "actor_user_id", "department", "details", "id", "occurred_at", "result",
+            "target_id", "target_type",
+        } for row in archive_rows)
+
         audit_page = require(
             super_client.get("/api/admin/audit-events", params={"limit": 1000}),
             200,
@@ -235,6 +256,7 @@ def main() -> int:
             "camera_registry.exported",
             "camera_maintenance.created",
             "camera_maintenance.updated",
+            "audit.exported",
         } <= actions
         assert any(
             event["action"] == "api.read"
@@ -261,7 +283,7 @@ def main() -> int:
             else:
                 raise AssertionError(f"audit {label} should be rejected by the database trigger")
 
-        print("PASS: authentication, approvals, home/cross-department scope, camera maintenance controls, read/denial audit, scoped CSV export, and database-immutable audit")
+        print("PASS: authentication, approvals, home/cross-department scope, camera maintenance controls, read/denial audit, scoped exports, and database-immutable audit")
         return 0
     finally:
         for client in (viewer, department_admin, super_client, public):

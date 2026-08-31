@@ -1,3 +1,5 @@
+import hashlib
+import json
 from datetime import datetime, timezone
 from typing import Literal
 
@@ -41,6 +43,24 @@ from app.models.auth import (
 from app.security import hash_password, normalise_email, token_digest, verify_password
 
 router = APIRouter()
+
+
+def _audit_archive_line(event: AuditEvent) -> str:
+    """Create a canonical NDJSON record suitable for an external snapshot."""
+    occurred_at = event.occurred_at.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
+    payload = {
+        "action": event.action,
+        "actor_email": event.actor_email,
+        "actor_user_id": event.actor_user_id,
+        "department": event.department,
+        "details": event.details,
+        "id": event.id,
+        "occurred_at": occurred_at,
+        "result": event.result,
+        "target_id": event.target_id,
+        "target_type": event.target_type,
+    }
+    return json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
 
 
 async def _grants_for(session: AsyncSession, user_ids: list[int]) -> dict[int, list[UserDepartmentAccess]]:
@@ -526,3 +546,49 @@ async def list_audit_events(
         )
     ).scalars().all()
     return AuditEventPage(total=total, limit=limit, offset=offset, events=events)
+
+
+@router.get("/admin/audit-events/export")
+async def export_audit_events(
+    auth: AuthContext = Depends(get_current_auth),
+    session: AsyncSession = Depends(get_session),
+):
+    """Download a canonical, digest-verifiable snapshot for external retention.
+
+    Only a super admin may export the complete cross-department audit history.
+    The caller must place both the archive and its SHA-256 digest in the
+    team's approved immutable retention destination; this endpoint does not
+    claim that a browser download alone is immutable storage.
+    """
+    require_super_admin(auth)
+    events = (
+        await session.execute(select(AuditEvent).order_by(AuditEvent.occurred_at.asc(), AuditEvent.id.asc()))
+    ).scalars().all()
+    content = "".join(f"{_audit_archive_line(event)}\n" for event in events)
+    digest = hashlib.sha256(content.encode("utf-8")).hexdigest()
+
+    # The export action is intentionally committed after its archive is
+    # materialised, so the reported count and digest identify exactly the
+    # downloadable snapshot rather than a moving target that includes itself.
+    add_audit_event(
+        session,
+        actor=auth.user,
+        action="audit.exported",
+        target_type="audit_events",
+        result="success",
+        details={"event_count": len(events), "format": "ndjson", "sha256": digest},
+    )
+    await session.commit()
+
+    date = datetime.now(timezone.utc).date().isoformat()
+    return Response(
+        content=content,
+        media_type="application/x-ndjson",
+        headers={
+            "Cache-Control": "no-store",
+            "Content-Disposition": f'attachment; filename="sentinel-audit-events-{date}.ndjson"',
+            "X-Content-Type-Options": "nosniff",
+            "X-Sentinel-Audit-Event-Count": str(len(events)),
+            "X-Sentinel-Audit-SHA256": digest,
+        },
+    )

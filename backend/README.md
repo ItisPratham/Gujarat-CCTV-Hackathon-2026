@@ -106,7 +106,7 @@ cd backend
 
 `scripts/smoke_test.py` exercises a useful API slice against a running backend: authenticated camera CRUD, deterministic offline probe/health-history and maintenance-work-order lifecycle verification, CSV create/update validation, catalogue sync, gap-analysis export, watchlist CRUD/bulk import, worker-authenticated sighting ingestion, watchlist matching, alert deduplication/lifecycle, and journey lookup. Its created rows use a `SMOKETEST` marker and are cleaned up afterward. The test process must have the same `SUPER_ADMIN_*` and `WORKER_API_TOKEN` settings as the backend.
 
-`scripts/rbac_smoke_test.py` uses synthetic accounts/cameras to verify unauthenticated denial, the two-level approval flow, viewer/operator boundaries, home and cross-department grants, camera-maintenance controls, read/denial audit coverage, the paginated audit-event response, and database-trigger rejection of direct audit `UPDATE`/`DELETE`. It cleans up those synthetic rows afterward. The 2026-08-31 candidate run is recorded in `artifacts/public/checkpoint-c3/audit-immutability-2026-08-31.md`.
+`scripts/rbac_smoke_test.py` uses synthetic accounts/cameras to verify unauthenticated denial, the two-level approval flow, viewer/operator boundaries, home and cross-department grants, camera-maintenance controls, read/denial audit coverage, the paginated audit-event response, database-trigger rejection of direct audit `UPDATE`/`DELETE`, and the super-admin-only digest-verifiable NDJSON audit archive. It cleans up those synthetic rows afterward. The 2026-08-31 candidate run is recorded in `artifacts/public/checkpoint-c3/audit-export-2026-08-31.md`.
 
 ```bash
 cd backend

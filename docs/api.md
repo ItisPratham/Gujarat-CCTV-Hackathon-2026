@@ -88,6 +88,7 @@ PUT  /api/admin/users/:id/status           enable/disable account
 PUT  /api/admin/users/:id/grants/:department
 DELETE /api/admin/users/:id/grants/:department
 GET  /api/admin/audit-events               role-scoped, offset-paginated access/change audit (?limit=1..1000, ?offset>=0)
+GET  /api/admin/audit-events/export        super-admin-only canonical NDJSON audit archive with SHA-256 response header
 ```
 
 The surface is authenticated and department-scoped according to ADR 0003, but still diverges from the target contract's resource names, error shape, pagination, and `/api/v1` base path. Login, registration submission/options, and static login assets are public. Health, OpenAPI/Swagger, application data, media relays, and administration require authentication. A live OpenAPI document is served at `/docs` and `/openapi.json` after login. Successful authenticated metadata `GET` calls and authentication/authorisation denials append an audit event using the route template only; query values and raw path parameters are never recorded. HLS/media and high-frequency telemetry *successful reads* are excluded from per-request read audit to avoid unbounded audit volume; their denials are retained. Database migration `202608311800` rejects application-role updates and deletes of `audit_events` (except the existing account-deletion foreign-key actor-reference cleanup); a database superuser can still bypass database controls, and external immutable export is not yet implemented.
@@ -112,6 +113,14 @@ The registration password hash is transferred to the approved user and removed f
 `{"total": <visible-count>, "limit": <page-size>, "offset": <page-start>,
 "events": [...]}`. `total` is calculated after the caller's role/department
 scope is applied, so it does not disclose the number of hidden events.
+
+`GET /api/admin/audit-events/export` is intentionally super-admin-only: it
+returns the complete cross-department history as canonical oldest-first NDJSON,
+with `X-Sentinel-Audit-Event-Count` and `X-Sentinel-Audit-SHA256` headers. It
+sets `Cache-Control: no-store` and emits an `audit.exported` event *after* the
+snapshot is materialised, so its digest/count describe the exact downloaded
+archive. The operator must store the archive and digest in an approved external
+immutable destination; download alone is not immutable retention.
 
 **Manual onboarding (`POST /api/cameras`).** camera_id and camera_number are assigned server-side, never supplied by the caller: camera_id is `manual-<n>`, guaranteed disjoint from any catalogue-sourced id so a later `POST /api/sync` can never collide with or silently overwrite a manually-registered row (Stage 1's disappeared-camera check also explicitly excludes `manual-*` ids for the same reason). `rtsp_url`/`hls_url`/`webrtc_url` are nullable on this table specifically to allow metadata-only registration -- a camera can be onboarded before its stream is wired up, and Stage 2/3 already skip cameras with no URL safely.
 
