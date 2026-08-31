@@ -109,10 +109,16 @@ person-counting worker as a subprocess using `multi-object-tracking/`'s own
 so startup kills worker PIDs recorded in the local manifest and clears stale
 `analytics_enabled` intent before accepting new operator focus.
 
-Concurrency is mode-specific: `max_concurrent_vehicle_workers` defaults to 1
-for the accurate `yolo11x.pt` ANPR path, while
-`max_concurrent_person_workers` defaults to 3 for the lighter `yolo11n.pt`
-bonus path. These are the pacing controls for `GOV-ING-012`, not a durable
+Concurrency is mode-specific and configurable:
+- `max_concurrent_vehicle_workers` defaults to **3** for the accurate `yolo11x.pt` ANPR path
+- `max_concurrent_person_workers` defaults to 3 for the lighter `yolo11n.pt` bonus path
+- `max_concurrent_suspicious_workers` defaults to 3 for the potential-threat classification path
+
+Configure these via `MAX_CONCURRENT_VEHICLE_WORKERS`, `MAX_CONCURRENT_PERSON_WORKERS`, and
+`MAX_CONCURRENT_SUSPICIOUS_WORKERS` environment variables (or in `.env`). The defaults assume
+a typical local-demo GPU; production deployments should size these from measured GPU,
+decoder, and gateway capacity. When the limit is reached, additional worker requests queue
+and start when capacity frees. These are the pacing controls for `GOV-ING-012`, not a durable
 scheduler/queue. Worker stdout/stderr goes to
 `multi-object-tracking/worker_logs/camera-<id>-<mode>.log` (gitignored).
 
