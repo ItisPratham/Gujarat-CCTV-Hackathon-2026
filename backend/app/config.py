@@ -77,6 +77,15 @@ class Settings(BaseSettings):
     evidence_dir: str = "evidence"
     evidence_retention_hours: float = 72.0
 
+    # Section 5 live-test Phase 4: the documented watchlist matching policy.
+    # Below this, a sighting is still recorded (never dropped -- observation
+    # data stays complete) but does not raise an alert, on the theory that an
+    # operator acting on a sub-threshold OCR read is more likely to chase a
+    # false positive than catch a real one. 0.85 is the plan's own suggested
+    # conservative starting point, not a measured optimum -- tune here as
+    # real OCR confidence distributions come in.
+    alert_min_confidence: float = 0.85
+
 
 @lru_cache
 def get_settings() -> Settings:

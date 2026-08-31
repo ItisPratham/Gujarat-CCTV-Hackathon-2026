@@ -65,8 +65,26 @@ async def create_sighting(
     session.add(sighting)
     await session.flush()  # assigns sighting.id without ending the transaction
 
+    # Watchlist matching policy (Section 5 live-test Phase 4), deterministic
+    # and fully documented here -- this is the one place a sighting becomes
+    # an alert:
+    #  1. Exact match on the normalised plate (above) -- no fuzzy matching.
+    #  2. Only a CONFIRMED OCR result reaches this endpoint at all: every
+    #     caller (observation_worker.py) reports on plate_reader.confirmed()
+    #     -- see its module docstring -- so "match only confirmed reads" is
+    #     enforced by construction, not re-checked here.
+    #  3/4. Below alert_min_confidence, or confidence missing entirely
+    #     (ambiguous: a caller that genuinely cannot state a confidence,
+    #     e.g. a manual/backfilled sighting) -- the sighting is still
+    #     recorded in full, but never raises an alert. Failing closed on an
+    #     unknown confidence is the explicit ambiguous-result behaviour: an
+    #     operator should never see an alert whose confidence basis is
+    #     unstated.
+    #  5. Dedup window (ALERT_DEDUP_WINDOW) unchanged -- see its own comment.
     alert_id = None
-    if normalised:
+    settings = get_settings()
+    meets_threshold = payload.confidence is not None and payload.confidence >= settings.alert_min_confidence
+    if normalised and meets_threshold:
         entries = (
             await session.execute(
                 select(WatchlistEntry).where(
