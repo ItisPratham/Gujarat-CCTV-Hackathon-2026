@@ -26,7 +26,7 @@ export default function RegistryView() {
           Gap analysis
         </NavLink>
         <NavLink to="/registry/health-history" className={subNavClass}>
-          Health history
+          Health & maintenance
         </NavLink>
       </nav>
       <Routes>

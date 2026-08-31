@@ -210,6 +210,46 @@ def test_manual_camera_lifecycle(ctx):
         if observation["status"] != "offline" or observation["transport_ok"] != "none" or not observation["reason"]:
             return False, f"offline health observation wrong: {observation}"
 
+        opened = ctx.client.post(
+            f"/api/cameras/{cam['camera_id']}/maintenance-work-orders",
+            json={"summary": f"{MARKER} restore transport", "note": "Initial offline assessment"},
+        )
+        if opened.status_code != 201:
+            return False, f"maintenance work-order create -> HTTP {opened.status_code}: {opened.text[:200]}"
+        work_order = opened.json()
+        if work_order["status"] != "open" or [event["event_type"] for event in work_order["events"]] != ["created"]:
+            return False, f"maintenance create history wrong: {work_order}"
+
+        progressed = ctx.client.patch(
+            f"/api/cameras/{cam['camera_id']}/maintenance-work-orders/{work_order['id']}",
+            json={"status": "in_progress", "note": "Technician assigned"},
+        )
+        if progressed.status_code != 200 or progressed.json()["status"] != "in_progress":
+            return False, f"maintenance work-order progress -> HTTP {progressed.status_code}: {progressed.text[:200]}"
+        no_op = ctx.client.patch(
+            f"/api/cameras/{cam['camera_id']}/maintenance-work-orders/{work_order['id']}",
+            json={"status": "in_progress"},
+        )
+        if no_op.status_code != 422:
+            return False, f"no-op maintenance update should be rejected, got {no_op.status_code}"
+        resolved = ctx.client.patch(
+            f"/api/cameras/{cam['camera_id']}/maintenance-work-orders/{work_order['id']}",
+            json={"status": "resolved", "note": "Metadata remediation complete"},
+        )
+        if resolved.status_code != 200 or resolved.json()["status"] != "resolved" or not resolved.json()["closed_at"]:
+            return False, f"maintenance work-order resolution wrong: {resolved.text[:200]}"
+        if [event["event_type"] for event in resolved.json()["events"]] != ["created", "status_changed", "status_changed"]:
+            return False, f"maintenance event history wrong: {resolved.json()}"
+        immutable = ctx.client.patch(
+            f"/api/cameras/{cam['camera_id']}/maintenance-work-orders/{work_order['id']}",
+            json={"note": "This must not be accepted"},
+        )
+        if immutable.status_code != 409:
+            return False, f"resolved work order should be immutable, got {immutable.status_code}"
+        listed_work_orders = ctx.client.get(f"/api/cameras/{cam['camera_id']}/maintenance-work-orders")
+        if listed_work_orders.status_code != 200 or listed_work_orders.json()[0]["id"] != work_order["id"]:
+            return False, f"maintenance work-order history -> HTTP {listed_work_orders.status_code}: {listed_work_orders.text[:200]}"
+
         searched = ctx.client.get("/api/cameras", params={"q": "SMOKETEST camera", "camera_type": "fixed"})
         if searched.status_code != 200:
             return False, f"camera search -> HTTP {searched.status_code}"
@@ -243,6 +283,10 @@ def test_manual_camera_lifecycle(ctx):
             return False, "camera create/update audit events missing"
         if ("camera.probed", cam["camera_id"]) not in audited:
             return False, "camera probe audit event missing"
+        if ("camera_maintenance.created", str(work_order["id"])) not in audited or (
+            "camera_maintenance.updated", str(work_order["id"])
+        ) not in audited:
+            return False, "maintenance work-order audit events missing"
         if not any(
             event["action"] == "camera_registry.exported"
             and event["result"] == "success"
@@ -259,7 +303,7 @@ def test_manual_camera_lifecycle(ctx):
         ):
             return False, "camera JSON export audit event missing"
 
-        return True, f"created {created_ids}, offline history/search/CSV+JSON export/audit all correct"
+        return True, f"created {created_ids}, health/maintenance history/search/CSV+JSON export/audit all correct"
     finally:
         for cid in created_ids:
             ctx.sql("DELETE FROM cameras WHERE camera_id = %s", (cid,))

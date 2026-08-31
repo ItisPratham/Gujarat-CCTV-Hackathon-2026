@@ -1,6 +1,6 @@
 # Project State
 
-Last updated: 2026-08-31 (RBAC, onboarding, CSV/JSON export, and health-history verification; GIS controls and named catalogue-source onboarding merged)
+Last updated: 2026-08-31 (RBAC, onboarding, CSV/JSON export, health/maintenance-history verification; GIS controls and named catalogue-source onboarding merged)
 
 This is the smallest canonical snapshot of the project. Update it in any PR that changes priorities, architecture status, milestone status, or known risks. It should describe merged reality on `main`, not unmerged aspirations.
 
@@ -9,13 +9,13 @@ This is the smallest canonical snapshot of the project. Update it in any PR that
 - Phase: Model 1 core implementation, the Model 2 vertical slice, department-scoped demo RBAC, the operator-console redesign, and an offline forensic-search feature (Investigate, vehicle/Phase 1) are merged; mandatory checkpoints remain incomplete. Registry/onboarding/GIS/reporting basics and authenticated React operator flows exist on `main`; requirement-ledger gaps remain the source of truth.
 - Repository branch: `main`
 - Application code: `backend/` (FastAPI + Postgres/PostGIS), `frontend-v2/` (React 19 + Vite authenticated operator console — the only served UI), `frontend/` (unserved vanilla migration reference), and `multi-object-tracking/` (YOLO11+ByteTrack+fast-alpr ANPR worker + person-counting worker + offline recording-ingest worker, own `.venv` — a teammate's existing code, now wired to the registry via worker-authenticated `POST /api/sightings`, `POST /api/analytics/counts`, and the `/api/investigate/runs/*` chunk/heartbeat/complete callbacks)
-- Demo status: runnable instructions and authenticated general/RBAC smoke scripts exist. On 2026-08-31 the RBAC script was updated for the paginated audit response and passed its complete synthetic role/grant/audit workflow; the general non-ML API suite passed 11/11 executed checks, including CSV manual-camera creation/update/error handling, server-enforced search/type filtering, safe CSV export/audit, and gap-analysis JSON/HTML/PDF, with catalogue sync skipped on an upstream 502. Candidate evidence is recorded in `artifacts/public/checkpoint-c3/rbac-smoke-2026-08-31.md`, `artifacts/public/checkpoint-c3/bulk-camera-create-2026-08-31.md`, and `artifacts/public/checkpoint-c3/registry-search-export-2026-08-31.md`. A teammate review, clean-clone/Python 3.13 rehearsal, redacted browser evidence, and live/ML evidence remain outstanding.
+- Demo status: runnable instructions and authenticated general/RBAC smoke scripts exist. On 2026-08-31 the general non-ML API suite passed 11/11 executed checks, including deterministic offline-health and maintenance-work-order lifecycle verification, CSV manual-camera creation/update/error handling, server-enforced search/type filtering, safe CSV/JSON export/audit, and gap-analysis JSON/HTML/PDF; catalogue sync skipped on an upstream 502. The RBAC suite passed its synthetic role/grant/audit workflow including viewer read-only and home-department-admin maintenance controls. Candidate evidence is recorded in `artifacts/public/checkpoint-c3/maintenance-history-2026-08-31.md` and the linked C3 artifacts. A teammate review, clean-clone/Python 3.13 rehearsal, redacted browser evidence, and live/ML evidence remain outstanding.
 - Official submission deadline: 2026-09-07
 - Grand Finale dates: 2026-09-10 to 2026-09-11
 
 ## Current objective
 
-Close the remaining mandatory Model 1 and reliability gaps and reproduce the non-ML application from a clean clone. The next smallest Model 1 work is maintenance history, complete audit coverage, and redacted browser evidence for the GIS controls.
+Close the remaining mandatory Model 1 and reliability gaps and reproduce the non-ML application from a clean clone. The next smallest Model 1 work is complete audit coverage, a committed synthetic camera fixture, and redacted browser evidence for the GIS controls.
 
 ## Architecture status
 
@@ -42,7 +42,7 @@ Decision records: [ADR 0001](docs/decisions/0001-proposed-integration-shape.md),
 | Requirements ledger | Ready for review | `docs/requirements.md` |
 | Architecture decision | Ready for review | `docs/architecture.md`, ADR 0001, ADR 0002 |
 | Cross-agent context protocol | Ready for review | `docs/context-management.md` |
-| Camera registry and GIS | In progress | `docs/model1-build-spec.md`, `backend/`, `frontend-v2/` — manual, catalogue, and CSV create/update onboarding; text/type filtering; department-scoped CSV/JSON export; health-oriented GIS markers and opt-in indicative coverage rings; probe-derived health history; and state-change/export audit exist; missing GIS browser evidence, maintenance history, and complete audit coverage |
+| Camera registry and GIS | In progress | `docs/model1-build-spec.md`, `backend/`, `frontend-v2/` — manual, catalogue, and CSV create/update onboarding; text/type filtering; department-scoped CSV/JSON export; health-oriented GIS markers and opt-in indicative coverage rings; probe-derived health history and application-append-only maintenance work-order history; and state-change/export audit exist; missing GIS browser evidence, a committed synthetic fixture, and complete audit coverage |
 | Named catalogue-source onboarding (`GOV-CORE-004`) | In progress | A second, additive onboarding path alongside the original single-source sync (untouched): a super admin registers a named, credentialed catalogue source (`POST /api/catalogue-sources`), SSRF-hardened and adapter-validated, and triggers a read-only per-source sync with clear camera provenance (`source_id`, `src{id}-{raw_id}` ids). Backend + an Admin-panel UI section (`frontend-v2/src/views/Admin/AdminView.jsx`) both verified end to end 2026-08-31 (secret never returned, private-host rejection/override, insert-then-update idempotency, disappeared-camera detection, delete-blocked-with-cameras vs deactivate, legacy `/api/sync` unaffected). Only one adapter (`sentinel_default`) exists so far; a genuinely different catalogue schema would need a new registered adapter. |
 | Stream ingestion | In progress | `multi-object-tracking/camera_feeds.py`; several `GOV-ING-*` fixture/reliability checks remain incomplete |
 | ANPR and observations | In progress | Worker and ingestion code exist; evidence reference, accuracy limits, deterministic timing fixtures, and reproducible ML lock remain gaps |

@@ -20,15 +20,32 @@ from app.auth_service import (
 )
 from app.db import get_session
 from app.models.auth import Department
-from app.models.camera import CAMERA_TYPES, Camera, CameraHealthObservation
+from app.models.camera import (
+    CAMERA_TYPES,
+    Camera,
+    CameraHealthObservation,
+    CameraMaintenanceEvent,
+    CameraMaintenanceWorkOrder,
+)
 from app.schemas import (
     BulkImportResult,
     BulkImportRowResult,
     CameraCreate,
     CameraHealthObservationOut,
+    CameraMaintenanceCreate,
+    CameraMaintenanceEventOut,
+    CameraMaintenanceUpdate,
+    CameraMaintenanceWorkOrderOut,
     CameraOperatorUpdate,
     CameraOut,
 )
+
+_MAINTENANCE_TRANSITIONS = {
+    "open": {"in_progress", "resolved", "cancelled"},
+    "in_progress": {"open", "resolved", "cancelled"},
+    "resolved": set(),
+    "cancelled": set(),
+}
 
 
 def _apply_operator_update(camera: Camera, update: CameraOperatorUpdate) -> None:
@@ -158,6 +175,37 @@ def _export_row(camera: Camera) -> dict:
     return {column: _export_value(getattr(camera, column)) for column in _CAMERA_EXPORT_COLUMNS}
 
 
+def _require_maintenance_admin(auth: AuthContext, camera: Camera) -> None:
+    """Maintenance changes follow the existing camera-admin boundary.
+
+    This deliberately does not expand the ADR 0003 `operator` clearance:
+    remediation records can change the asset's operational state and remain
+    owned by the camera's home department.
+    """
+    if auth.is_super_admin:
+        return
+    if auth.is_department_admin and camera.department == auth.user.home_department:
+        return
+    raise HTTPException(status_code=403, detail="Camera maintenance administration access denied")
+
+
+def _maintenance_out(
+    order: CameraMaintenanceWorkOrder,
+    events: list[CameraMaintenanceEvent],
+) -> CameraMaintenanceWorkOrderOut:
+    return CameraMaintenanceWorkOrderOut(
+        id=order.id,
+        camera_id=order.camera_id,
+        summary=order.summary,
+        status=order.status,
+        opened_at=order.opened_at,
+        closed_at=order.closed_at,
+        created_at=order.created_at,
+        updated_at=order.updated_at,
+        events=[CameraMaintenanceEventOut.model_validate(event) for event in events],
+    )
+
+
 @router.get("/cameras", response_model=list[CameraOut])
 async def list_cameras(
     department: str | None = None,
@@ -274,6 +322,160 @@ async def camera_health_history(
         .limit(limit)
     )
     return (await session.execute(stmt)).scalars().all()
+
+
+@router.get(
+    "/cameras/{camera_id}/maintenance-work-orders",
+    response_model=list[CameraMaintenanceWorkOrderOut],
+)
+async def camera_maintenance_work_orders(
+    camera_id: str,
+    limit: int = 100,
+    auth: AuthContext = Depends(get_current_auth),
+    session: AsyncSession = Depends(get_session),
+):
+    """Viewer-scoped current work orders with immutable lifecycle history."""
+    if not 1 <= limit <= 500:
+        raise HTTPException(status_code=422, detail="limit must be between 1 and 500")
+    await get_authorised_camera(session, auth, camera_id, "viewer")
+    orders = (
+        await session.execute(
+            select(CameraMaintenanceWorkOrder)
+            .where(CameraMaintenanceWorkOrder.camera_id == camera_id)
+            .order_by(CameraMaintenanceWorkOrder.opened_at.desc(), CameraMaintenanceWorkOrder.id.desc())
+            .limit(limit)
+        )
+    ).scalars().all()
+    if not orders:
+        return []
+    events = (
+        await session.execute(
+            select(CameraMaintenanceEvent)
+            .where(CameraMaintenanceEvent.work_order_id.in_([order.id for order in orders]))
+            .order_by(CameraMaintenanceEvent.occurred_at.asc(), CameraMaintenanceEvent.id.asc())
+        )
+    ).scalars().all()
+    by_order: dict[int, list[CameraMaintenanceEvent]] = {order.id: [] for order in orders}
+    for event in events:
+        by_order[event.work_order_id].append(event)
+    return [_maintenance_out(order, by_order[order.id]) for order in orders]
+
+
+@router.post(
+    "/cameras/{camera_id}/maintenance-work-orders",
+    response_model=CameraMaintenanceWorkOrderOut,
+    status_code=201,
+)
+async def create_camera_maintenance_work_order(
+    camera_id: str,
+    payload: CameraMaintenanceCreate,
+    auth: AuthContext = Depends(get_current_auth),
+    session: AsyncSession = Depends(get_session),
+):
+    """Open a department-owned remediation task for an authorised camera."""
+    errors = payload.validate_content()
+    if errors:
+        raise HTTPException(status_code=422, detail=errors)
+    camera = await get_authorised_camera(session, auth, camera_id, "viewer")
+    _require_maintenance_admin(auth, camera)
+    now = datetime.now(timezone.utc)
+    order = CameraMaintenanceWorkOrder(
+        camera_id=camera.camera_id,
+        summary=payload.summary.strip(),
+        status="open",
+        opened_at=now,
+    )
+    session.add(order)
+    await session.flush()
+    event = CameraMaintenanceEvent(
+        work_order_id=order.id,
+        occurred_at=now,
+        event_type="created",
+        status="open",
+        note=payload.note.strip() if payload.note else None,
+    )
+    session.add(event)
+    add_audit_event(
+        session,
+        actor=auth.user,
+        action="camera_maintenance.created",
+        target_type="camera_maintenance_work_order",
+        target_id=order.id,
+        department=camera.department,
+        result="success",
+        details={"camera_id": camera.camera_id, "status": order.status},
+    )
+    await session.commit()
+    await session.refresh(order)
+    await session.refresh(event)
+    return _maintenance_out(order, [event])
+
+
+@router.patch(
+    "/cameras/{camera_id}/maintenance-work-orders/{work_order_id}",
+    response_model=CameraMaintenanceWorkOrderOut,
+)
+async def update_camera_maintenance_work_order(
+    camera_id: str,
+    work_order_id: int,
+    payload: CameraMaintenanceUpdate,
+    auth: AuthContext = Depends(get_current_auth),
+    session: AsyncSession = Depends(get_session),
+):
+    """Progress an open work order while retaining each lifecycle event."""
+    errors = payload.validate_content()
+    if errors:
+        raise HTTPException(status_code=422, detail=errors)
+    camera = await get_authorised_camera(session, auth, camera_id, "viewer")
+    _require_maintenance_admin(auth, camera)
+    order = await session.get(CameraMaintenanceWorkOrder, work_order_id)
+    if order is None or order.camera_id != camera.camera_id:
+        raise HTTPException(status_code=404, detail="Maintenance work order not found for camera")
+    if order.status in {"resolved", "cancelled"}:
+        raise HTTPException(status_code=409, detail="Resolved or cancelled work orders are immutable")
+    if payload.status == order.status and payload.note is None:
+        raise HTTPException(status_code=422, detail="Status is already current; provide a note or a valid transition")
+
+    next_status = payload.status or order.status
+    if payload.status is not None and payload.status != order.status:
+        if payload.status not in _MAINTENANCE_TRANSITIONS[order.status]:
+            raise HTTPException(status_code=422, detail=f"Cannot transition {order.status} to {payload.status}")
+        event_type = "status_changed"
+    else:
+        event_type = "note_added"
+    now = datetime.now(timezone.utc)
+    if payload.status is not None and payload.status != order.status:
+        order.status = next_status
+        if next_status in {"resolved", "cancelled"}:
+            order.closed_at = now
+    event = CameraMaintenanceEvent(
+        work_order_id=order.id,
+        occurred_at=now,
+        event_type=event_type,
+        status=next_status,
+        note=payload.note.strip() if payload.note else None,
+    )
+    session.add(event)
+    add_audit_event(
+        session,
+        actor=auth.user,
+        action="camera_maintenance.updated",
+        target_type="camera_maintenance_work_order",
+        target_id=order.id,
+        department=camera.department,
+        result="success",
+        details={"camera_id": camera.camera_id, "status": next_status, "event_type": event_type},
+    )
+    await session.commit()
+    await session.refresh(order)
+    events = (
+        await session.execute(
+            select(CameraMaintenanceEvent)
+            .where(CameraMaintenanceEvent.work_order_id == order.id)
+            .order_by(CameraMaintenanceEvent.occurred_at.asc(), CameraMaintenanceEvent.id.asc())
+        )
+    ).scalars().all()
+    return _maintenance_out(order, events)
 
 
 async def _next_manual_camera_id(session: AsyncSession) -> str:

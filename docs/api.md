@@ -143,8 +143,16 @@ catalogue `is_live` value, and a redacted operator-readable failure reason when
 the probe could not connect. The latest failure is also exposed as
 `CameraOut.health_reason`; a later successful probe clears it while retaining
 the history. `GET /api/cameras/{camera_id}/health-history` is viewer-scoped by
-department and returns newest observations first. The current API has no
-maintenance work-order model yet.
+department and returns newest observations first.
+
+**Maintenance work orders.** `GET /api/cameras/{camera_id}/maintenance-work-orders`
+is viewer-scoped by department and returns current work-order state together
+with its oldest-first, application-append-only lifecycle events. A super admin or the
+camera's home-department admin may open one with `POST` and progress it with
+`PATCH /api/cameras/{camera_id}/maintenance-work-orders/{work_order_id}`.
+Valid states are `open`, `in_progress`, `resolved`, and `cancelled`; resolved
+and cancelled records are immutable. Creation and each accepted update append
+`camera_maintenance.created` or `camera_maintenance.updated` audit events.
 
 **Named catalogue sources (`/api/catalogue-sources`).** The original single-source sync above (`POST /api/sync`, against `settings.sandbox_catalogue_url`) is untouched -- it's the one thing GOV-ING-001 actually requires, so nothing here risks it. This is a separate, additive path for onboarding an arbitrary *second* named catalogue (e.g. a department's own feed) without touching that env-configured source. Registering a source and triggering its sync are both super-admin-only; `auth_secret` is accepted on create/update but never returned by any response, and the request is SSRF-hardened -- the hostname is resolved and a loopback/private/link-local address is rejected unless the source's own `allow_private_host` opts in (needed for local/test catalogues). Each source declares an `adapter` validated against a small registry (`app/pipeline/catalogue_sources.py`; only `sentinel_default` -- the one catalogue shape this project has actually seen -- exists today). Cameras synced from a source are namespaced `src{source.id}-{raw_id}` (two different customer catalogues could easily reuse the same small integers) and carry `source_id` for provenance (`NULL` means the original sync or manual onboarding, unchanged); the disappeared-camera check is scoped per source so one source's absence list can never mention another's. A source with cameras still attached can't be deleted (`409`, matching the "registry is durable" philosophy Stage 1 already follows) -- deactivate it instead.
 
@@ -329,8 +337,10 @@ The plate values below are synthetic contract examples, not observed vehicle ide
 | `POST` | `/cameras` | Manual onboarding. |
 | `POST` | `/cameras/bulk` | Validated bulk onboarding. |
 | `GET` | `/cameras/{camera_id}` | Camera metadata and current health. |
-| `PATCH` | `/cameras/{camera_id}` | Authorised metadata/maintenance update. |
+| `PATCH` | `/cameras/{camera_id}` | Authorised camera metadata update. |
 | `GET` | `/cameras/{camera_id}/health-history` | Health transitions. |
+| `GET`, `POST` | `/cameras/{camera_id}/maintenance-work-orders` | Viewer-scoped history; home-department/super-admin creation. |
+| `PATCH` | `/cameras/{camera_id}/maintenance-work-orders/{work_order_id}` | Progress an open work order and append a lifecycle event. |
 | `POST` | `/sources/sentinel/refresh` | Authorised read-only catalogue refresh. |
 | `GET` | `/coverage/gaps` | Sample coverage/ageing gap report. |
 

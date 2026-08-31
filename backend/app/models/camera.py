@@ -21,6 +21,8 @@ OWNERSHIPS = ("government", "private")
 CAMERA_TYPES = ("fixed", "ptz", "analog", "ip")
 TRANSPORTS = ("rtsp", "hls", "none")
 HEALTH_STATUSES = ("healthy", "offline")
+MAINTENANCE_STATUSES = ("open", "in_progress", "resolved", "cancelled")
+MAINTENANCE_EVENT_TYPES = ("created", "status_changed", "note_added")
 GEOCODE_CONFIDENCES = ("exact", "approximate", "failed")
 METADATA_CONFIDENCES = ("confirmed", "inferred")
 
@@ -131,6 +133,55 @@ class CameraHealthObservation(Base):
     transport_ok: Mapped[str] = mapped_column(Text, nullable=False)
     is_live: Mapped[bool | None] = mapped_column(Boolean)
     reason: Mapped[str | None] = mapped_column(Text)
+
+
+class CameraMaintenanceWorkOrder(Base):
+    """Current state of one operator-maintained camera remediation task.
+
+    Its append-only lifecycle entries live in ``camera_maintenance_events``;
+    this row is the efficient current-state projection for the registry UI.
+    """
+
+    __tablename__ = "camera_maintenance_work_orders"
+    __table_args__ = (
+        CheckConstraint(
+            f"status IN {MAINTENANCE_STATUSES}", name="ck_camera_maintenance_work_orders_status"
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    camera_id: Mapped[str] = mapped_column(Text, ForeignKey("cameras.camera_id", ondelete="CASCADE"), nullable=False)
+    summary: Mapped[str] = mapped_column(Text, nullable=False)
+    status: Mapped[str] = mapped_column(Text, nullable=False, server_default="open")
+    opened_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False
+    )
+
+
+class CameraMaintenanceEvent(Base):
+    """Immutable work-order activity shown as the maintenance history."""
+
+    __tablename__ = "camera_maintenance_events"
+    __table_args__ = (
+        CheckConstraint(
+            f"event_type IN {MAINTENANCE_EVENT_TYPES}", name="ck_camera_maintenance_events_type"
+        ),
+        CheckConstraint(
+            f"status IN {MAINTENANCE_STATUSES}", name="ck_camera_maintenance_events_status"
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    work_order_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("camera_maintenance_work_orders.id", ondelete="CASCADE"), nullable=False
+    )
+    occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    event_type: Mapped[str] = mapped_column(Text, nullable=False)
+    status: Mapped[str] = mapped_column(Text, nullable=False)
+    note: Mapped[str | None] = mapped_column(Text)
 
 
 class Sighting(Base):

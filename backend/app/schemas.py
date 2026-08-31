@@ -5,6 +5,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from app.models.camera import (
     CAMERA_TYPES,
     GEOCODE_CONFIDENCES,
+    MAINTENANCE_STATUSES,
     METADATA_CONFIDENCES,
     OWNERSHIPS,
     TRANSPORTS,
@@ -180,6 +181,58 @@ class CameraHealthObservationOut(BaseModel):
     transport_ok: str
     is_live: bool | None
     reason: str | None
+
+
+class CameraMaintenanceCreate(BaseModel):
+    summary: str
+    note: str | None = None
+
+    def validate_content(self) -> list[str]:
+        errors = []
+        if not self.summary.strip():
+            errors.append("summary must not be blank")
+        if self.note is not None and not self.note.strip():
+            errors.append("note must not be blank when provided")
+        return errors
+
+
+class CameraMaintenanceUpdate(BaseModel):
+    status: str | None = Field(default=None, description=f"One of {MAINTENANCE_STATUSES}")
+    note: str | None = None
+
+    def validate_content(self) -> list[str]:
+        errors = []
+        if self.status is not None and self.status not in MAINTENANCE_STATUSES:
+            errors.append(f"status must be one of {MAINTENANCE_STATUSES}")
+        if self.note is not None and not self.note.strip():
+            errors.append("note must not be blank when provided")
+        if self.status is None and self.note is None:
+            errors.append("provide status or note")
+        return errors
+
+
+class CameraMaintenanceEventOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    occurred_at: datetime
+    event_type: str
+    status: str
+    note: str | None
+
+
+class CameraMaintenanceWorkOrderOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    camera_id: str
+    summary: str
+    status: str
+    opened_at: datetime
+    closed_at: datetime | None
+    created_at: datetime
+    updated_at: datetime
+    events: list[CameraMaintenanceEventOut]
 
 
 class SyncResult(BaseModel):

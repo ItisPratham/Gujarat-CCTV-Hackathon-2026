@@ -148,7 +148,7 @@ Minimal. React or server-rendered — whichever is faster to build.
 - **Edit form** — the operator-supplied columns (`department`, `ownership`, `camera_type`, `connectivity`, `storage_location`, `retention_days`, `metadata_confidence`) plus manual lat/lng override. Department and ownership as fixed dropdowns, not free text.
 - **Bulk import** — the CSV endpoint updates operator columns when `camera_id` names an existing row. A blank `camera_id` creates a metadata-first, server-assigned `manual-<n>` camera and requires `name` and `location_text`; a supplied unknown ID is rejected so an operator cannot accidentally claim a current or future catalogue ID. Row-level validation returns created, updated, and failed totals.
 - **GIS map** — React Leaflet, OpenStreetMap tiles, one marker per geocoded camera, department/type/ANPR/live filters, and an explicit unplaced list. Marker colour is current health (live, offline/unreachable, unknown). An operator can opt into 100/250/500 m rings around only live, geocoded cameras for planning; the UI explicitly labels them as indicative radii, never measured fields of view. Browser evidence for this implementation remains outstanding.
-- **Health history** — any authorised viewer can select an authorised camera and see its bounded, newest-first probe observations, current source-live state, latest successful transport time, and latest failure reason. Maintenance work orders are not implemented yet.
+- **Health and maintenance history** — any authorised viewer can select an authorised camera and see its bounded, newest-first probe observations, current source-live state, latest successful transport time, latest failure reason, and work-order history. A super admin or the camera's home-department admin can open and progress a work order; each accepted change appends an application-level lifecycle event and terminal (`resolved`/`cancelled`) records are immutable through the API.
 
 ---
 
@@ -208,7 +208,7 @@ Do not build the following speculative infrastructure for this increment:
 - Vehicle re-identification or appearance embeddings
 - Central video storage or recording (that is Model 4; this build is Model 1 + 2)
 
-Department authentication/RBAC, registry text/type filtering, department-scoped CSV/JSON exports, health-oriented GIS markers, optional indicative coverage planning rings, and application-append-only state-change/export audit events are implemented under ADR 0003. Per-read/denial audit, database-level immutable retention, health/maintenance history, and browser reproduction evidence remain mandatory Model 1 work. They are not out of scope and cannot be deferred solely by this build spec.
+Department authentication/RBAC, registry text/type filtering, department-scoped CSV/JSON exports, health-oriented GIS markers, optional indicative coverage planning rings, probe-health and maintenance work-order history, and application-append-only state-change/export audit events are implemented under ADR 0003. Per-read/denial audit, database-level immutable retention, live-feed health-transition evidence, and browser reproduction evidence remain mandatory Model 1 work. They are not out of scope and cannot be deferred solely by this build spec.
 
 ---
 

@@ -157,6 +157,31 @@ def main() -> int:
         require(viewer.get(f"/api/cameras/{health_camera}"), 403, "viewer restricted camera")
         require(viewer.put(f"/api/cameras/{police_camera}", json={"connectivity": "test"}), 403, "viewer camera mutation")
         require(
+            viewer.post(
+                f"/api/cameras/{police_camera}/maintenance-work-orders",
+                json={"summary": "Viewer must not create maintenance work"},
+            ),
+            403,
+            "viewer maintenance mutation",
+        )
+        require(viewer.get(f"/api/cameras/{police_camera}/maintenance-work-orders"), 200, "viewer maintenance history")
+        maintenance_order = require(
+            department_admin.post(
+                f"/api/cameras/{police_camera}/maintenance-work-orders",
+                json={"summary": "RBAC maintenance test", "note": "Created by home department admin"},
+            ),
+            201,
+            "home department admin maintenance create",
+        )
+        require(
+            department_admin.patch(
+                f"/api/cameras/{police_camera}/maintenance-work-orders/{maintenance_order['id']}",
+                json={"status": "resolved", "note": "RBAC test complete"},
+            ),
+            200,
+            "home department admin maintenance resolution",
+        )
+        require(
             viewer.post("/api/analytics/stop", params={"camera_id": police_camera, "mode": "vehicle"}),
             403,
             "viewer analytics action",
@@ -208,9 +233,11 @@ def main() -> int:
             "department_access.clearance_changed",
             "camera.created",
             "camera_registry.exported",
+            "camera_maintenance.created",
+            "camera_maintenance.updated",
         } <= actions
 
-        print("PASS: authentication, approvals, home/cross-department scope, viewer/operator controls, scoped CSV export, and audit")
+        print("PASS: authentication, approvals, home/cross-department scope, camera maintenance controls, scoped CSV export, and audit")
         return 0
     finally:
         for client in (viewer, department_admin, super_client, public):

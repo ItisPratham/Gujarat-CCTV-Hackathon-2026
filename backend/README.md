@@ -15,8 +15,8 @@ The active operator console is `frontend-v2/`. FastAPI serves its production bui
 
 ```bash
 # from the repository root
-python3.13 -m venv .venv
-.venv/bin/pip install -r backend/requirements.txt
+python3.13 -m venv backend/.venv
+backend/.venv/bin/pip install -r backend/requirements.txt
 
 # start Postgres and create the database once
 brew services start postgresql@17
@@ -28,7 +28,7 @@ cp .env.example .env
 # edit database URLs for your local user/socket and obtain sandbox endpoint
 # values through the approved team channel. Also set a long demo super-admin
 # password and a distinct worker token; never commit the populated .env.
-../.venv/bin/alembic upgrade head
+.venv/bin/alembic upgrade head
 ```
 
 For offline registry/API work, leave the example `.invalid` sandbox URLs unchanged and do not call the live sync/probe/survey stages. Use a synthetic fixture when one is available; that fixture is still a tracked Module 1 gap.
@@ -49,7 +49,7 @@ Return to the repository root before starting the backend. A successful build cr
 
 ```bash
 cd backend
-DYLD_LIBRARY_PATH="/opt/homebrew/lib" ../.venv/bin/uvicorn app.main:app --reload --port 8000
+DYLD_LIBRARY_PATH="/opt/homebrew/lib" .venv/bin/uvicorn app.main:app --reload --port 8000
 ```
 
 - UI: http://127.0.0.1:8000/
@@ -83,26 +83,26 @@ Stage 3 (`anpr_viable` / `anpr_notes`) and department/ownership/type/connectivit
 
 ```bash
 cd backend
-../.venv/bin/alembic revision -m "description"   # new migration
-../.venv/bin/alembic upgrade head                 # apply
-../.venv/bin/alembic downgrade -1                  # roll back one
+.venv/bin/alembic revision -m "description"   # new migration
+.venv/bin/alembic upgrade head                 # apply
+.venv/bin/alembic downgrade -1                 # roll back one
 ```
 
 ## Tests
 
-`scripts/smoke_test.py` exercises a useful API slice against a running backend: authenticated camera CRUD, deterministic offline probe/health-history verification, CSV create/update validation, catalogue sync, gap-analysis export, watchlist CRUD/bulk import, worker-authenticated sighting ingestion, watchlist matching, alert deduplication/lifecycle, and journey lookup. Its created rows use a `SMOKETEST` marker and are cleaned up afterward. The test process must have the same `SUPER_ADMIN_*` and `WORKER_API_TOKEN` settings as the backend.
+`scripts/smoke_test.py` exercises a useful API slice against a running backend: authenticated camera CRUD, deterministic offline probe/health-history and maintenance-work-order lifecycle verification, CSV create/update validation, catalogue sync, gap-analysis export, watchlist CRUD/bulk import, worker-authenticated sighting ingestion, watchlist matching, alert deduplication/lifecycle, and journey lookup. Its created rows use a `SMOKETEST` marker and are cleaned up afterward. The test process must have the same `SUPER_ADMIN_*` and `WORKER_API_TOKEN` settings as the backend.
 
-`scripts/rbac_smoke_test.py` uses synthetic accounts/cameras to verify unauthenticated denial, the two-level approval flow, viewer/operator boundaries, home and cross-department grants, and the paginated audit-event response. It cleans up those synthetic rows afterward. The 2026-08-31 candidate run is recorded in `artifacts/public/checkpoint-c3/rbac-smoke-2026-08-31.md`.
+`scripts/rbac_smoke_test.py` uses synthetic accounts/cameras to verify unauthenticated denial, the two-level approval flow, viewer/operator boundaries, home and cross-department grants, camera-maintenance controls, and the paginated audit-event response. It cleans up those synthetic rows afterward. The 2026-08-31 candidate run is recorded in `artifacts/public/checkpoint-c3/maintenance-history-2026-08-31.md`.
 
 ```bash
 cd backend
-../.venv/bin/python scripts/smoke_test.py                        # non-ML API checks; catalogue sync still contacts the configured sandbox
-../.venv/bin/python scripts/smoke_test.py --live                 # + starts a real analytics worker against a live camera
-../.venv/bin/python scripts/smoke_test.py --live --camera-id 10  # pin a camera instead of auto-probing
-../.venv/bin/python scripts/rbac_smoke_test.py                    # department RBAC workflow
+.venv/bin/python scripts/smoke_test.py                        # non-ML API checks; catalogue sync still contacts the configured sandbox
+.venv/bin/python scripts/smoke_test.py --live                 # + starts a real analytics worker against a live camera
+.venv/bin/python scripts/smoke_test.py --live --camera-id 10  # pin a camera instead of auto-probing
+.venv/bin/python scripts/rbac_smoke_test.py                    # department RBAC workflow
 ```
 
-The default run is not a complete offline or deterministic test suite: its catalogue-sync check can contact the configured sandbox and skip when unavailable. When both scripts pass on the recorded revision, they provide API-level RBAC/audit evidence, but they do not prove the GIS UI, browser playback, probe/survey/geocode completion, health history, registry export, ML accuracy, production identity security, or a clean-clone setup. Record the command, revision, environment, redacted output, and skips before treating a run as checkpoint evidence.
+The default run is not a complete offline or deterministic test suite: its catalogue-sync check can contact the configured sandbox and skip when unavailable. When both scripts pass on the recorded revision, they provide API-level RBAC/audit evidence including health/maintenance history and registry export, but they do not prove the GIS UI, browser playback, probe/survey/geocode completion, a live-feed health transition, ML accuracy, production identity security, or a clean-clone setup. Record the command, revision, environment, redacted output, and skips before treating a run as checkpoint evidence.
 
 The optional `--live` test probes for a currently reachable camera rather than assuming a fixed ID. It reports worker lifecycle separately from whether a plate happened to be confirmed during the run. Do not use `--live` for routine verification, and never retain observed identifiers or footage in Git or shared logs.
 
