@@ -262,30 +262,43 @@ must clear WCAG AA at the sizes used. Verify, do not assume.
 
 ## 5. Typography
 
-Three roles, one open-source superfamily, self-hosted.
+Two faces, both open source, both self-hosted.
 
 | Role | Face | Use |
 |---|---|---|
-| Display / label | IBM Plex Sans Condensed | view titles, eyebrows, column headers, certainty labels |
-| Body | IBM Plex Sans | prose, form labels, help text, empty states |
+| Display / label / body | Instrument Sans | view titles, eyebrows, column headers, certainty labels, prose, form labels, empty states |
 | Data | IBM Plex Mono | every machine identifier — plates, camera ids, timestamps, coordinates, confidences, epochs, reconnect counts |
 
-Why this and not a default sans:
+Why this:
 
 - **Open source**, which `GOV-CORE-005` requires of the judged path.
-- **IBM Plex Sans Gujarati is a matched member of the same superfamily**, so
-  bilingual labelling for a Gujarat government product is a font-weight change
-  rather than a redesign. No default UI sans offers that.
-- Its provenance is industrial and infrastructural rather than product-startup,
-  which suits an instrument panel.
-- Condensed in the label role earns real horizontal room in dense registry and
-  journey tables without shrinking the type — and §3.1 spends horizontal room
-  on certainty labels, so that room has to come from somewhere.
+- One interface face rather than a display/body pair. The split had been
+  carrying a *condensed* display face, and condensed headings never had the
+  width to anchor a page — the hierarchy problem in §5.2 was doing the real
+  damage, but the narrowness compounded it.
+- Contemporary without being playful. It reads as a current product rather
+  than as developer tooling, which is what the console is judged as.
+- Mono stays IBM Plex Mono. It carries plates, timestamps and coordinates,
+  where distinguishable figures and a true tabular set matter more than
+  matching the UI face.
+
+> **Revised 2026-09-01.** This was IBM Plex Sans Condensed + IBM Plex Sans,
+> chosen partly because **IBM Plex Sans Gujarati** is a matched sibling, making
+> bilingual labelling a font swap rather than a redesign. In use the Plex
+> pairing read narrow and corporate-technical, and it was replaced.
+>
+> **That trade is real and unresolved:** Instrument Sans has no Gujarati.
+> Bilingual labelling would now need a second family — Noto Sans Gujarati as
+> the neutral option, or **Hind Vadodara** (Indian Type Foundry, OFL, ships
+> both scripts) if a warmer humanist face is acceptable. Nothing in the
+> console is bilingual today, so this costs nothing yet; it will the moment
+> Gujarati labelling is required, and that decision is deferred, not made.
 
 Rejected: Space Grotesk and similar geometric display sans (currently
-ubiquitous in generated interfaces, and no Indic sibling); the system font
-stack (no identity, and renders differently on the demo machine than on the
-recording machine).
+ubiquitous in generated interfaces); the system font stack (no identity, and
+renders differently on the demo machine than on the recording machine);
+Archivo (more institutional weight, but no Indic sibling either and heavier
+than this console needs).
 
 **Self-host the font files.** The demo and the recording may run on a machine
 with no internet. A webfont that fails to load silently reverts the entire
@@ -315,17 +328,34 @@ All sizes in `rem` on a 16px root, landing on the 4px baseline. Tabular figures
 or updates in place.
 
 ```
-display-lg  1.5rem   / 1.2   Condensed 600      24px
-display     1.125rem / 1.3   Condensed 600      18px
-body        0.875rem / 1.5   Sans 400           14px
-data        0.8125rem/ 1.4   Mono 450, tabular  13px
-label       0.75rem  / 1.2   Condensed 600      12px  +0.08em, uppercase
-data-sm     0.75rem  / 1.4   Mono 450, tabular  12px
+--fs-display  1.625rem  / 1.15  700, -0.022em   26px  page + view titles   (h1)
+--fs-title    1.1875rem / 1.2   700, -0.012em   19px  section headings     (h2)
+--fs-section  0.9375rem / 1.25  700              15px  panel/modal headings (h3)
+--fs-body     0.875rem  / 1.5   400              14px  prose, h4
+--fs-data     0.8125rem / 1.4   Mono, tabular    13px  machine identifiers
+--fs-label    0.6875rem / 1.2   600, +0.09em     11px  uppercase eyebrows
 ```
 
 `rem` rather than `px` throughout, so an operator who has raised their browser
-font size gets a console that scales with it. Density is preserved through the
-condensed label face and the `data-sm` step, not by pinning type to pixels.
+font size gets a console that scales with it.
+
+The jumps are deliberately wide so a level is recognisable on its own rather
+than by comparison with its neighbour, and the two large steps carry negative
+tracking — type set tight at size reads as a decision, at default spacing it
+reads as a default.
+
+> **These are real custom properties, and the headings consume them.** An
+> earlier version of this section existed only as a comment in `style.css`:
+> nothing was tokenised and nothing consumed it, so every heading picked its
+> own value and they all landed between 14 and 16px. `.admin-view h3` was
+> 14px — identical to body text. That absence of hierarchy, not the typeface,
+> was the substance of "headings lack presence."
+>
+> Sizes are set on `h1`–`h4` globally; components set only margins. The rule
+> deliberately carries **no `text-transform`** — an element selector cannot
+> know what a heading contains, and some render dynamic values
+> (`TrackOverlayPlayer` renders `<h4>{label}</h4>`), so globally uppercasing
+> `h4` would mangle names. The uppercase eyebrow is opt-in via `.eyebrow`.
 
 ## 6. Layout, spacing, and depth
 

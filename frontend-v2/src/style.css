@@ -110,8 +110,8 @@
   --status-h: 31px;
 
   /* --- Type scale, rem on a 16px root. ----------------------------------
-     display/label: IBM Plex Sans Condensed. body: IBM Plex Sans.
-     data: IBM Plex Mono, tabular, for every machine identifier.
+     Instrument Sans for display, labels and body; IBM Plex Mono for data
+     (every machine identifier, tabular).
 
      These were previously written here as a comment and never turned into
      tokens, so nothing consumed them: every heading in the app picked its
@@ -133,8 +133,15 @@
   --track-title: -0.012em;
   --track-label: 0.09em;
 
-  --font-display: "IBM Plex Sans Condensed", "IBM Plex Sans", sans-serif;
-  --font-body: "IBM Plex Sans", -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
+  /* One face for display and body. IBM Plex Sans Condensed read narrow and
+     engineered -- "corporate-technical" was the note -- and its condensed
+     headings never had the width to anchor a page. Instrument Sans is
+     broader and more contemporary while staying sober enough for a
+     government console. Mono stays Plex: it carries plates, timestamps and
+     coordinates, where distinguishable figures matter more than matching
+     the UI face. */
+  --font-display: "Instrument Sans", -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
+  --font-body: "Instrument Sans", -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
   --font-mono: "IBM Plex Mono", ui-monospace, "SF Mono", Consolas, monospace;
 
   /* --- Legacy aliases: every pre-existing var(--x) resolves into the new
@@ -225,12 +232,27 @@ h4 { font-size: var(--fs-body); letter-spacing: 0; line-height: 1.3; }
 }
 
 /* The wordmark is a lockup, not a page title -- it keeps its own small
-   size rather than the h1 display step. */
-.app-rail h1 { font-size: 1rem; letter-spacing: -0.01em; margin: 0 0 0 8px; }
+   size rather than the h1 display step. The mark was previously only in
+   the browser tab, so the rail opened with plain text and no identity. */
+.app-rail h1 { font-size: 1rem; letter-spacing: -0.01em; margin: 0 0 0 4px; }
+.wordmark { display: flex; align-items: center; gap: 9px; }
+.wordmark .sentinel-mark { flex: 0 0 auto; }
+.wordmark > span { display: block; line-height: 1.1; min-width: 0; }
 /* Stacked under the wordmark rather than trailing it: the rail is narrow,
    and "Operator Console" set inline would either wrap awkwardly or force
    the rail wider than its content needs. */
-.app-rail h1 .sub { display: block; font-weight: 400; font-size: 11.5px; color: var(--muted); margin: 2px 0 0; letter-spacing: 0.03em; }
+/* Reads as an eyebrow under the name rather than a second, weaker
+   wordmark: small, letterspaced and muted, so "Sentinel" stays the thing
+   you see and "Operator Console" only qualifies it. */
+/* Both lockups -- the rail's .wordmark and the sign-in card's .auth-brand.
+   Scoped to .wordmark alone at first, which left the sign-in subtitle
+   inline and rendering as "SentinelOperator Console". */
+.wordmark .sub, .auth-brand .sub {
+  display: block; font-family: var(--font-display); font-weight: 600;
+  font-size: 9.5px; letter-spacing: var(--track-label); text-transform: uppercase;
+  color: var(--haze-400); margin: 3px 0 0;
+}
+.auth-brand .sub { font-size: 10px; }
 
 /* The session block sits at the rail's foot -- "who am I signed in as" is
    reference information, not a primary action, so it shouldn't compete with

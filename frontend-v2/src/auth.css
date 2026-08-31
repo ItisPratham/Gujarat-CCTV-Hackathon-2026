@@ -14,8 +14,14 @@
   box-shadow: var(--depth-2);
 }
 
-.auth-brand { color: var(--accent); font-family: var(--font-display); font-size: 18px; font-weight: 750; }
-.auth-brand span { color: var(--muted); font-weight: 400; }
+/* Same lockup as the rail, one step larger: on the sign-in card the mark
+   is introducing the product rather than orienting someone already in it. */
+.auth-brand {
+  display: flex; align-items: center; gap: 10px;
+  font-family: var(--font-display); font-size: 19px; font-weight: 700;
+  letter-spacing: -0.015em; color: var(--haze-100);
+}
+.auth-brand > span { display: block; line-height: 1.1; }
 .auth-card h1 { margin: 20px 0 8px; }
 .auth-card .field { margin: 16px 0; }
 .auth-card label { display: block; margin-bottom: 5px; color: var(--muted); font-size: 12px; font-weight: 650; }

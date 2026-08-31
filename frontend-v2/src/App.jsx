@@ -6,6 +6,7 @@ import { AuthProvider, isDepartmentAdmin, isSuperAdmin, useAuth } from "./contex
 import { CamerasProvider } from "./context/CamerasContext.jsx";
 import { DepartmentsProvider } from "./context/DepartmentsContext.jsx";
 import LogsPanel from "./components/LogsPanel.jsx";
+import SentinelMark from "./components/SentinelMark.jsx";
 import StatusStrip from "./components/StatusStrip.jsx";
 import { ToastProvider, useToast } from "./components/Toast.jsx";
 import { useFormValidationTheme } from "./hooks/useFormValidationTheme.js";
@@ -39,8 +40,12 @@ function AuthenticatedApp() {
         <AlertsProvider>
           <div className="app-shell">
             <header className="app-rail">
-              <h1>
-                Sentinel <span className="sub">Operator Console</span>
+              <h1 className="wordmark">
+                <SentinelMark size={26} />
+                <span>
+                  Sentinel
+                  <span className="sub">Operator Console</span>
+                </span>
               </h1>
               <nav>
                 <NavLink to="/live" className={navClass}>Live</NavLink>

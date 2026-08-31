@@ -4,7 +4,7 @@ This is the active React operator console for the Sentinel Phase 1 application. 
 
 Its existence does not mean Module 1 is complete. Camera-type/health GIS controls, health/maintenance history, registry search/export, and read/denial audit coverage are implemented; authenticated browser GIS evidence is recorded, and the project owner confirms official catalogue sync is operational. A redacted official demonstration recording/output report, a provisioned WORM/object-lock audit-retention destination, and the remaining ledger evidence stay open in `docs/requirements.md`.
 
-The console's visual and interaction direction is documented in [`/DESIGN.md`](../DESIGN.md): an HSL token system, self-hosted IBM Plex type, and a certainty grammar (texture for how a fact is known, colour reserved for urgency) applied consistently across the video wall, tables, map, and journey timeline. All six adoption steps are merged on `main`; `DESIGN.md` §13 lists their implementation commits, the later integration fixes, and four details that remain incomplete or only partially implemented because the current API/UI boundary does not expose the required data.
+The console's visual and interaction direction is documented in [`/DESIGN.md`](../DESIGN.md): an HSL token system, self-hosted Instrument Sans + IBM Plex Mono type, and a certainty grammar (texture for how a fact is known, colour reserved for urgency) applied consistently across the video wall, tables, map, and journey timeline. All six adoption steps are merged on `main`; `DESIGN.md` §13 lists their implementation commits, the later integration fixes, and four details that remain incomplete or only partially implemented because the current API/UI boundary does not expose the required data.
 
 ## Prerequisites
 

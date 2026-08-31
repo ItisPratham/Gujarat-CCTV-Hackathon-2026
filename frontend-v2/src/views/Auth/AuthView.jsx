@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 
 import { api } from "../../api.js";
+import SentinelMark from "../../components/SentinelMark.jsx";
 import { useAuth } from "../../context/AuthContext.jsx";
 import { usePageTitle } from "../../hooks/usePageTitle.js";
 
@@ -64,7 +65,13 @@ export default function AuthView() {
   return (
     <div className="auth-page">
       <section className="auth-card">
-        <div className="auth-brand">Sentinel <span>Operator Console</span></div>
+        <div className="auth-brand">
+          <SentinelMark size={30} />
+          <span>
+            Sentinel
+            <span className="sub">Operator Console</span>
+          </span>
+        </div>
         <h1>{mode === "login" ? "Sign in" : "Request access"}</h1>
         <p className="hint">
           {mode === "login"
