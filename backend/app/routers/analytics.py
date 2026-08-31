@@ -88,10 +88,11 @@ _WORKER_PYTHON = _resolve_worker_python()
 _LOG_DIR = _WORKER_DIR / "worker_logs"
 _MANIFEST_PATH = _LOG_DIR / "workers_manifest.json"
 
-_MODES = ("vehicle", "person")
+_MODES = ("vehicle", "person", "suspicious")
 _WORKER_SCRIPTS = {
     "vehicle": _WORKER_DIR / "observation_worker.py",
     "person": _WORKER_DIR / "person_observation_worker.py",
+    "suspicious": _WORKER_DIR / "suspicious_observation_worker.py",
 }
 # Tracker config per mode, chosen by measurement (see multi-object-tracking's
 # reference repo): a tuned tracktrack beats both bytetrack and botsort on
@@ -103,10 +104,16 @@ _WORKER_SCRIPTS = {
 _TRACKER_CONFIG = {
     "vehicle": "trackers/fast.yaml",
     "person": "trackers/recommended.yaml",
+    # People-tracking, same ReID-on config as person mode: counting and
+    # per-person alerting are both sensitive to ID switches.
+    "suspicious": "trackers/recommended.yaml",
 }
 _DEFAULT_MODEL = {
     "vehicle": "yolo11x.pt",
     "person": "yolo11n.pt",
+    # The purpose-trained two-class detector (normal vs potentially dangerous
+    # person). Lives next to the worker; the worker's cwd is _WORKER_DIR.
+    "suspicious": "best.pt",
 }
 # NOTE (deliberately left as a warning): an earlier revision raised the
 # worker's frame queue to 150 frames (~6s) to "stop missing vehicles" after
@@ -324,10 +331,11 @@ async def _start_worker(camera_id: str, mode: str, model: str, session: AsyncSes
         raise FileExistsError(f"{mode} analytics already running for camera {camera_id!r}")
 
     settings = get_settings()
-    limit = (
-        settings.max_concurrent_vehicle_workers if mode == "vehicle"
-        else settings.max_concurrent_person_workers
-    )
+    limit = {
+        "vehicle": settings.max_concurrent_vehicle_workers,
+        "person": settings.max_concurrent_person_workers,
+        "suspicious": settings.max_concurrent_suspicious_workers,
+    }[mode]
     mode_count = sum(1 for (_cid, m) in _workers if m == mode)
     if mode_count >= limit:
         raise OverflowError(
@@ -503,7 +511,11 @@ async def analytics_capacity(_auth: AuthContext = Depends(get_current_auth)):
     value (see config.py) is for. Static for the process lifetime; worth
     fetching once, not polling."""
     settings = get_settings()
-    return {"vehicle": settings.max_concurrent_vehicle_workers, "person": settings.max_concurrent_person_workers}
+    return {
+        "vehicle": settings.max_concurrent_vehicle_workers,
+        "person": settings.max_concurrent_person_workers,
+        "suspicious": settings.max_concurrent_suspicious_workers,
+    }
 
 
 @router.get("/analytics/status")

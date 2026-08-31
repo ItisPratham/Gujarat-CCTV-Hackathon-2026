@@ -61,11 +61,13 @@ export function AlertsProvider({ children }) {
     if (!firstLoad.current && newIds.length > 0) {
       setJustArrivedIds(new Set(newIds));
       const first = alerts.find((a) => a.id === newIds[0]);
-      const plate = first.dedup_key.split(":")[0];
+      // A watchlist alert names its plate; a suspicious-activity alert has
+      // none, so fall back to its label ("Potentially dangerous person").
+      const subject = first.plate ?? first.label ?? "alert";
       showToast(
         newIds.length === 1
-          ? `Alert: ${plate} on camera ${first.camera_id}`
-          : `${newIds.length} new alerts, most recent: ${plate} on camera ${first.camera_id}`
+          ? `Alert: ${subject} on camera ${first.camera_id}`
+          : `${newIds.length} new alerts, most recent: ${subject} on camera ${first.camera_id}`
       );
       beep();
     }

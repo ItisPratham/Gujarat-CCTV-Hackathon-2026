@@ -518,9 +518,14 @@ class JourneyExportReport(BaseModel):
 
 class AlertOut(BaseModel):
     id: int
-    sighting_id: int
-    watchlist_entry_id: int
+    # Null for a "suspicious" alert -- it has no plate sighting and no
+    # watchlist entry; the ANPR "watchlist" path always populates both.
+    sighting_id: int | None
+    watchlist_entry_id: int | None
     camera_id: str
+    # "watchlist" (ANPR plate match) or "suspicious" (dangerous-person
+    # detection). Lets the UI render the right identity column per alert.
+    alert_type: str = "watchlist"
     event_time: datetime
     match_confidence: float | None
     dedup_key: str
@@ -529,18 +534,40 @@ class AlertOut(BaseModel):
     resolved_at: datetime | None
     created_at: datetime
 
-    # Denormalised for the UI (joined from sightings/cameras/watchlist_entries
-    # at read time, not stored on the alert row): the plate that triggered
-    # it, where it happened, and why it was on the watchlist. Never absent --
-    # an alert without these joins resolving would be a data-integrity bug,
-    # not a display nicety, since the FKs are non-nullable.
-    plate: str
+    # Denormalised for the UI. For a watchlist alert these are joined from
+    # sightings/cameras/watchlist_entries at read time; for a suspicious
+    # alert `plate`/`reason_code` are null and `label`/`severity` come off
+    # the alert row itself. `camera_name`/`location_text` are always present
+    # (the camera FK is non-nullable).
+    plate: str | None = None
+    label: str | None = None
     has_evidence: bool = False
     camera_name: str
     location_text: str
     department: str | None
     reason_code: str | None
-    severity: str
+    severity: str | None = None
+
+
+class SuspiciousAlertCreate(BaseModel):
+    """Posted by the suspicious-activity worker when a tracked person is
+    classified as potentially dangerous. Deliberately not a `sighting`:
+    there is no plate/identity, so it never enters the journey or watchlist
+    paths -- it is a standalone alert with its own label and severity.
+
+    `event_time` is the PTS-anchored detection time when the stream is
+    anchored; the worker omits it (and the backend stamps arrival time)
+    only when the stream never anchored, since -- unlike a plate sighting
+    that feeds a journey -- an un-anchored suspicious alert is still
+    actionable for immediate review.
+    """
+
+    camera_id: str
+    track_id: int
+    confidence: float | None = None
+    label: str = "Potentially dangerous person"
+    severity: str = Field(default="high", description=f"One of {SEVERITIES}")
+    event_time: datetime | None = None
 
 
 class AnalyticsCountCreate(BaseModel):

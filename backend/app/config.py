@@ -41,6 +41,11 @@ class Settings(BaseSettings):
     # a lighter model (yolo11n.pt) than the ANPR path -- kept at the previous
     # shared-pool ceiling. Override via MAX_CONCURRENT_PERSON_WORKERS.
     max_concurrent_person_workers: int = 3
+    # Suspicious-activity mode (best.pt "potentially_dangerous_person"): bonus
+    # analytics, manual per camera, same lighter footprint as the person path.
+    # Its own budget so it never competes with the mandatory ANPR pool.
+    # Override via MAX_CONCURRENT_SUSPICIOUS_WORKERS.
+    max_concurrent_suspicious_workers: int = 3
     analytics_open_timeout_seconds: float = 60.0
 
     # Demo authentication. The account identity may be stable, but its secret

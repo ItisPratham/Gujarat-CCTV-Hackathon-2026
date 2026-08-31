@@ -120,7 +120,30 @@ export default function DetectorView({ cameraId, mode }) {
         {mode === "person" && (
           <div><dt>windows posted</dt><dd>{telemetry.windows_posted ?? 0}</dd></div>
         )}
+        {mode === "suspicious" && (
+          <>
+            <div>
+              <dt title="People classified as potentially dangerous in the frame just processed.">
+                dangerous now
+              </dt>
+              <dd>{telemetry.dangerous_now ?? 0}</dd>
+            </div>
+            <div>
+              <dt title="Alerts this worker has raised for potentially dangerous people. Each tracked person alerts once; see the Alerts view.">
+                alerts raised
+              </dt>
+              <dd>{telemetry.alerts_raised ?? 0}</dd>
+            </div>
+            <div><dt>windows posted</dt><dd>{telemetry.windows_posted ?? 0}</dd></div>
+          </>
+        )}
       </dl>
+      {mode === "suspicious" && telemetry.dangerous_now > 0 && (
+        <p className="hint detector-warn">
+          {telemetry.dangerous_now} potentially dangerous {telemetry.dangerous_now === 1 ? "person" : "people"} in
+          frame now — see the Alerts view for the raised alert.
+        </p>
+      )}
       {mode === "vehicle" && telemetry.plates_reported === 0 && telemetry.unique_tracks > 0 && (
         <p className="hint">
           Vehicles are being detected and tracked, but no plate has met the confirmation

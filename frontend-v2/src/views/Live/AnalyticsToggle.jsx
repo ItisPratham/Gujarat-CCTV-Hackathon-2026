@@ -7,18 +7,18 @@ import { canAccessDepartment, useAuth } from "../../context/AuthContext.jsx";
 import { usePolling } from "../../hooks/usePolling.js";
 
 /**
- * Two rows, ANPR and Person. ANPR toggles `cameras.analytics_enabled` -- a
- * persistent intent the auto-start supervisor acts on (see
- * backend/app/routers/analytics.py), not a direct start/stop. Several
- * cameras may hold it at once, up to `max_concurrent_vehicle_workers`
- * (demo default 3; production-safe default 1) -- the backend's own
- * priority-ordered supervisor tick decides running-vs-queued, so this
- * control just expresses intent and shows whatever state comes back,
- * rather than pre-emptively freeing a slot by disabling some other camera.
- * Person mode has no such persistent column (it's the bonus, manual path
- * per the build spec's §2.3), so its row is a direct start/stop against
- * the worker instead. Both rows' running-state comes from the same 5s poll
- * of GET /analytics/status/:camera_id.
+ * Three rows -- ANPR, Person and Suspicious activity -- each a switch.
+ *
+ * ANPR toggles `cameras.analytics_enabled`, a persistent intent the
+ * auto-start supervisor acts on (see backend/app/routers/analytics.py), not
+ * a direct start/stop: several cameras may hold it at once, up to
+ * `max_concurrent_vehicle_workers`, and the supervisor decides
+ * running-vs-queued. Person and Suspicious have no such persistent column
+ * (both are the manual bonus path), so their switches are a direct
+ * start/stop against the worker. All three used to look different (ANPR a
+ * switch, Person a text button); they are now one consistent switch control
+ * so an operator reads the wall the same way for every mode. Every row's
+ * running-state comes from the same 5s poll of GET /analytics/status/:id.
  */
 export default function AnalyticsToggle({ camera, onCameraUpdated }) {
   const { user } = useAuth();
@@ -37,6 +37,7 @@ export default function AnalyticsToggle({ camera, onCameraUpdated }) {
 
   const vehicleStatus = statuses.find((s) => s.mode === "vehicle");
   const personStatus = statuses.find((s) => s.mode === "person");
+  const suspiciousStatus = statuses.find((s) => s.mode === "suspicious");
 
   async function toggleAnpr(enabled) {
     setBusy("vehicle");
@@ -72,16 +73,14 @@ export default function AnalyticsToggle({ camera, onCameraUpdated }) {
     }
   }
 
-  async function togglePerson(start) {
-    setBusy("person");
+  // Person and Suspicious share the same direct start/stop shape -- one
+  // helper, parameterised by mode and the labels an operator sees.
+  async function toggleManual(mode, start, labels) {
+    setBusy(mode);
     try {
-      if (start) {
-        await api(`/analytics/start?camera_id=${camera.camera_id}&mode=person`, { method: "POST" });
-        showToast("Person counting started");
-      } else {
-        await api(`/analytics/stop?camera_id=${camera.camera_id}&mode=person`, { method: "POST" });
-        showToast("Person counting stopped");
-      }
+      const path = `/analytics/${start ? "start" : "stop"}?camera_id=${camera.camera_id}&mode=${mode}`;
+      await api(path, { method: "POST" });
+      showToast(start ? labels.started : labels.stopped);
       setStatuses(await api(`/analytics/status/${camera.camera_id}`));
     } catch (err) {
       // A blocked toggle (e.g. the concurrency cap's 429) surfaces here
@@ -127,15 +126,44 @@ export default function AnalyticsToggle({ camera, onCameraUpdated }) {
           />
         </label>
       </div>
+
       <div className="analytics-row">
         <StatusDot state={personStatus?.state} />
         <span>Person</span>
-        {canOperate ? (
-          <button className="link-btn" disabled={busy === "person"} onClick={() => togglePerson(!personStatus?.running)}>
-            {personStatus?.running ? "Stop" : "Start"}
-          </button>
-        ) : <span className="analytics-note">view only</span>}
+        <label className="switch">
+          <input
+            type="checkbox"
+            checked={!!personStatus?.running}
+            disabled={!canOperate || busy === "person"}
+            onChange={(e) =>
+              toggleManual("person", e.target.checked, {
+                started: "Person counting started",
+                stopped: "Person counting stopped",
+              })
+            }
+          />
+        </label>
       </div>
+
+      <div className="analytics-row">
+        <StatusDot state={suspiciousStatus?.state} />
+        <span>Suspicious activity</span>
+        <label className="switch">
+          <input
+            type="checkbox"
+            checked={!!suspiciousStatus?.running}
+            disabled={!canOperate || busy === "suspicious"}
+            onChange={(e) =>
+              toggleManual("suspicious", e.target.checked, {
+                started: "Suspicious-activity detection started",
+                stopped: "Suspicious-activity detection stopped",
+              })
+            }
+          />
+        </label>
+      </div>
+
+      {!canOperate && <span className="analytics-note">view only</span>}
     </div>
   );
 }

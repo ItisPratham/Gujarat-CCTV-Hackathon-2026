@@ -289,7 +289,7 @@ export default function LiveView() {
               </span>
             </h4>
             <div className="detector-mode-switch">
-              {["vehicle", "person"].map((m) => (
+              {["vehicle", "person", "suspicious"].map((m) => (
                 <button
                   key={m}
                   className={detectorMode === m ? "link-btn active" : "link-btn"}

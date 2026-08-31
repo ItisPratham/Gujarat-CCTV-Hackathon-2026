@@ -11,8 +11,19 @@ function fmtTime(iso) {
 }
 
 function severityBadge(sev) {
+  if (!sev) return <span className="badge badge-muted">—</span>;
   const cls = sev === "high" ? "badge-bad" : sev === "medium" ? "badge-warn" : "badge-muted";
   return <span className={`badge ${cls}`}>{sev}</span>;
+}
+
+// The identity cell. A watchlist (ANPR) alert shows its plate, linked to the
+// vehicle journey. A suspicious-activity alert has no plate or journey -- it
+// shows its label instead (e.g. "Potentially dangerous person").
+function subjectCell(alert) {
+  if (alert.plate) {
+    return <Link to={`/journey/${alert.plate}`}>{alert.plate}</Link>;
+  }
+  return alert.label ?? "—";
 }
 
 function statusBadge(status) {
@@ -92,7 +103,7 @@ function AlertsTable({ status }) {
           <thead>
             <tr>
               <th>Time</th>
-              <th>Plate</th>
+              <th>Plate / Subject</th>
               <th>Camera</th>
               <th>Location</th>
               <th>Reason</th>
@@ -106,9 +117,7 @@ function AlertsTable({ status }) {
             {rows.map((a) => (
               <tr key={a.id} className={justArrivedIds.has(a.id) ? "row-flash" : ""}>
                 <td>{fmtTime(a.event_time)}</td>
-                <td>
-                  <Link to={`/journey/${a.plate}`}>{a.plate}</Link>
-                </td>
+                <td>{subjectCell(a)}</td>
                 <td>{a.camera_name}</td>
                 <td>{a.location_text}</td>
                 <td>{a.reason_code ?? "—"}</td>
