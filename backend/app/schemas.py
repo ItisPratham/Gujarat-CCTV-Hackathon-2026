@@ -710,6 +710,12 @@ class IngestChunkTrack(BaseModel):
     plate_tentative: str | None = None
     plate_confidence: float | None = None
     plate_votes: int | None = None
+    # Person tracks only -- base64-encoded packed float32 bytes (see
+    # multi-object-tracking/person_embedding.py). Absent/None for vehicle
+    # tracks and for any person track an embedding hiccup skipped.
+    embedding: str | None = None
+    embedding_dim: int | None = None
+    embedding_model: str | None = None
 
 
 class IngestChunkPayload(BaseModel):
@@ -758,6 +764,17 @@ class PlateSearchHit(BaseModel):
     recording: RecordingOut
     matched_plate: str
     match_kind: str  # "exact" | "fuzzy"
+
+
+class PersonSearchHit(BaseModel):
+    """One candidate match for a person-photo query. `similarity` is a
+    cosine similarity (both vectors L2-normalised at embed time, so this
+    is a plain dot product) against a generic ImageNet appearance
+    embedding -- see multi-object-tracking/person_embedding.py's module
+    docstring for what this is and, just as importantly, is not."""
+    track: TrackOut
+    recording: RecordingOut
+    similarity: float
 
 
 class SubjectCreate(BaseModel):

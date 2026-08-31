@@ -17,18 +17,30 @@ function whenLabel(recording, track) {
   return `${fmtMs(track.first_ms)} into recording`;
 }
 
+function rankOf(hit, mode) {
+  return mode === "person" ? hit.similarity : hit.track.best_conf;
+}
+
 // One card per recording that has at least one hit -- not one card per
 // track -- because the operator's question is "which recordings show this
-// vehicle", and a recording with three merged occurrences is one answer,
-// not three.
-export default function ResultsGrid({ hits, query }) {
+// vehicle/person", and a recording with three merged occurrences is one
+// answer, not three.
+//
+// `mode` distinguishes the two search kinds this same layout serves:
+// "plate" hits carry matched_plate/match_kind (exact vs pg_trgm fuzzy);
+// "person" hits carry a cosine similarity against a generic appearance
+// embedding (see PersonSearchHit's backend docstring for what that score
+// does and does not mean) -- ranked candidates, not an asserted identity.
+export default function ResultsGrid({ hits, query, mode = "plate" }) {
   if (hits.length === 0) {
     // DESIGN.md §7: state what was searched and the one action that fills
     // the screen, in the interface's own voice -- never a bare "no data".
     return (
       <p className="hint">
-        No matches for {query}. Only recordings with a finished vehicle ingest run are searched --
-        check <Link to="/investigate">Recordings</Link> for one still queued or running.
+        {mode === "person"
+          ? "No candidate matches for this photo. Only recordings with a finished person ingest run are searched -- check "
+          : `No matches for ${query}. Only recordings with a finished vehicle ingest run are searched -- check `}
+        <Link to="/investigate">Recordings</Link> for one still queued or running.
       </p>
     );
   }
@@ -40,13 +52,13 @@ export default function ResultsGrid({ hits, query }) {
     byRecording.get(key).hits.push(hit);
   }
   const groups = [...byRecording.values()].sort(
-    (a, b) => Math.max(...b.hits.map((h) => h.track.best_conf)) - Math.max(...a.hits.map((h) => h.track.best_conf)),
+    (a, b) => Math.max(...b.hits.map((h) => rankOf(h, mode))) - Math.max(...a.hits.map((h) => rankOf(h, mode))),
   );
 
   return (
     <div className="results-grid">
       {groups.map(({ recording, hits: recordingHits }) => {
-        const best = recordingHits.reduce((a, b) => (b.track.best_conf > a.track.best_conf ? b : a));
+        const best = recordingHits.reduce((a, b) => (rankOf(b, mode) > rankOf(a, mode) ? b : a));
         const occurrences = new Set(recordingHits.map((h) => h.track.occurrence_index)).size;
         return (
           <div key={recording.id} className="result-card">
@@ -74,22 +86,34 @@ export default function ResultsGrid({ hits, query }) {
                     key={`${h.track.run_id}:${h.track.track_ref}`}
                     to={`/investigate/recordings/${recording.id}?run=${h.track.run_id}&track=${h.track.track_ref}`}
                     className="result-chip"
-                    title={`${h.match_kind} match, ${(h.track.best_conf * 100).toFixed(0)}% detection confidence`}
+                    title={
+                      mode === "person"
+                        ? `${(h.similarity * 100).toFixed(0)}% appearance similarity -- ranked candidate, not a confirmed identity`
+                        : `${h.match_kind} match, ${(h.track.best_conf * 100).toFixed(0)}% detection confidence`
+                    }
                   >
-                    {/* match_kind is how confident the SEARCH is that this
-                        track is the plate asked for -- exact string match vs
-                        pg_trgm fuzzy -- which is exactly the kind of thing
-                        DESIGN.md puts on the epistemic channel (texture),
-                        never colour. Distinct from the OCR's own
-                        confirmed/tentative read status, shown per-track in
-                        RecordingDetailView -- conflating the two would
-                        mislabel a fuzzy-matched but zero-edit-confirmed
-                        plate as "inferred". */}
-                    <CertaintyMark
-                      state={h.match_kind === "exact" ? "confirmed" : "inferred"}
-                      value={whenLabel(recording, h.track)}
-                      label={h.match_kind === "exact" ? undefined : "fuzzy match"}
-                    />
+                    {mode === "person" ? (
+                      <CertaintyMark
+                        state={h.similarity >= 0.7 ? "confirmed" : "inferred"}
+                        value={`${whenLabel(recording, h.track)} · ${(h.similarity * 100).toFixed(0)}%`}
+                        label="appearance match"
+                      />
+                    ) : (
+                      // match_kind is how confident the SEARCH is that this
+                      // track is the plate asked for -- exact string match vs
+                      // pg_trgm fuzzy -- which is exactly the kind of thing
+                      // DESIGN.md puts on the epistemic channel (texture),
+                      // never colour. Distinct from the OCR's own
+                      // confirmed/tentative read status, shown per-track in
+                      // RecordingDetailView -- conflating the two would
+                      // mislabel a fuzzy-matched but zero-edit-confirmed
+                      // plate as "inferred".
+                      <CertaintyMark
+                        state={h.match_kind === "exact" ? "confirmed" : "inferred"}
+                        value={whenLabel(recording, h.track)}
+                        label={h.match_kind === "exact" ? undefined : "fuzzy match"}
+                      />
+                    )}
                   </Link>
                 ))}
               </div>

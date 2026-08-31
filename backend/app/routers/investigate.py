@@ -1,10 +1,12 @@
 """Investigate: offline forensic search over uploaded recordings.
 
 Vehicle-first (Phase 1): upload a recording, run it through the ANPR
-pipeline offline, search by plate. Person/embedding search (Phase 2) is not
-built yet -- `kind="person"` runs are accepted and tracked the same way, but
-without embeddings there is nothing to search by beyond plate, which does
-not apply to people.
+pipeline offline, search by plate. Person search (Phase 2, search_by_person
+below) ranks person tracks by a generic appearance embedding
+(multi-object-tracking/person_embedding.py) computed at ingest time for
+every person track's best crop -- a photo in, ranked candidates out, never
+a single asserted match. See PersonSearchHit's docstring for exactly what
+that ranking does and does not claim.
 
 Three design points carried over from planning, each backed by reading the
 actual tracker source rather than assumed:
@@ -20,20 +22,24 @@ actual tracker source rather than assumed:
 """
 
 import asyncio
+import base64
 import json
 import logging
 import os
 import subprocess
+import tempfile
 import time
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from uuid import uuid4
 
+import numpy as np
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, UploadFile
 from fastapi.responses import FileResponse
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import undefer
 
 from app.auth_service import (
     AuthContext,
@@ -58,6 +64,7 @@ from app.schemas import (
     IngestHeartbeatPayload,
     IngestRunCreate,
     IngestRunOut,
+    PersonSearchHit,
     PlateSearchHit,
     PlateSearchQuery,
     RecordingOut,
@@ -75,6 +82,7 @@ router = APIRouter()
 
 _WORKER_PYTHON = _resolve_worker_python()
 _INGEST_SCRIPT = _WORKER_DIR / "recording_ingest_worker.py"
+_PERSON_SEARCH_SCRIPT = _WORKER_DIR / "person_search.py"
 _LOG_DIR = _WORKER_DIR / "worker_logs"
 # Deliberately separate from analytics._MANIFEST_PATH -- see module docstring.
 _INGEST_MANIFEST_PATH = _LOG_DIR / "ingest_manifest.json"
@@ -569,6 +577,9 @@ async def post_ingest_chunk(
             plate_tentative=t.plate_tentative,
             plate_confidence=t.plate_confidence,
             plate_votes=t.plate_votes,
+            embedding=base64.b64decode(t.embedding) if t.embedding else None,
+            embedding_dim=t.embedding_dim,
+            embedding_model=t.embedding_model,
         ).on_conflict_do_nothing(index_elements=["run_id", "track_ref"])
         await session.execute(stmt)
 
@@ -843,6 +854,88 @@ async def search_by_plate(
             match_kind="exact" if matched == query_plate else "fuzzy",
         ))
     return hits
+
+
+@router.post("/investigate/search/person", response_model=list[PersonSearchHit])
+async def search_by_person(
+    file: UploadFile,
+    limit: int = 50,
+    auth: AuthContext = Depends(get_current_auth),
+    session: AsyncSession = Depends(get_session),
+):
+    """Upload a person photo; ranks every person track with a stored
+    embedding by cosine similarity to it (both sides L2-normalised at
+    embed time, so this is a plain dot product). See PersonSearchHit's
+    docstring for what a high score does and does not mean -- this is
+    appearance similarity from a generic model, not a verified identity
+    match, and the response is ranked, not filtered to "the" answer.
+    """
+    if not _WORKER_PYTHON.exists() or not _PERSON_SEARCH_SCRIPT.exists():
+        raise HTTPException(status_code=503, detail="Person-embedding worker not available")
+
+    image_bytes = await file.read()
+    if not image_bytes:
+        raise HTTPException(status_code=422, detail="Empty file")
+
+    with tempfile.NamedTemporaryFile(suffix=".jpg") as tmp:
+        tmp.write(image_bytes)
+        tmp.flush()
+        proc = await asyncio.to_thread(
+            subprocess.run,
+            [str(_WORKER_PYTHON), str(_PERSON_SEARCH_SCRIPT), "--image", tmp.name],
+            cwd=str(_WORKER_DIR), capture_output=True, text=True, timeout=60,
+        )
+
+    stdout_lines = proc.stdout.strip().splitlines()
+    try:
+        result = json.loads(stdout_lines[-1]) if stdout_lines else {}
+    except json.JSONDecodeError:
+        result = {}
+    if proc.returncode != 0 or "error" in result:
+        detail = result.get("error") or proc.stderr[-300:] or "embedding worker produced no output"
+        raise HTTPException(status_code=422, detail=f"Could not read a query embedding from this image: {detail}")
+
+    query_vec = np.frombuffer(base64.b64decode(result["embedding"]), dtype=np.float32)
+
+    stmt = (
+        select(Track, Recording)
+        .join(Recording, Recording.id == Track.recording_id)
+        .options(undefer(Track.embedding))
+        .where(Track.kind == "person", Track.embedding.is_not(None))
+    )
+    allowed = authorised_departments(auth)
+    if allowed is not None:
+        stmt = stmt.where(Recording.department.in_(allowed))
+    rows = (await session.execute(stmt)).all()
+
+    scored = []
+    for track, recording in rows:
+        vec = np.frombuffer(track.embedding, dtype=np.float32)
+        if vec.shape != query_vec.shape:
+            # A stored embedding from a since-changed model shape -- skip
+            # rather than crash the whole search over one stale row.
+            continue
+        scored.append((float(np.dot(vec, query_vec)), track, recording))
+    scored.sort(key=lambda row: row[0], reverse=True)
+    top = scored[:limit]
+
+    add_audit_event(
+        session, actor=auth.user, action="investigation.searched", target_type="search",
+        target_id=None, department=None, result="success",
+        details={"kind": "person", "candidates": len(rows), "hits": len(top)},
+    )
+    await session.commit()
+
+    return [
+        PersonSearchHit(
+            track=TrackOut.model_validate(
+                {c.name: getattr(track, c.name) for c in Track.__table__.columns if c.name not in ("boxes", "embedding")}
+            ),
+            recording=RecordingOut.model_validate(recording, from_attributes=True),
+            similarity=similarity,
+        )
+        for similarity, track, recording in top
+    ]
 
 
 # --------------------------------------------------------------------------

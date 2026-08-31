@@ -39,6 +39,7 @@ Usage:
 """
 
 import argparse
+import base64
 import json
 import math
 import os
@@ -51,6 +52,7 @@ import cv2
 import yaml
 from ultralytics import YOLO
 
+import person_embedding
 import plates as plates_mod
 import tracking_common as tc
 from car_tracking import VEHICLE_CLASSES
@@ -320,7 +322,8 @@ class TrackAccum:
             ])
         return {"t0_ms": int(t0), "dt_ms": dt_ms, "w": frame_w, "h": frame_h, "b": samples}
 
-    def to_payload(self, frame_w: int, frame_h: int, plate_reader, thumbs_dir=None, thumb_rel_prefix="") -> dict:
+    def to_payload(self, frame_w: int, frame_h: int, plate_reader, thumbs_dir=None, thumb_rel_prefix="",
+                    embed_persons: bool = False) -> dict:
         thumb_name = self.write_thumb(thumbs_dir) if thumbs_dir is not None else None
         payload = {
             "track_ref": self.track_ref,
@@ -341,6 +344,18 @@ class TrackAccum:
             payload["plate_tentative"] = tentative_text
             payload["plate_confidence"] = float(confirmed_score or tentative_score) or None
             payload["plate_votes"] = confirmed_votes or tentative_votes or None
+        # best_crop_jpeg is already the highest-confidence crop of this
+        # track -- the same image write_thumb() just persisted -- so the
+        # embedding and the thumbnail an operator sees are guaranteed to be
+        # the same frame, never two different moments of the same track.
+        if embed_persons and self.kind == "person" and self.best_crop_jpeg is not None:
+            try:
+                vec = person_embedding.embed_jpeg_bytes(self.best_crop_jpeg)
+                payload["embedding"] = base64.b64encode(vec.tobytes()).decode("ascii")
+                payload["embedding_dim"] = int(vec.shape[0])
+                payload["embedding_model"] = person_embedding.MODEL_NAME
+            except Exception as exc:  # noqa: BLE001 - an embedding hiccup must never fail ingest
+                print(f"  [embedding] track {self.track_ref}: {type(exc).__name__}: {exc}")
         return payload
 
 
@@ -367,11 +382,17 @@ def main():
 
     model = YOLO(args.model)
     plate_reader = None
+    embed_persons = False
     if args.kind == "vehicle":
         plate_reader = plates_mod.PlateReader(
             device=device, min_plate_width=args.min_plate_width, min_conf=args.min_plate_conf,
         )
         print(f"[IngestWorker] Plate ONNX providers: {plate_reader.providers()}")
+    else:
+        person_embedding.load(device)
+        embed_persons = True
+        print(f"[IngestWorker] Person embedding model: {person_embedding.MODEL_NAME} "
+              f"({person_embedding.EMBEDDING_DIM}-d)")
 
     classes = list(VEHICLE_CLASSES.keys()) if args.kind == "vehicle" else [PERSON_CLASS_ID]
 
@@ -420,7 +441,8 @@ def main():
             for track_id in [tid for tid in active if tid not in seen_now]:
                 track = active[track_id]
                 if ms - track.last_ms > buffer_ms:
-                    batcher.add(track.to_payload(frame_w, frame_h, plate_reader, thumbs_dir, thumb_rel_prefix))
+                    batcher.add(track.to_payload(frame_w, frame_h, plate_reader, thumbs_dir, thumb_rel_prefix,
+                                                  embed_persons))
                     del active[track_id]
 
             processed += 1
@@ -437,7 +459,8 @@ def main():
 
         # Stream ended normally: every still-active track is final, not lost.
         for track in active.values():
-            batcher.add(track.to_payload(frame_w or 1, frame_h or 1, plate_reader, thumbs_dir, thumb_rel_prefix))
+            batcher.add(track.to_payload(frame_w or 1, frame_h or 1, plate_reader, thumbs_dir, thumb_rel_prefix,
+                                          embed_persons))
         active.clear()
         batcher.flush()
 
