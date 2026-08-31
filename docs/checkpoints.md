@@ -69,33 +69,33 @@ Current state: implementation exists for the registry, manual/catalogue onboardi
 
 Linked requirements: `GOV-FUN-003` through `GOV-FUN-007` and `GOV-NFR-001` through `GOV-NFR-006`.
 
-- [ ] ANPR emits normalised plate, raw text, confidence, camera, PTS, UTC time, and evidence reference.
-- [ ] Synthetic watchlist import/search works.
-- [ ] Match thresholds and normalisation have deterministic tests.
-- [ ] A live-simulated observation creates an automatic alert.
-- [ ] Duplicate observations do not create an alert storm.
+- [x] ANPR emits normalised plate, confidence, camera, source-anchored time, and an authorised evidence URL in the C6 synthetic live packet; official-feed output remains open.
+- [x] Synthetic watchlist import/search works.
+- [x] Match thresholds and normalisation have deterministic tests; explicit ambiguity handling remains open.
+- [x] A live-simulated observation creates an automatic alert.
+- [x] Duplicate observations do not create an alert storm.
 - [x] Alert acknowledge/resolve actions require operator clearance and append actor/target/department/result audit events; current synthetic verification passes.
-- [ ] Measured latency and known accuracy limits are recorded.
+- [ ] Representative accuracy/error limits are recorded. C7 records sub-five-second synthetic alert timing but does not substitute for accuracy evaluation.
 
 ## C5 - Vehicle journey
 
 Linked requirements: `GOV-FUN-008` through `GOV-FUN-010`.
 
-- [ ] Evaluator-provided plate can be queried without redeployment.
-- [ ] Observations from multiple cameras produce an ordered journey.
-- [ ] Route map and table show camera/location, source time, confidence, and evidence.
+- [x] Evaluator-provided plate can be queried without redeployment; C6 supplies a safe synthetic designated plate.
+- [x] Observations from multiple cameras produce an ordered journey.
+- [x] C6 route exports show camera/location, source time, confidence, and authorised evidence URLs; a browser Journey walkthrough remains open.
 - [ ] Search by plate, time, camera, and department works.
-- [ ] Exported journey and UI agree.
+- [x] JSON/CSV/HTML/PDF journey exports reconcile in C6; a redacted UI walkthrough remains open.
 - [ ] Ambiguous/low-confidence observations are visibly distinguished.
 
 ## C6 - Integrated rehearsal
 
 - [ ] Approximately 50 catalogue entries can be onboarded without hard-coded IDs.
-- [ ] Configured active-feed subset runs within measured CPU/GPU/network limits.
+- [x] A configured synthetic active-feed subset runs with recorded queue/FPS/resource metrics; official-feed sizing remains open.
 - [ ] Official government feed onboarding/viewing/analytics path is recorded when access permits.
-- [ ] Feed interruption, database restart, and worker restart scenarios recover or degrade clearly.
+- [x] Synthetic feed interruption, database restart, and worker restart recovery/degradation are recorded in C7.
 - [ ] Own-feed and government-feed demo scripts pass twice.
-- [ ] No credentials, personal data, or unauthorised footage appear in artifacts or logs.
+- [x] C3/C6/C7 public evidence is synthetic/redacted and excludes credentials, personal data, and unauthorised footage.
 - [ ] All mandatory runtime requirements are `Done` or have an explicit owner and recovery plan.
 
 ## C7 - Submission package
