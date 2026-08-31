@@ -54,13 +54,13 @@ Linked requirements: `GOV-ING-001` through `GOV-ING-015`.
 
 Linked requirements: `GOV-M1-001` through `GOV-M1-008`.
 
-Current state: implementation exists for the registry, manual/catalogue onboarding, CSV create/update onboarding, text/type filtering, department-scoped CSV export, GIS type/health filters with optional indicative coverage rings, probe-derived health reason/history, current health fields, gap-report generation, and department RBAC/state-change/export audit. The synthetic current-revision runs are recorded in `artifacts/public/checkpoint-c3/rbac-smoke-2026-08-31.md`, `artifacts/public/checkpoint-c3/bulk-camera-create-2026-08-31.md`, `artifacts/public/checkpoint-c3/registry-search-export-2026-08-31.md`, and `artifacts/public/checkpoint-c3/health-history-2026-08-31.md`; the GIS build result is recorded in `artifacts/public/checkpoint-c3/gis-coverage-layer-2026-08-31.md`. This checkpoint remains open because browser GIS evidence, maintenance history, JSON export, complete read/denial audit coverage, a committed synthetic camera fixture, and teammate reproduction are incomplete.
+Current state: implementation exists for the registry, manual/catalogue onboarding, CSV create/update onboarding, text/type filtering, department-scoped CSV/JSON export, GIS type/health filters with optional indicative coverage rings, probe-derived health reason/history, current health fields, gap-report generation, and department RBAC/state-change/export audit. The synthetic current-revision runs are recorded in `artifacts/public/checkpoint-c3/rbac-smoke-2026-08-31.md`, `artifacts/public/checkpoint-c3/bulk-camera-create-2026-08-31.md`, `artifacts/public/checkpoint-c3/registry-json-export-2026-08-31.md`, and `artifacts/public/checkpoint-c3/health-history-2026-08-31.md`; the GIS build result is recorded in `artifacts/public/checkpoint-c3/gis-coverage-layer-2026-08-31.md`. This checkpoint remains open because browser GIS evidence, maintenance history, complete read/denial audit coverage, a committed synthetic camera fixture, and teammate reproduction are incomplete.
 
 - [ ] Registry schema and migrations cover mandatory metadata.
 - [ ] Bulk, manual, and API onboarding work with validation.
 - [ ] Redacted browser evidence demonstrates map rendering and department/type/status filtering; implementation and production build pass, but this remains unchecked until reproduced visually.
 - [x] Probe-derived health reason/history and last-successful transport state are visible; synthetic offline transition passes. Maintenance history and live-feed evidence remain open.
-- [x] Text/type search and filtered CSV export work; synthetic super-admin and viewer/cross-department-grant verification passes. JSON export remains open.
+- [x] Text/type search and filtered CSV/JSON export work; synthetic super-admin and viewer/cross-department-grant verification passes.
 - [x] Audit events identify actor, action, target, and result for implemented security/state-change actions; current synthetic verification passes. Per-read/denial coverage remains a `GOV-NFR-003` gap.
 - [ ] A sample coverage/ageing gap report is generated.
 

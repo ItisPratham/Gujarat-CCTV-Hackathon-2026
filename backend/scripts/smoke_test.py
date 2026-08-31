@@ -225,6 +225,18 @@ def test_manual_camera_lifecycle(ctx):
         if {"rtsp_url", "hls_url", "webrtc_url"} & set(export_rows[0]):
             return False, "camera CSV export exposes source endpoint fields"
 
+        json_export = ctx.client.get(
+            "/api/cameras/export",
+            params={"q": "SMOKETEST camera", "camera_type": "fixed", "format": "json"},
+        )
+        if json_export.status_code != 200 or "application/json" not in json_export.headers.get("content-type", ""):
+            return False, f"camera JSON export -> HTTP {json_export.status_code}"
+        json_rows = json_export.json()
+        if len(json_rows) != 1 or json_rows[0]["camera_id"] != cam["camera_id"]:
+            return False, f"camera JSON export contained wrong rows: {json_rows}"
+        if {"rtsp_url", "hls_url", "webrtc_url"} & set(json_rows[0]):
+            return False, "camera JSON export exposes source endpoint fields"
+
         audit = ctx.current_run_audit_events()
         audited = {(event["action"], event["target_id"]) for event in audit}
         if ("camera.created", cam["camera_id"]) not in audited or ("camera.updated", cam["camera_id"]) not in audited:
@@ -241,12 +253,13 @@ def test_manual_camera_lifecycle(ctx):
                 "anpr_viable": None,
                 "is_live": None,
                 "q": "SMOKETEST camera",
+                "format": "json",
             }
             for event in audit
         ):
-            return False, "camera CSV export audit event missing"
+            return False, "camera JSON export audit event missing"
 
-        return True, f"created {created_ids}, offline history/search/export/audit all correct"
+        return True, f"created {created_ids}, offline history/search/CSV+JSON export/audit all correct"
     finally:
         for cid in created_ids:
             ctx.sql("DELETE FROM cameras WHERE camera_id = %s", (cid,))

@@ -10,7 +10,7 @@ The unversioned implementation below includes Model 1 registry/onboarding/report
 
 ```
 GET  /api/cameras                 list + filter (q, department, camera_type, anpr_viable, is_live)
-GET  /api/cameras/export          filtered, department-scoped CSV registry download
+GET  /api/cameras/export          filtered, department-scoped CSV/JSON registry download (?format=csv|json)
 POST /api/cameras                 manual onboarding -- register a camera not in the sandbox catalogue
 GET  /api/cameras/:id             single camera
 GET  /api/cameras/:id/health-history bounded, department-scoped probe observation history (?limit=1..500)
@@ -132,8 +132,9 @@ with those totals.
 /api/cameras/export` accepts the same filters and returns only matching cameras
 already visible to the caller under ADR 0003; it never exports RTSP/HLS/WebRTC
 source endpoints. The export records a `camera_registry.exported` audit event
-with the filter values and row count. CSV is the implemented export format;
-JSON export and per-read/denial audit remain open requirement gaps.
+with the filter values, row count, and `format`. CSV is the default; set
+`format=json` for a downloadable JSON array using the same public field
+allowlist. Per-read/denial audit remains open.
 
 **Probe health history.** Each completed `POST /api/probe` writes an
 append-only `camera_health_observations` row for every probed camera. It records

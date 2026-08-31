@@ -1,6 +1,8 @@
 import csv
 import io
+import json
 from datetime import datetime, timezone
+from decimal import Decimal
 
 from fastapi import APIRouter, Depends, HTTPException, UploadFile
 from fastapi.responses import Response
@@ -143,6 +145,19 @@ def _csv_value(value):
     return value
 
 
+def _export_value(value):
+    """JSON-safe scalar matching the CSV export's public allowlist."""
+    if isinstance(value, datetime):
+        return value.astimezone(timezone.utc).isoformat()
+    if isinstance(value, Decimal):
+        return float(value)
+    return value
+
+
+def _export_row(camera: Camera) -> dict:
+    return {column: _export_value(getattr(camera, column)) for column in _CAMERA_EXPORT_COLUMNS}
+
+
 @router.get("/cameras", response_model=list[CameraOut])
 async def list_cameras(
     department: str | None = None,
@@ -172,10 +187,13 @@ async def export_cameras(
     anpr_viable: bool | None = None,
     is_live: bool | None = None,
     q: str | None = None,
+    format: str = "csv",
     auth: AuthContext = Depends(get_current_auth),
     session: AsyncSession = Depends(get_session),
 ):
-    """Download only the caller's filtered registry metadata as CSV."""
+    """Download only the caller's filtered registry metadata as CSV or JSON."""
+    if format not in {"csv", "json"}:
+        raise HTTPException(status_code=422, detail="format must be csv or json")
     stmt = _camera_list_statement(
         auth=auth,
         department=department,
@@ -185,12 +203,6 @@ async def export_cameras(
         q=q,
     )
     cameras = (await session.execute(stmt)).scalars().all()
-
-    output = io.StringIO(newline="")
-    writer = csv.writer(output)
-    writer.writerow(_CAMERA_EXPORT_COLUMNS)
-    for camera in cameras:
-        writer.writerow([_csv_value(getattr(camera, column)) for column in _CAMERA_EXPORT_COLUMNS])
 
     add_audit_event(
         session,
@@ -205,15 +217,28 @@ async def export_cameras(
             "anpr_viable": anpr_viable,
             "is_live": is_live,
             "q": q.strip() if q else None,
+            "format": format,
         },
     )
     await session.commit()
 
-    filename = f"sentinel-camera-registry-{datetime.now(timezone.utc).date().isoformat()}.csv"
+    date = datetime.now(timezone.utc).date().isoformat()
+    if format == "json":
+        return Response(
+            content=json.dumps([_export_row(camera) for camera in cameras], separators=(",", ":")),
+            media_type="application/json",
+            headers={"Content-Disposition": f'attachment; filename="sentinel-camera-registry-{date}.json"'},
+        )
+
+    output = io.StringIO(newline="")
+    writer = csv.writer(output)
+    writer.writerow(_CAMERA_EXPORT_COLUMNS)
+    for camera in cameras:
+        writer.writerow([_csv_value(getattr(camera, column)) for column in _CAMERA_EXPORT_COLUMNS])
     return Response(
         content=output.getvalue(),
         media_type="text/csv",
-        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+        headers={"Content-Disposition": f'attachment; filename="sentinel-camera-registry-{date}.csv"'},
     )
 
 
