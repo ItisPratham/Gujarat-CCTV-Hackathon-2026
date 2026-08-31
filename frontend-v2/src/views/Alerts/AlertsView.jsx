@@ -1,12 +1,10 @@
 import { useEffect, useMemo, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, NavLink, Route, Routes } from "react-router-dom";
 
 import { api } from "../../api.js";
 import { useAlerts } from "../../context/AlertsContext.jsx";
 import { canAccessDepartment, useAuth } from "../../context/AuthContext.jsx";
 import { usePageTitle } from "../../hooks/usePageTitle.js";
-
-const STATUSES = ["open", "acknowledged", "resolved"];
 
 function fmtTime(iso) {
   return new Date(iso).toLocaleString();
@@ -22,11 +20,13 @@ function statusBadge(status) {
   return <span className={`badge ${cls}`}>{status}</span>;
 }
 
-export default function AlertsView() {
-  usePageTitle("Alerts");
+function subNavClass({ isActive }) {
+  return isActive ? "nav-btn active" : "nav-btn";
+}
+
+function AlertsTable({ status }) {
   const { user } = useAuth();
   const { openAlerts, justArrivedIds, refresh } = useAlerts();
-  const [status, setStatus] = useState("open");
   const [cameraId, setCameraId] = useState("");
   const [otherAlerts, setOtherAlerts] = useState([]);
   const [busyId, setBusyId] = useState(null);
@@ -71,15 +71,8 @@ export default function AlertsView() {
   }
 
   return (
-    <section className="view active">
+    <>
       <div className="toolbar">
-        <select value={status} onChange={(e) => setStatus(e.target.value)}>
-          {STATUSES.map((s) => (
-            <option key={s} value={s}>
-              {s}
-            </option>
-          ))}
-        </select>
         <input
           placeholder="Filter by camera id"
           value={cameraId}
@@ -144,6 +137,30 @@ export default function AlertsView() {
           </tbody>
         </table>
       )}
+    </>
+  );
+}
+
+export default function AlertsView() {
+  usePageTitle("Alerts");
+  return (
+    <section className="view active">
+      <nav className="toolbar" style={{ marginBottom: 16 }}>
+        <NavLink to="/alerts" end className={subNavClass}>
+          Open
+        </NavLink>
+        <NavLink to="/alerts/acknowledged" className={subNavClass}>
+          Acknowledged
+        </NavLink>
+        <NavLink to="/alerts/resolved" className={subNavClass}>
+          Resolved
+        </NavLink>
+      </nav>
+      <Routes>
+        <Route index element={<AlertsTable status="open" />} />
+        <Route path="acknowledged" element={<AlertsTable status="acknowledged" />} />
+        <Route path="resolved" element={<AlertsTable status="resolved" />} />
+      </Routes>
     </section>
   );
 }
