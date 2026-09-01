@@ -34,9 +34,21 @@ export default function CameraTile({ camera, active, focused, paused, analyticsS
   );
 
   if (!camera.stream_available) {
+    const focusable = Boolean(camera.webrtc_preview_available);
     return (
-      <div ref={visRef} className={`camera-tile camera-tile-empty camera-tile-nostream${focused ? " focused" : ""}`}>
-        <div className="camera-tile-placeholder">no stream endpoint</div>
+      <div
+        ref={visRef}
+        className={`camera-tile camera-tile-empty camera-tile-nostream${focused ? " focused" : ""}`}
+        onClick={focusable ? () => onFocus(camera.camera_id) : undefined}
+        role={focusable ? "button" : undefined}
+        tabIndex={focusable ? 0 : undefined}
+        onKeyDown={focusable ? (event) => {
+          if (event.key === "Enter" || event.key === " ") onFocus(camera.camera_id);
+        } : undefined}
+      >
+        <div className="camera-tile-placeholder">
+          {focusable ? "open focused WebRTC preview" : "no stream endpoint"}
+        </div>
         <div className="camera-tile-overlay">
           <span className="camera-tile-name">{camera.name}</span>
           <LiveBadge value={camera.is_live} />

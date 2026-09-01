@@ -47,6 +47,10 @@ def parse_args():
                         help="Camera id from the ingest API")
     parser.add_argument("--url", type=str, default=None,
                         help="Stream URL to use directly, bypassing the API")
+    parser.add_argument("--fallback-url", type=str, default=None,
+                        help="Fallback stream endpoint if the primary cannot open")
+    parser.add_argument("--timestamp-url", type=str, default=None,
+                        help="HLS endpoint used only for program-date-time anchoring")
     parser.add_argument("--report-to", type=str, required=True,
                         help="Backend base URL, e.g. http://127.0.0.1:8000")
     parser.add_argument("--duration", type=float, default=0.0,
@@ -178,8 +182,13 @@ def main():
     model = YOLO(args.model)
 
     print(f"[Worker] Connecting (up to {args.open_timeout:.0f}s)...")
-    reader = feeds.LiveFrameReader(url, buffer=args.buffer,
-                                   reconnect=not args.no_reconnect)
+    reader = feeds.LiveFrameReader(
+        url,
+        buffer=args.buffer,
+        reconnect=not args.no_reconnect,
+        fallback_url=args.fallback_url,
+        timestamp_url=args.timestamp_url,
+    )
     try:
         reader.open(timeout=args.open_timeout)
     except TimeoutError as e:
@@ -187,7 +196,7 @@ def main():
         print("       This camera may be offline. Try: python camera_feeds.py --probe")
         return
 
-    print(f"[Worker] Connected: {reader.width}x{reader.height} @ {reader.fps:.1f} fps")
+    print(f"[Worker] Connected over {reader.transport}: {reader.width}x{reader.height} @ {reader.fps:.1f} fps")
 
     plate_reader = plates_mod.build_reader(args, device, "Worker")
     reported_tracks = set()  # track_ids already POSTed, so a track reports once
@@ -271,6 +280,7 @@ def main():
                     "plates_reported": len(reported_tracks),
                     "alerts_raised": accepted_alerts,
                     "time_anchored": seen_at is not None,
+                    "source_transport": reader.transport,
                     # How many already-decoded frames are queued waiting for
                     # inference right now -- the honest "how far behind live
                     # is this worker" number. Rises during a catch-up burst

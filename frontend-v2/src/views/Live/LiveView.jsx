@@ -51,7 +51,9 @@ export default function LiveView() {
   );
 
   const focusedCamera = cameras.find((c) => c.camera_id === focusedId) ?? null;
-  const focusedHasStream = Boolean(focusedCamera?.stream_available);
+  const focusedHasStream = Boolean(
+    focusedCamera?.webrtc_preview_available || focusedCamera?.stream_available
+  );
   // "Selecting a tile promotes it and demotes the rest to a strip" -- the
   // focused camera is shown once, large, not duplicated in the strip.
   const stripCameras = filtered.filter((c) => c.camera_id !== focusedId);
@@ -142,8 +144,8 @@ export default function LiveView() {
   useEffect(() => {
     setActiveIds((prev) => {
       const next = new Set();
-      // A focused HLS player consumes one preview slot; a camera with no
-      // stream must not consume the budget just because it is focused.
+      // A focused WHEP or HLS player consumes one preview slot; a camera with
+      // no preview source must not consume the budget just because it is focused.
       let budget = streamLimit;
       if (focusedId && focusedHasStream) {
         next.add(focusedId);
@@ -179,7 +181,7 @@ export default function LiveView() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [visibleIds, focusedId, focusedHasStream, streamLimit, stripIdsKey]);
 
-  const streamable = filtered.filter((c) => c.stream_available);
+  const streamable = filtered.filter((c) => c.stream_available || c.webrtc_preview_available);
   const streamingCount = streamable.filter((c) => activeIds.has(c.camera_id)).length;
   const atCap = streamingCount >= streamLimit;
 

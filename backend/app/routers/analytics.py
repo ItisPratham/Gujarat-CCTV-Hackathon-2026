@@ -207,20 +207,33 @@ _workers: dict[tuple[str, str], _WorkerHandle] = {}
 def _analytics_source(camera: Camera) -> tuple[str, str]:
     """Choose the worker's source without ever returning it to a browser.
 
-    HLS remains preferred because its program-date-time metadata supplies the
-    source-time anchor used by sightings. A custom RTSP-only camera is still
-    a valid live detector source; it is opened over TCP below.  There is no
-    silent catalogue fallback: manually onboarded cameras are not guaranteed
-    to exist in the configured sandbox catalogue.
+    RTSP/TCP is the inference transport required by GOV-ING-002/003. HLS is
+    the bounded fallback for cameras or networks where RTSP cannot open. The
+    HLS URL is also passed separately as timestamp metadata when RTSP is the
+    frame source; raw endpoints never leave this backend/worker boundary.
     """
-    if camera.hls_url:
-        return camera.hls_url, "hls"
     if camera.rtsp_url:
         scheme = urlparse(camera.rtsp_url).scheme.lower()
         if scheme not in {"rtsp", "rtsps"}:
             raise RuntimeError("Camera RTSP endpoint has an unsupported URL scheme")
         return camera.rtsp_url, "rtsp"
+    if camera.hls_url:
+        return camera.hls_url, "hls"
     raise RuntimeError("Camera has no HLS or RTSP stream configured for analytics")
+
+
+def _analytics_worker_source_args(camera: Camera) -> tuple[list[str], str]:
+    """Build redaction-sensitive worker arguments for source selection.
+
+    When both endpoints exist the worker decodes RTSP/TCP, falls back to HLS
+    after a bounded failed open, and continues using the HLS playlist's
+    program-date-time as the best available absolute timestamp anchor.
+    """
+    source_url, source_transport = _analytics_source(camera)
+    args = ["--url", source_url]
+    if source_transport == "rtsp" and camera.hls_url:
+        args += ["--fallback-url", camera.hls_url, "--timestamp-url", camera.hls_url]
+    return args, source_transport
 
 
 def _rtsp_capture_options(existing: str | None) -> str:
@@ -323,8 +336,8 @@ async def clear_persisted_intent() -> None:
     the backend went down would have a yolo11x worker auto-started for it on
     the next boot -- GPU load and a live gateway connection that nobody in
     front of the console asked for, and which nothing in the UI explains
-    (the toggle only appears once you focus that camera). Since ANPR is now
-    no operator has explicitly resumed monitoring after a restart, so the
+    (the toggle only appears once you focus that camera). Since no operator
+    has explicitly resumed monitoring after a restart, the
     correct startup state is off and clearing the column represents that
     honestly.
     """
@@ -392,8 +405,8 @@ async def _start_worker(camera_id: str, mode: str, model: str, session: AsyncSes
     # manually onboarded and named-source cameras are only known to this
     # registry. Passing the selected source directly also lets an RTSP-only
     # custom stream run analytics instead of failing back to that catalogue.
-    source_url, source_transport = _analytics_source(camera)
-    worker_args += ["--url", source_url]
+    source_args, source_transport = _analytics_worker_source_args(camera)
+    worker_args += source_args
     if mode == "vehicle":
         # Absolute, not relative: the worker's cwd is _WORKER_DIR
         # (multi-object-tracking/), not this process's -- a relative

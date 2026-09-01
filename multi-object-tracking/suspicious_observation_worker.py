@@ -74,6 +74,10 @@ def parse_args():
                         help="Camera id from the ingest API")
     parser.add_argument("--url", type=str, default=None,
                         help="Stream URL to use directly, bypassing the API")
+    parser.add_argument("--fallback-url", type=str, default=None,
+                        help="Fallback stream endpoint if the primary cannot open")
+    parser.add_argument("--timestamp-url", type=str, default=None,
+                        help="HLS endpoint used only for program-date-time anchoring")
     parser.add_argument("--report-to", type=str, required=True,
                         help="Backend base URL, e.g. http://127.0.0.1:8000")
     parser.add_argument("--window-seconds", type=float, default=30.0,
@@ -157,7 +161,13 @@ def main():
     model.model.names = ENGLISH_LABELS
 
     print(f"[SuspiciousWorker] Connecting (up to {args.open_timeout:.0f}s)...")
-    reader = feeds.LiveFrameReader(url, buffer=args.buffer, reconnect=not args.no_reconnect)
+    reader = feeds.LiveFrameReader(
+        url,
+        buffer=args.buffer,
+        reconnect=not args.no_reconnect,
+        fallback_url=args.fallback_url,
+        timestamp_url=args.timestamp_url,
+    )
     try:
         reader.open(timeout=args.open_timeout)
     except TimeoutError as e:
@@ -165,7 +175,7 @@ def main():
         print("       This camera may be offline. Try: python camera_feeds.py --probe")
         return
 
-    print(f"[SuspiciousWorker] Connected: {reader.width}x{reader.height} @ {reader.fps:.1f} fps")
+    print(f"[SuspiciousWorker] Connected over {reader.transport}: {reader.width}x{reader.height} @ {reader.fps:.1f} fps")
 
     telemetry = TelemetryWriter(
         args.camera_id, "suspicious", args.telemetry_dir,
@@ -304,6 +314,7 @@ def main():
             telemetry.update(
                 frame, boxes, track_ids, class_ids, confs,
                 extra={
+                    "source_transport": reader.transport,
                     "fps": round(timing.infer_fps, 1),
                     "dropped_frames": reader.dropped,
                     "reconnects": reader.reconnects,

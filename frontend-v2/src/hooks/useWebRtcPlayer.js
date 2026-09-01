@@ -50,7 +50,7 @@ export function useWebRtcPlayer(camera, videoRef) {
 
   useEffect(() => {
     const video = videoRef.current;
-    if (!camera?.stream_available || !video) return undefined;
+    if (!camera?.webrtc_preview_available || !video) return undefined;
 
     setFailed(false);
     let cancelled = false;
@@ -120,7 +120,7 @@ export function useWebRtcPlayer(camera, videoRef) {
       video.srcObject = null;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [camera?.camera_id, camera?.stream_available]);
+  }, [camera?.camera_id, camera?.webrtc_preview_available]);
 
   return { failed };
 }

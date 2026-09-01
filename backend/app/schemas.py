@@ -28,6 +28,8 @@ class CameraOut(BaseModel):
     # Analytics can additionally consume RTSP/TCP. This is intentionally a
     # capability flag rather than an endpoint so it cannot leak source URLs.
     analytics_stream_available: bool
+    # Focused preview can be relayed to WHEP/WebRTC from RTSP or HLS.
+    webrtc_preview_available: bool
 
     codec: str | None
     width: int | None

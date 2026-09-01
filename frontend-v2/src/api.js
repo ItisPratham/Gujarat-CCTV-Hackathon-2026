@@ -118,7 +118,7 @@ export function hlsProxyUrl(camera, viewer = "default") {
 // per-origin connection cap across many concurrent segment fetches; a
 // single SDP offer/answer exchange has no such contention).
 export function webrtcWhepUrl(camera) {
-  return camera?.stream_available ? `${API}/webrtc/${camera.camera_id}/whep` : null;
+  return camera?.webrtc_preview_available ? `${API}/webrtc/${camera.camera_id}/whep` : null;
 }
 
 // Same cross-origin-in-dev reasoning as hlsProxyUrl -- a plain <video src>

@@ -124,6 +124,16 @@ class Camera(Base):
         """
         return bool(self.hls_url or self.rtsp_url)
 
+    @property
+    def webrtc_preview_available(self) -> bool:
+        """Whether the local MediaMTX relay can build a WHEP preview.
+
+        It can ingest either RTSP/TCP directly or the existing HLS fallback;
+        the browser receives only authenticated WHEP signaling and never a
+        raw source URL.
+        """
+        return bool(self.rtsp_url or self.hls_url)
+
 
 class CameraHealthObservation(Base):
     """One append-only, transport-derived camera health observation."""

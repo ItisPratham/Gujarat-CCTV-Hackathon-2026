@@ -26,8 +26,8 @@ export default function FocusedPlayer({ camera }) {
   const [transport, setTransport] = useState("webrtc");
 
   useEffect(() => {
-    setTransport("webrtc");
-  }, [camera?.camera_id]);
+    setTransport(camera?.webrtc_preview_available ? "webrtc" : "hls");
+  }, [camera?.camera_id, camera?.webrtc_preview_available]);
 
   const { failed: webrtcFailed } = useWebRtcPlayer(
     transport === "webrtc" ? camera : null,
@@ -35,8 +35,8 @@ export default function FocusedPlayer({ camera }) {
   );
 
   useEffect(() => {
-    if (webrtcFailed) setTransport("hls");
-  }, [webrtcFailed]);
+    if (webrtcFailed) setTransport(camera?.stream_available ? "hls" : "unavailable");
+  }, [webrtcFailed, camera?.stream_available]);
 
   const { reconnects, stalled, playbackState } = useHlsPlayer(
     transport === "hls" && camera?.stream_available ? (viewer) => hlsProxyUrl(camera, viewer) : null,
@@ -62,8 +62,16 @@ export default function FocusedPlayer({ camera }) {
     return <div className="focused-player empty">Select a camera to focus it.</div>;
   }
 
-  if (!camera.stream_available) {
-    return <div className="focused-player empty">{camera.name} has no stream URL — nothing to play.</div>;
+  if (!camera.webrtc_preview_available && !camera.stream_available) {
+    return <div className="focused-player empty">{camera.name} has no RTSP or HLS preview source.</div>;
+  }
+
+  if (transport === "unavailable") {
+    return (
+      <div className="focused-player empty">
+        WebRTC could not connect to this RTSP-only source, and no HLS fallback is configured.
+      </div>
+    );
   }
 
   return (

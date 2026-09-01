@@ -1,11 +1,9 @@
 """Local MediaMTX relay for low-latency WebRTC/WHEP preview.
 
-The catalogue's own `webrtc_url` and raw RTSP both time out before protocol
-negotiation on this network (docs/sandbox-access.md's confirmed-limitations
-table) -- only HLS actually works here. So this relay is sourced from the
-same `hls_url` the ANPR/person workers already consume directly: ffmpeg
-pulls it and republishes into a local MediaMTX instance over RTSP, which
-then serves real WHEP (and its own HLS, unused) back out.
+The relay prefers a camera's RTSP endpoint and forces TCP; when only HLS is
+available it uses that instead. FFmpeg republishes the selected source into
+a local MediaMTX RTSP path, and MediaMTX serves real WHEP/WebRTC to the
+focused frontend player. Raw source URLs stay inside the backend process.
 
 Mirrors the lifecycle pattern already used twice in this codebase
 (analytics.py's worker manifest/orphan-kill/supervisor tick, and
@@ -184,6 +182,15 @@ def _relay_alive(camera_id: str) -> bool:
     return handle is not None and handle.proc.poll() is None
 
 
+def _relay_input_args(source_url: str, source_transport: str) -> list[str]:
+    """FFmpeg input arguments for one private source endpoint."""
+    if source_transport == "rtsp":
+        return ["-rtsp_transport", "tcp", "-i", source_url]
+    if source_transport == "hls":
+        return ["-re", "-i", source_url]
+    raise ValueError("WebRTC relay source transport must be rtsp or hls")
+
+
 def _evict(camera_id: str, reason: str) -> None:
     handle = _relays.pop(camera_id, None)
     if handle is None:
@@ -194,9 +201,8 @@ def _evict(camera_id: str, reason: str) -> None:
     _save_manifest()
 
 
-async def ensure_relay_running(camera_id: str, hls_url: str) -> None:
-    """Spawns (or confirms already-live) an ffmpeg relay pulling `hls_url`
-    and republishing it into mediamtx as RTSP on path `camera_id`.
+async def ensure_relay_running(camera_id: str, source_url: str, source_transport: str) -> None:
+    """Ensure one ffmpeg source-to-MediaMTX relay for this camera.
 
     Deliberately no restart-with-backoff loop here, unlike analytics.py's
     always-on supervisor: a relay only ever exists because a browser is
@@ -221,7 +227,7 @@ async def ensure_relay_running(camera_id: str, hls_url: str) -> None:
     proc = subprocess.Popen(
         [
             "ffmpeg", "-nostdin", "-loglevel", "warning",
-            "-re", "-i", hls_url,
+            *_relay_input_args(source_url, source_transport),
             "-c", "copy",
             "-f", "rtsp", "-rtsp_transport", "tcp",
             f"rtsp://127.0.0.1:{settings.mediamtx_rtsp_port}/{camera_id}",
@@ -232,7 +238,10 @@ async def ensure_relay_running(camera_id: str, hls_url: str) -> None:
     now = time.time()
     _relays[camera_id] = _RelayHandle(camera_id=camera_id, proc=proc, started_at=now, last_active=now)
     _save_manifest()
-    logger.info("Started WebRTC relay for camera %s (pid=%s), source=%s", camera_id, proc.pid, log_path)
+    logger.info(
+        "Started WebRTC relay for camera %s over %s (pid=%s), log=%s",
+        camera_id, source_transport, proc.pid, log_path,
+    )
 
 
 async def wait_path_ready(camera_id: str, timeout: float) -> None:

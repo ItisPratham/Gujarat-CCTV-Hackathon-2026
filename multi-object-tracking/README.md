@@ -78,25 +78,30 @@ active watchlist entry can then create an alert.
 
 ### Stream transport and timestamp behaviour
 
-**HLS preferred:**
-- HLS is preferred when both HLS and RTSP are registered because its media
-  playlist provides the authoritative `EXT-X-PROGRAM-DATE-TIME` anchor for
-  sighting timestamps.
-- The analytics supervisor launches workers over HLS when available.
+**RTSP/TCP inference with HLS fallback:**
 
-**RTSP-only custom streams:**
-- A manually-registered RTSP-only stream (no HLS) is passed directly to the
-  worker and forced to TCP via OpenCV/FFmpeg capture options, never falling
-  back to catalogue lookup.
-- RTSP-only sources can show detector telemetry, but cannot create timestamped
-  sightings or alerts until an authoritative source-time mapping is available.
-  The worker preserves packet timing and does not substitute frame-arrival time.
+- The analytics supervisor prefers a registered RTSP endpoint and forces TCP
+  through OpenCV's FFmpeg backend. This applies to catalogue and manually
+  registered streams; workers never fall back to hard-coded camera discovery.
+- When the same camera also has HLS, a failed RTSP open falls back to HLS. The
+  HLS media playlist remains the authoritative
+  `EXT-X-PROGRAM-DATE-TIME` anchor even while frames are decoded from RTSP.
+- A manually registered RTSP-only stream can still publish detector telemetry,
+  but cannot create timestamped sightings or alerts until an authoritative
+  source-time mapping is available. The worker preserves packet timing and
+  does not substitute frame-arrival time.
 
 **Browser playback:**
-- A browser cannot play raw RTSP. For operator viewing of an RTSP-only camera,
-  register an HLS or WHEP preview path as well.
+
+- A browser cannot play raw RTSP. The focused Live player asks the authenticated
+  backend for WHEP/WebRTC; FFmpeg pulls RTSP over TCP (or HLS if RTSP is absent),
+  republishes it into local MediaMTX, and MediaMTX serves WebRTC to the browser.
+- Grid tiles and the focused player's fallback remain HLS-based. An RTSP-only
+  camera is therefore focusable but has no grid playback or HLS fallback if
+  WebRTC negotiation fails.
 
 **Live-state semantics:**
+
 - The tile's "live" flag reflects the catalogue's `is_live` metadata and stored
   URL availability, **not** whether the player has actually buffered media.
 - The UI displays `connected` only after the HLS player buffers a fragment.

@@ -1,19 +1,21 @@
 # WebRTC/WHEP relay: manual testing reference
 
-The Live view's low-latency preview path. The catalogue's own `webrtc_url`
-and raw RTSP both time out before protocol negotiation on this network (see
-`docs/sandbox-access.md`'s confirmed-limitations table) -- only HLS actually
-works here. So this path is sourced from the same `hls_url` the ANPR/person
-workers already consume directly: an ffmpeg subprocess pulls it and
-republishes into a locally-run **MediaMTX** instance over RTSP, which then
-serves real WHEP (and its own HLS, unused) back out.
+The Live view's low-latency preview path. A browser cannot render raw RTSP,
+so an ffmpeg subprocess pulls the registered RTSP endpoint over TCP and
+republishes it into a locally-run **MediaMTX** instance, which serves real
+WHEP/WebRTC to the browser. When a camera has no RTSP endpoint, the relay can
+pull its HLS endpoint instead. Raw source URLs remain server-side.
+
+The official catalogue's RTSP endpoints timed out on the network used for the
+2026-08-31 test (see `docs/sandbox-access.md`), so the existing end-to-end WHEP
+evidence exercised the HLS input fallback. The RTSP-to-WHEP selection and TCP
+arguments have offline coverage; a real RTSP-sourced relay run remains open.
 
 `FocusedPlayer.jsx` tries WebRTC first for the camera an operator has
 focused; a one-shot negotiation failure falls back to the existing HLS
 player, unchanged. The strip/grid tiles never attempt WebRTC -- only the
-focused camera does, mirroring how ANPR is already scoped to one
-operator-focused camera at a time (see `backend/app/config.py`'s
-`max_concurrent_vehicle_workers` comment for the same reasoning).
+focused camera does. Analytics has a separate worker concurrency budget and
+does not start or stop when focus changes.
 
 ## Setup
 
@@ -26,9 +28,9 @@ which mediamtx             # confirm it's on PATH -- the backend spawns it by na
 ```
 
 If it's missing, the backend logs a warning at startup and continues without
-it -- WebRTC preview is an enhancement over HLS, never a hard dependency, so
-every camera stays previewable over HLS either way (see `main.py`'s lifespan
-`try`/`except` around `webrtc_relay.ensure_mediamtx_running()`).
+it. Cameras with HLS still fall back to HLS; an RTSP-only camera has no browser
+fallback because browsers cannot render RTSP directly (see `main.py`'s
+lifespan `try`/`except` around `webrtc_relay.ensure_mediamtx_running()`).
 
 `ffmpeg` is already a dependency of this backend (normalisation, capture) --
 nothing extra needed there.
@@ -42,7 +44,7 @@ nothing extra needed there.
 - **a per-camera ffmpeg relay**: started on demand, the first time a browser
   POSTs a WHEP offer for that camera (`ensure_relay_running`). Capped at
   `max_concurrent_webrtc_relays` (default 2) since only the focused camera
-  ever needs one; idle relays are reaped after
+  in each operator view needs one; idle relays are reaped after
   `webrtc_relay_idle_timeout_seconds` (default 120s).
 - Both are torn down cleanly on backend shutdown (a relay's only purpose is
   serving an in-progress browser preview) and any orphan left by a crashed
@@ -64,9 +66,9 @@ existing precedent.
 
 ## Automated check: `backend/scripts/webrtc_relay_smoke_test.py`
 
-Runs the whole chain end to end without depending on the sandbox at all --
-builds the synthetic HLS source and registers/cleans up a scratch camera
-itself:
+Runs the HLS-input fallback chain end to end without depending on the sandbox
+at all -- it builds a synthetic HLS source and registers/cleans up a scratch
+camera itself:
 
 ```bash
 cd backend
