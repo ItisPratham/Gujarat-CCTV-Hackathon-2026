@@ -133,3 +133,10 @@ export function recordingMediaUrl(recordingId) {
 export function trackThumbUrl(runId, trackRef) {
   return `${MEDIA_ORIGIN}${API}/investigate/runs/${runId}/tracks/${trackRef}/thumb`;
 }
+
+// A handful of one-off image loads (not a connection-hungry stream like HLS),
+// so this skips MEDIA_ORIGIN's dev-only sharding and just goes through the
+// same origin/proxy every other api() call already uses.
+export function demoFillerImageUrl(index) {
+  return `${API}/demo/filler-image/${index}`;
+}

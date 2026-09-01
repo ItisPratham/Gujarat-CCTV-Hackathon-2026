@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 
-import { api } from "../../api.js";
+import { API, api } from "../../api.js";
 import RouteMap from "../../components/RouteMap.jsx";
 import { usePageTitle } from "../../hooks/usePageTitle.js";
 
@@ -117,9 +117,22 @@ export default function JourneyView() {
           Search
         </button>
         {journey && journey.stops.length > 0 && (
-          <button type="button" className="secondary" onClick={() => downloadCsv(journey)}>
-            Export CSV
-          </button>
+          <>
+            <button type="button" className="secondary" onClick={() => downloadCsv(journey)}>
+              Export CSV
+            </button>
+            {/* A plain same-origin link, not the api() helper -- the server
+                already sends Content-Disposition: attachment on this
+                endpoint, so a normal navigation is all a PDF download
+                needs, and it avoids pulling a binary response through
+                api()'s JSON/text content-type sniffing. */}
+            <a
+              className="secondary"
+              href={`${API}/vehicles/${encodeURIComponent(journey.plate)}/journey/export?format=pdf`}
+            >
+              Export PDF
+            </a>
+          </>
         )}
       </form>
 

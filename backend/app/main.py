@@ -19,6 +19,7 @@ from app.routers import (
     auth,
     cameras,
     catalogue_sources,
+    demo_mode,
     gap_analysis,
     hls_proxy,
     investigate,
@@ -131,6 +132,7 @@ app.include_router(analytics.router, prefix="/api", tags=["analytics"])
 app.include_router(hls_proxy.router, prefix="/api", tags=["hls-proxy"])
 app.include_router(webrtc.router, prefix="/api", tags=["webrtc"])
 app.include_router(investigate.router, prefix="/api", tags=["investigate"])
+app.include_router(demo_mode.router, prefix="/api", tags=["demo-mode"])
 
 
 @app.get("/api/health")

@@ -45,18 +45,22 @@ export default function AdminView() {
   const [busy, setBusy] = useState(false);
   const [sources, setSources] = useState([]);
   const [newSource, setNewSource] = useState(NEW_SOURCE_DRAFT);
+  const [demoMode, setDemoMode] = useState(null);
+  const [demoBusy, setDemoBusy] = useState(false);
 
   const load = useCallback(async () => {
-    const [requestRows, userRows, auditPage, sourceRows] = await Promise.all([
+    const [requestRows, userRows, auditPage, sourceRows, demoModeStatus] = await Promise.all([
       api("/admin/registration-requests?request_status=pending"),
       api("/admin/users"),
       api(`/admin/audit-events?limit=${AUDIT_PAGE_SIZE}&offset=${auditOffset}`),
       superAdmin ? api("/catalogue-sources") : Promise.resolve([]),
+      superAdmin ? api("/admin/demo-mode") : Promise.resolve(null),
     ]);
     setRequests(requestRows);
     setUsers(userRows);
     setAudit(auditPage);
     setSources(sourceRows);
+    setDemoMode(demoModeStatus);
   }, [auditOffset, superAdmin]);
 
   useEffect(() => {
@@ -220,6 +224,23 @@ export default function AdminView() {
       () => api(`/catalogue-sources/${source.id}`, { method: "DELETE" }),
       `Deleted "${source.name}"`,
     );
+  }
+
+  async function toggleDemoMode(enabled) {
+    setDemoBusy(true);
+    try {
+      const status = await api("/admin/demo-mode/toggle", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ enabled }),
+      });
+      setDemoMode(status);
+      showToast(enabled ? "Demo mode enabled" : "Demo mode disabled — rehearsal cameras and watchlist entry removed");
+    } catch (error) {
+      showToast(error.message);
+    } finally {
+      setDemoBusy(false);
+    }
   }
 
   return (
@@ -557,6 +578,36 @@ export default function AdminView() {
             onClick={() => setAuditOffset((current) => current + AUDIT_PAGE_SIZE)}
           >Older</button>
         </div>
+      )}
+
+      {superAdmin && (
+        <details className="admin-advanced">
+          <summary>Advanced</summary>
+          <div className="admin-advanced-row">
+            <div>
+              <strong>Demo mode</strong>
+              <p className="hint">
+                Stands up a rehearsal environment for a screen recording: onboards a small set of cameras backed by
+                looping synthetic footage, a matching watchlist entry, and a plate's prior stops, all through the
+                same code paths real onboarding and ANPR use. Turning this off removes everything it created and
+                leaves the rest of the registry untouched.
+              </p>
+              {demoMode?.enabled && (
+                <p className="hint">
+                  Active since {new Date(demoMode.activated_at).toLocaleString()} — {demoMode.camera_count} camera(s), plate {demoMode.plate}.
+                </p>
+              )}
+            </div>
+            <label className="switch" title={demoMode?.enabled ? "Turn demo mode off" : "Turn demo mode on"}>
+              <input
+                type="checkbox"
+                checked={!!demoMode?.enabled}
+                disabled={demoBusy || demoMode === null}
+                onChange={(event) => toggleDemoMode(event.target.checked)}
+              />
+            </label>
+          </div>
+        </details>
       )}
     </section>
   );

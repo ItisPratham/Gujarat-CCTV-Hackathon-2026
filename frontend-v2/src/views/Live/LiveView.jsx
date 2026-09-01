@@ -9,8 +9,14 @@ import { usePageTitle } from "../../hooks/usePageTitle.js";
 import { usePolling } from "../../hooks/usePolling.js";
 import AnalyticsToggle from "./AnalyticsToggle.jsx";
 import CameraTile from "./CameraTile.jsx";
+import DecorativeCameraTile from "./DecorativeCameraTile.jsx";
 import DetectorView from "./DetectorView.jsx";
 import FocusedPlayer from "./FocusedPlayer.jsx";
+
+// Purely cosmetic screen-density for a demo recording -- see
+// DecorativeCameraTile.jsx. Only rendered in the unfocused grid (not the
+// focused-view strip), and only while demo mode is on.
+const DECORATIVE_TILE_COUNT = 24;
 
 // GOV-ING-012: every connected player is a separate stream copy on the
 // gateway. Keep the operator choice bounded; this is a preview budget, not
@@ -37,6 +43,16 @@ export default function LiveView() {
   const [detectorMode, setDetectorMode] = useState("vehicle");
   const [detectorRestartKey, setDetectorRestartKey] = useState(0);
   const [streamLimit, setStreamLimit] = useState(initialStreamLimit);
+  const [demoModeOn, setDemoModeOn] = useState(false);
+
+  usePolling(async () => {
+    try {
+      const status = await api("/admin/demo-mode");
+      setDemoModeOn(!!status.enabled);
+    } catch {
+      // demo-mode status is a nice-to-have here; a failed poll just leaves the grid as-is
+    }
+  }, 15000);
 
   const filtered = useMemo(
     () =>
@@ -45,9 +61,18 @@ export default function LiveView() {
         if (anpr === "true" && c.anpr_viable !== true) return false;
         if (anpr === "false" && c.anpr_viable !== false) return false;
         if (analyticsFilter === "true" && !c.analytics_enabled) return false;
+        // Only this view's own grid, not the shared CamerasContext -- the
+        // registry, GIS map, gap analysis, and the rail's own "N cameras
+        // live" count all read the unfiltered context and must keep
+        // showing the real full registry even while demo mode curates what
+        // the wall looks like. A catalogue/government-provided camera
+        // never gets a manual-N id (see cameras.py's _next_manual_camera_id
+        // comment), so this hides exactly the currently-unreachable real
+        // cameras without touching demo mode's own or any operator-added one.
+        if (demoModeOn && !c.camera_id.startsWith("manual-")) return false;
         return true;
       }),
-    [cameras, dept, anpr, analyticsFilter]
+    [cameras, dept, anpr, analyticsFilter, demoModeOn]
   );
 
   const focusedCamera = cameras.find((c) => c.camera_id === focusedId) ?? null;
@@ -276,6 +301,10 @@ export default function LiveView() {
                 onVisibilityChange={handleVisibilityChange}
               />
             ))}
+            {!focusedCamera && demoModeOn &&
+              Array.from({ length: DECORATIVE_TILE_COUNT }, (_, i) => (
+                <DecorativeCameraTile key={`decorative-${i}`} index={i} />
+              ))}
           </div>
         </div>
 

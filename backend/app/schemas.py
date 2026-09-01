@@ -836,3 +836,14 @@ class SubjectOut(BaseModel):
 
 class TrackLinkRequest(BaseModel):
     subject_id: int
+
+
+class DemoModeStatus(BaseModel):
+    enabled: bool
+    activated_at: str | None
+    camera_count: int
+    plate: str | None
+
+
+class DemoModeToggle(BaseModel):
+    enabled: bool

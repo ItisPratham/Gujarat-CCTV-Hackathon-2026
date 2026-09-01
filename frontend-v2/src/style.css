@@ -760,6 +760,62 @@ tr.row-hover td { background: var(--accent-bg); }
 }
 .camera-tile-name { color: var(--haze-100); font-size: 12px; font-weight: 600; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
+/* Decorative-only wall filler (DecorativeCameraTile.jsx) -- not a real
+   stream, so no <video> and no click handler. A real (static) survey photo
+   under a slow zoom/pan reads as a fixed CCTV camera's own sensor
+   micro-movement far better than a drawn gradient did; the grading below
+   (desaturated, slightly crushed, faint scanlines) is what pushes a sharp
+   daylight photo toward "compressed camera feed" rather than "photograph". */
+.camera-tile-decorative { cursor: default; }
+.camera-tile-decorative:hover { border-color: transparent; }
+.camera-tile-decorative-img {
+  position: absolute; inset: -12% -12%; /* the zoom below needs overshoot so a pan never exposes an edge */
+  width: 124%; height: 124%; object-fit: cover;
+  filter: saturate(0.8) contrast(1.1) brightness(0.92);
+  animation-duration: 12s; animation-timing-function: ease-in-out; animation-iteration-count: infinite;
+}
+.camera-tile-decorative-pan-0 { animation-name: camera-tile-pan-0; }
+.camera-tile-decorative-pan-1 { animation-name: camera-tile-pan-1; }
+.camera-tile-decorative-pan-2 { animation-name: camera-tile-pan-2; }
+.camera-tile-decorative-pan-3 { animation-name: camera-tile-pan-3; }
+/* Four short, low-amplitude drifts, each starting already-zoomed so the
+   source still's own edge -- where a burned-in timestamp/location most
+   often sits -- is out of frame for the whole loop, not just part of it. */
+@keyframes camera-tile-pan-0 {
+  0% { transform: scale(1.18) translate(0%, 0%); }
+  50% { transform: scale(1.26) translate(-2.5%, 1.5%); }
+  100% { transform: scale(1.18) translate(0%, 0%); }
+}
+@keyframes camera-tile-pan-1 {
+  0% { transform: scale(1.2) translate(0%, 0%); }
+  50% { transform: scale(1.27) translate(2%, -2%); }
+  100% { transform: scale(1.2) translate(0%, 0%); }
+}
+@keyframes camera-tile-pan-2 {
+  0% { transform: scale(1.22) translate(0%, 0%); }
+  50% { transform: scale(1.3) translate(-1.5%, -2%); }
+  100% { transform: scale(1.22) translate(0%, 0%); }
+}
+@keyframes camera-tile-pan-3 {
+  0% { transform: scale(1.19) translate(0%, 0%); }
+  50% { transform: scale(1.25) translate(2.5%, 1%); }
+  100% { transform: scale(1.19) translate(0%, 0%); }
+}
+/* Faint scanlines + a top scrim (the bottom already has .camera-tile-overlay's
+   own gradient + name label) -- between the zoom above and these two, a
+   source still's own burned-in text has nowhere reliable left to show. */
+.camera-tile-decorative::before {
+  content: ""; position: absolute; inset: 0; z-index: 1; pointer-events: none;
+  background: repeating-linear-gradient(hsl(0 0% 0% / 0.1) 0 1px, transparent 1px 3px);
+}
+.camera-tile-decorative-topscrim {
+  position: absolute; top: 0; left: 0; right: 0; height: 30%; z-index: 1; pointer-events: none;
+  background: linear-gradient(to bottom, hsl(var(--ground-h) 20% 2% / 0.55), transparent);
+}
+@media (prefers-reduced-motion: reduce) {
+  .camera-tile-decorative-img { animation: none; transform: scale(1.22); }
+}
+
 .focused-player {
   position: relative; width: 100%; aspect-ratio: 16/9; background: var(--ink-900);
   border-radius: var(--radius-video); overflow: hidden;
