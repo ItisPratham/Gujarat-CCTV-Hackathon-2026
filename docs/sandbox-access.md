@@ -1,6 +1,6 @@
 # Sandbox Access Runbook
 
-Status: local access observations recorded 2026-08-28; security review updated 2026-08-30
+Status: local access observations recorded 2026-08-28; security review updated 2026-08-30; sandbox access model replaced 2026-09-01 (see bottom section — the catalogue transport gap below is now resolved).
 
 This is a redacted development runbook for the current sandbox. It records what a team member observed from a local network; it is not an official protocol specification or proof of portal entitlement. The official resource guide remains authoritative. See [source-register.md](source-register.md).
 
@@ -123,3 +123,24 @@ Obtain an authorised, reachable worker-facing transport: RTSP over TCP, verified
 The two rows above are still true: the catalogue's own `webrtc_url` and raw RTSP both time out before protocol negotiation from this network. Rather than wait on that, the Live view's low-latency preview is served by a **local MediaMTX relay** instead: ffmpeg pulls the one transport that does work (the same `hls_live_url` the ANPR/person workers already consume directly) and republishes it into a locally-run MediaMTX instance over RTSP, which then serves real WHEP back out. See `docs/webrtc-relay-testing.md` for setup and verification, and `backend/app/pipeline/webrtc_relay.py`'s module docstring for the implementation.
 
 This is not a substitute for the still-open catalogue transport gap above — it is a same-machine workaround. Everything MediaMTX exposes (its RTSP ingest, WHEP, and control API) is bound to `127.0.0.1` only, and the WebRTC *media* plane (unlike the SDP signaling, which the backend proxies and RBAC-gates the same as HLS) is never tunnelled through the backend — it flows directly between the viewing browser and MediaMTX's WebRTC listener. That is sufficient for this project's current same-machine dev/demo topology (backend, MediaMTX, and the browser all on one host) but would need a reachable host/IP and ICE/NAT handling to serve a browser on a different machine — a real limitation, not something this design solves.
+
+## 2026-09-01 sandbox update — direct-media access now working
+
+The source owner issued an updated integrator's guide and access credentials through the approved team channel. The catalogue transport gap recorded above (RTSP/WHEP timing out before negotiation) is resolved under this new model — it was a network/access-model issue on the old sandbox, not a protocol limitation on our side. Set local values the same way as above, without Markdown link syntax, and never commit them:
+
+```bash
+export SANDBOX_CATALOGUE_URL='https://provided-outside-git.invalid/cameras.json'
+export SANDBOX_BROWSER_BASE_URL='https://provided-outside-git.invalid'
+export SANDBOX_ACCESS_PASSWORD='provided-outside-git'
+export SANDBOX_STREAM_HOST='provided-outside-git'
+```
+
+**What changed:**
+
+- **Auth model.** The catalogue and HLS host now sit behind a password-gated session, not the old no-auth/bearer-header model. `POST {SANDBOX_ACCESS_PASSWORD}` to `{SANDBOX_BROWSER_BASE_URL}/auth/login` for a session cookie; reuse that cookie/client for the catalogue fetch and every HLS request. Implemented in `sandbox_login()` in `backend/app/pipeline/catalogue.py`; the HLS proxy (`backend/app/routers/hls_proxy.py`) logs in once per fresh upstream client.
+- **Catalogue shape.** Each entry is now only `{"id": "cam01", "name": "..."}` — no per-camera media URLs, no reliable sequential `number` field. `camera_number` is derived from the id's own numeric suffix (`cam01` → `1`); RTSP and WHEP URLs are built from the fixed templates the guide documents, keyed on that id. See `parse_gov_feed_catalogue()` in `catalogue.py`.
+- **RTSP/WHEP are unauthenticated and reachable.** Served directly off a public IP (`SANDBOX_STREAM_HOST`), separate from the CDN/browser host — confirmed with a real, unauthenticated `ffprobe`/RTSP probe against multiple cameras (h264, 1920x1080 or 1280x720/960, 25-50 fps depending on camera). HLS stays on the password-gated CDN/browser host.
+- **HLS segments are AES-128 encrypted**, confirmed live (`#EXT-X-KEY:METHOD=AES-128,URI="/enc.key"`). The key URI is an *absolute* path, which an HLS player resolves against the player's own page origin per spec, not the playlist's directory — it would never reach our authenticated proxy from a real browser. `hls_proxy.py` rewrites any absolute-path `URI="..."` attribute in the m3u8 to route through the same per-camera-viewer proxy path (`_rewrite_absolute_uris`), and resolves the rewritten request against the upstream's own scheme+host root rather than the camera's segment directory. Verified: the decrypted segment probes as valid H.264 with `ffprobe`, and real video renders in-browser for multiple cameras.
+- **Streaming guidance from the guide** (worth keeping in mind for anything reading these streams directly, not just the proxy): force RTSP over TCP, drive timing from PTS rather than frame arrival time, reconnect with backoff, tolerate scene discontinuities at stream loop points, never assume a constant frame rate, and don't trust `CAP_PROP_FPS`.
+
+**Current status:** all 30 cameras (`cam01`..`cam30`) synced via `POST /api/sync`, all report `stream_available` and `analytics_stream_available`. RTSP probe spot-checked across the full id range (`cam02`, `cam10`, `cam15`, `cam20`, `cam25`, `cam30`, plus `cam01`/`cam03`/`cam04`/`cam05`) — all reachable over real RTSP. HLS playback (including the AES-128 key fetch and decrypt) verified end-to-end in a real browser for multiple cameras. Live ANPR/analytics has not yet been enabled against this feed — that is a deliberate, separate decision (it processes real people and vehicles), pending explicit sign-off, not a technical blocker.
