@@ -13,6 +13,20 @@ class Settings(BaseSettings):
     # local .env or process environment; endpoint hosts do not belong in Git.
     sandbox_catalogue_url: str = "https://provided-outside-git.invalid/api/ingest"
     sandbox_browser_base_url: str = "https://provided-outside-git.invalid"
+    # 2026-09-01 integrator's guide update: the catalogue and HLS host now
+    # sit behind a single password-gated session (POST password to
+    # {sandbox_browser_base_url}/auth/login -> Set-Cookie), not the
+    # previous no-auth/bearer-header model -- see fetch_catalogue() in
+    # app/pipeline/catalogue.py. None (the default) means "no login step",
+    # so the legacy no-auth sandbox keeps working unchanged.
+    sandbox_access_password: str | None = None
+    # RTSP/WHEP are served directly off a public IP (unauthenticated,
+    # confirmed by direct probe), never through the CDN/browser host above.
+    # Also None-safe: only cameras from a sandbox that actually offers this
+    # get rtsp_url/webrtc_url populated.
+    sandbox_stream_host: str | None = None
+    sandbox_rtsp_port: int = 8554
+    sandbox_webrtc_port: int = 8889
 
     survey_dir: str = "survey"
 
