@@ -46,9 +46,17 @@ from datetime import datetime, timedelta, timezone
 # the same trade with liveSyncDurationCount). If a camera ever fails to open
 # because its newest segment is still being written, the reader's existing
 # reconnect path retries; raise this toward -3 to trade latency for margin.
+# rtsp_transport;tcp: the sandbox's own integrator's guide requires this
+# ("force RTSP over TCP"). FFmpeg's RTSP default is UDP, which on the real
+# WAN path to the sandbox drops/reorders packets -- confirmed live: the
+# detector view showed heavy macroblock smearing (missing reference-frame
+# data corrupting everything until the next keyframe) while the tracker
+# itself kept running fine underneath. Harmless for the HLS candidate: an
+# option a demuxer doesn't recognise is just ignored (any resulting log
+# line is already silenced by quiet_ffmpeg()).
 os.environ.setdefault(
     "OPENCV_FFMPEG_CAPTURE_OPTIONS",
-    "timeout;60000000|rw_timeout;60000000|live_start_index;-1",
+    "rtsp_transport;tcp|timeout;60000000|rw_timeout;60000000|live_start_index;-1",
 )
 
 import cv2  # noqa: E402  (must follow the env var above)
