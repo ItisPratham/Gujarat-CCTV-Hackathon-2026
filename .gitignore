@@ -71,11 +71,15 @@ backend/evidence/
 /fixtures/live-test/
 
 # Government-mode recordings (backend/scripts/government_feed_relay.py,
-# app/services/government_mode.py): an operator's own recorded footage from
-# the real government-provided feeds (see multi-object-tracking/
-# record_live_clips.py), one camera-<id>-<timestamp>-<duration>s.mp4 +
-# matching .json sidecar per clip. Real government video, never checked in.
-/recorded-streams/
+# app/services/government_mode.py): real footage from the government-
+# provided feeds (see multi-object-tracking/record_live_clips.py). The
+# *.mp4 clips + .json sidecars are deliberately tracked (via Git LFS --
+# see .gitattributes) for this submission -- an explicit re-include,
+# since the generic *.mp4 rule above would otherwise still catch these.
+# Only the relay's own local runtime state (mediamtx pid/log files, never
+# useful outside this machine) stays ignored.
+/recorded-streams/_relay/
+!/recorded-streams/*.mp4
 
 # IDE and OS
 .DS_Store

@@ -1,0 +1,8 @@
+{
+  "camera_id": "cam04",
+  "recorded_at_utc": "2026-09-01T19:01:11+00:00",
+  "requested_duration_seconds": 180,
+  "measured_duration_seconds": 150.28,
+  "bytes": 85134847,
+  "note": "trimmed from an original 180s/102MB recording to fit under GitHub's 100MB per-file push limit; same footage, just shorter"
+}
