@@ -47,20 +47,24 @@ export default function AdminView() {
   const [newSource, setNewSource] = useState(NEW_SOURCE_DRAFT);
   const [demoMode, setDemoMode] = useState(null);
   const [demoBusy, setDemoBusy] = useState(false);
+  const [governmentMode, setGovernmentMode] = useState(null);
+  const [governmentBusy, setGovernmentBusy] = useState(false);
 
   const load = useCallback(async () => {
-    const [requestRows, userRows, auditPage, sourceRows, demoModeStatus] = await Promise.all([
+    const [requestRows, userRows, auditPage, sourceRows, demoModeStatus, governmentModeStatus] = await Promise.all([
       api("/admin/registration-requests?request_status=pending"),
       api("/admin/users"),
       api(`/admin/audit-events?limit=${AUDIT_PAGE_SIZE}&offset=${auditOffset}`),
       superAdmin ? api("/catalogue-sources") : Promise.resolve([]),
       superAdmin ? api("/admin/demo-mode") : Promise.resolve(null),
+      superAdmin ? api("/admin/government-mode") : Promise.resolve(null),
     ]);
     setRequests(requestRows);
     setUsers(userRows);
     setAudit(auditPage);
     setSources(sourceRows);
     setDemoMode(demoModeStatus);
+    setGovernmentMode(governmentModeStatus);
   }, [auditOffset, superAdmin]);
 
   useEffect(() => {
@@ -240,6 +244,23 @@ export default function AdminView() {
       showToast(error.message);
     } finally {
       setDemoBusy(false);
+    }
+  }
+
+  async function toggleGovernmentMode(enabled) {
+    setGovernmentBusy(true);
+    try {
+      const status = await api("/admin/government-mode/toggle", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ enabled }),
+      });
+      setGovernmentMode(status);
+      showToast(enabled ? "Government mode enabled" : "Government mode disabled — original stream URLs restored");
+    } catch (error) {
+      showToast(error.message);
+    } finally {
+      setGovernmentBusy(false);
     }
   }
 
@@ -604,6 +625,33 @@ export default function AdminView() {
                 checked={!!demoMode?.enabled}
                 disabled={demoBusy || demoMode === null}
                 onChange={(event) => toggleDemoMode(event.target.checked)}
+              />
+            </label>
+          </div>
+
+          <div className="admin-advanced-row">
+            <div>
+              <strong>Government mode</strong>
+              <p className="hint">
+                The mirror image of demo mode: shows only real catalogue-provided cameras (nothing this app itself
+                created), and replaces any of their streams with the matching completed recording from{" "}
+                <code>recorded-streams/</code> (record_live_clips.py's own output — the camera_id comes from each
+                clip's .json sidecar) — the real government feed unchanged everywhere else, ANPR and every other
+                analytics mode included. Turning this off restores the original stream URLs. Mutually exclusive
+                with demo mode.
+              </p>
+              {governmentMode?.enabled && (
+                <p className="hint">
+                  Active since {new Date(governmentMode.activated_at).toLocaleString()} — camera(s): {governmentMode.camera_ids.join(", ")}.
+                </p>
+              )}
+            </div>
+            <label className="switch" title={governmentMode?.enabled ? "Turn government mode off" : "Turn government mode on"}>
+              <input
+                type="checkbox"
+                checked={!!governmentMode?.enabled}
+                disabled={governmentBusy || governmentMode === null}
+                onChange={(event) => toggleGovernmentMode(event.target.checked)}
               />
             </label>
           </div>

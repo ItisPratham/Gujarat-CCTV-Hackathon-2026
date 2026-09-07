@@ -36,7 +36,7 @@ from app.models.camera import Camera, Sighting
 from app.models.watchlist import WatchlistEntry
 from app.routers.cameras import CameraOperatorUpdate, _apply_operator_update, _new_manual_camera
 from app.schemas import DemoModeStatus
-from app.services import demo_state
+from app.services import demo_state, government_mode
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 _BACKEND_DIR = os.path.dirname(os.path.dirname(_HERE))
@@ -157,6 +157,11 @@ async def enable(session: AsyncSession, auth: AuthContext) -> DemoModeStatus:
     existing = demo_state.load()
     if existing:
         return _status_from_state(existing)
+
+    # Mutually exclusive with government_mode: it deliberately does the
+    # opposite curation (real catalogue cameras only, see LiveView.jsx).
+    if government_mode.is_active():
+        raise RuntimeError("Government mode is currently on -- turn it off before enabling demo mode.")
 
     manifest = _load_manifest()
     plate = manifest["plate"]

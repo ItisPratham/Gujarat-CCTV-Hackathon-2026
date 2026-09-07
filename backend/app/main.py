@@ -21,6 +21,7 @@ from app.routers import (
     catalogue_sources,
     demo_mode,
     gap_analysis,
+    government_mode,
     hls_proxy,
     investigate,
     logs,
@@ -133,6 +134,7 @@ app.include_router(hls_proxy.router, prefix="/api", tags=["hls-proxy"])
 app.include_router(webrtc.router, prefix="/api", tags=["webrtc"])
 app.include_router(investigate.router, prefix="/api", tags=["investigate"])
 app.include_router(demo_mode.router, prefix="/api", tags=["demo-mode"])
+app.include_router(government_mode.router, prefix="/api", tags=["government-mode"])
 
 
 @app.get("/api/health")

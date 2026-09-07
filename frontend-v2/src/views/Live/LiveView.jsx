@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 
-import { api } from "../../api.js";
+import { API, api } from "../../api.js";
 import { MetadataBadge } from "../../components/Badge.jsx";
 import { useCameras } from "../../context/CamerasContext.jsx";
 import { useDepartments } from "../../context/DepartmentsContext.jsx";
@@ -44,13 +44,18 @@ export default function LiveView() {
   const [detectorRestartKey, setDetectorRestartKey] = useState(0);
   const [streamLimit, setStreamLimit] = useState(initialStreamLimit);
   const [demoModeOn, setDemoModeOn] = useState(false);
+  const [governmentModeOn, setGovernmentModeOn] = useState(false);
 
   usePolling(async () => {
     try {
-      const status = await api("/admin/demo-mode");
-      setDemoModeOn(!!status.enabled);
+      const [demoStatus, governmentStatus] = await Promise.all([
+        api("/admin/demo-mode"),
+        api("/admin/government-mode"),
+      ]);
+      setDemoModeOn(!!demoStatus.enabled);
+      setGovernmentModeOn(!!governmentStatus.enabled);
     } catch {
-      // demo-mode status is a nice-to-have here; a failed poll just leaves the grid as-is
+      // mode status is a nice-to-have here; a failed poll just leaves the grid as-is
     }
   }, 15000);
 
@@ -70,9 +75,13 @@ export default function LiveView() {
         // comment), so this hides exactly the currently-unreachable real
         // cameras without touching demo mode's own or any operator-added one.
         if (demoModeOn && !c.camera_id.startsWith("manual-")) return false;
+        // Government mode is the mirror image: only real catalogue-
+        // provided cameras (see government_mode.py), so a manual/demo one
+        // is hidden here instead.
+        if (governmentModeOn && c.camera_id.startsWith("manual-")) return false;
         return true;
       }),
-    [cameras, dept, anpr, analyticsFilter, demoModeOn]
+    [cameras, dept, anpr, analyticsFilter, demoModeOn, governmentModeOn]
   );
 
   const focusedCamera = cameras.find((c) => c.camera_id === focusedId) ?? null;
@@ -361,6 +370,18 @@ export default function LiveView() {
                 ))}
               </ul>
             )}
+            {/* Every confirmed plate read on this camera, not just the
+                10 shown above -- the GOV-ING-004 deliverable is "what did
+                this camera see", so it needs the full history, not a
+                recent-activity glance. A plain same-origin link for the
+                same reason Journey's PDF export button is: the server
+                already sends Content-Disposition: attachment. */}
+            <a
+              className="secondary live-sightings-report"
+              href={`${API}/cameras/${focusedCamera.camera_id}/sightings/export?format=pdf`}
+            >
+              Download sightings report (PDF)
+            </a>
             <button className="secondary live-back" onClick={() => changeFocus(null)}>
               Back to grid
             </button>

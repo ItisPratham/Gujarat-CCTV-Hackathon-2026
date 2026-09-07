@@ -904,6 +904,7 @@ meter { color-scheme: dark; }
 /* "Back to grid" was butting straight up against the sightings list above
    it, reading as part of that block rather than an action on the panel. */
 .live-back { margin-top: 16px; width: 100%; }
+.live-sightings-report { margin-top: 10px; width: 100%; text-align: center; display: block; box-sizing: border-box; }
 
 .recent-sightings { list-style: none; margin: 0; padding: 0; font-size: 12.5px; }
 .recent-sightings li { padding: 5px 0; border-bottom: 1px solid var(--border); }

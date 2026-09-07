@@ -847,3 +847,36 @@ class DemoModeStatus(BaseModel):
 
 class DemoModeToggle(BaseModel):
     enabled: bool
+
+
+class GovernmentModeStatus(BaseModel):
+    enabled: bool
+    activated_at: str | None
+    camera_ids: list[str]
+
+
+class GovernmentModeToggle(BaseModel):
+    enabled: bool
+
+
+class CameraSightingReportRow(BaseModel):
+    sequence: int
+    sighting_id: int
+    seen_at: datetime
+    plate: str | None
+    confidence: float | None
+    vehicle_type: str | None
+    evidence_url: str | None
+
+
+class CameraSightingReport(BaseModel):
+    camera_id: str
+    camera_name: str
+    location_text: str
+    department: str | None
+    generated_at: datetime
+    sighting_count: int
+    distinct_plate_count: int
+    first_seen: datetime | None
+    last_seen: datetime | None
+    rows: list[CameraSightingReportRow]

@@ -70,6 +70,13 @@ backend/evidence/
 # checked in.
 /fixtures/live-test/
 
+# Government-mode recordings (backend/scripts/government_feed_relay.py,
+# app/services/government_mode.py): an operator's own recorded footage from
+# the real government-provided feeds (see multi-object-tracking/
+# record_live_clips.py), one camera-<id>-<timestamp>-<duration>s.mp4 +
+# matching .json sidecar per clip. Real government video, never checked in.
+/recorded-streams/
+
 # IDE and OS
 .DS_Store
 .idea/
