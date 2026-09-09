@@ -1,3 +1,4 @@
+import { Suspense, lazy } from "react";
 import { Navigate, NavLink, Route, Routes } from "react-router-dom";
 
 import AlertsNavBadge from "./context/AlertsNavBadge.jsx";
@@ -11,14 +12,17 @@ import SentinelMark from "./components/SentinelMark.jsx";
 import StatusStrip from "./components/StatusStrip.jsx";
 import { ToastProvider, useToast } from "./components/Toast.jsx";
 import { useFormValidationTheme } from "./hooks/useFormValidationTheme.js";
-import AdminView from "./views/Admin/AdminView.jsx";
-import AlertsView from "./views/Alerts/AlertsView.jsx";
 import AuthView from "./views/Auth/AuthView.jsx";
-import InvestigateView from "./views/Investigate/InvestigateView.jsx";
-import JourneyView from "./views/Journey/JourneyView.jsx";
-import LiveView from "./views/Live/LiveView.jsx";
-import RegistryView from "./views/Registry/RegistryView.jsx";
-import WatchlistView from "./views/Watchlist/WatchlistView.jsx";
+
+// Route-level code splitting: Leaflet, hls.js and GSAP only download with
+// the view that uses them, so the login page is not paying for the map.
+const AdminView = lazy(() => import("./views/Admin/AdminView.jsx"));
+const AlertsView = lazy(() => import("./views/Alerts/AlertsView.jsx"));
+const InvestigateView = lazy(() => import("./views/Investigate/InvestigateView.jsx"));
+const JourneyView = lazy(() => import("./views/Journey/JourneyView.jsx"));
+const LiveView = lazy(() => import("./views/Live/LiveView.jsx"));
+const RegistryView = lazy(() => import("./views/Registry/RegistryView.jsx"));
+const WatchlistView = lazy(() => import("./views/Watchlist/WatchlistView.jsx"));
 
 function navClass({ isActive }) {
   return isActive ? "nav-btn active" : "nav-btn";
@@ -69,6 +73,7 @@ function AuthenticatedApp() {
             </header>
 
             <main>
+              <Suspense fallback={<LoadingScreen />}>
               <Routes>
                 <Route path="/" element={<Navigate to="/live" replace />} />
                 <Route path="/live" element={<LiveView />} />
@@ -81,6 +86,7 @@ function AuthenticatedApp() {
                 <Route path="/admin" element={canAdminister ? <AdminView /> : <Navigate to="/live" replace />} />
                 <Route path="*" element={<Navigate to="/live" replace />} />
               </Routes>
+              </Suspense>
             </main>
 
             <StatusStrip />

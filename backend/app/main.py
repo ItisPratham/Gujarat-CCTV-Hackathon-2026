@@ -149,7 +149,7 @@ async def protected_docs(_auth: AuthContext = Depends(get_current_auth)):
 
 
 _REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(__file__)))
-_REACT_DIST_DIR = os.path.join(_REPO_ROOT, "frontend-v2", "dist")
+_REACT_DIST_DIR = os.path.join(_REPO_ROOT, "frontend-v3", "dist")
 
 # Static assets are public so the login page can load; all data/media APIs
 # called by the React application enforce authentication. The old vanilla UI
