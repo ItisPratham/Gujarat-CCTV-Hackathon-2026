@@ -1,7 +1,7 @@
 """
 Live Person Tracking from HLS camera feeds
 ==========================================
-Runs the person tracker directly against a live camera from the corp8 ingest
+Runs the person tracker directly against a live camera from the sandbox ingest
 API. No download step: OpenCV/FFmpeg decodes the HLS stream in place.
 
 Usage:

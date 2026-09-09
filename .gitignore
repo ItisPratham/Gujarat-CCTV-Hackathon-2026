@@ -74,3 +74,6 @@ backend/evidence/
 .DS_Store
 .idea/
 .vscode/
+
+# Partial model-weight downloads
+*.part

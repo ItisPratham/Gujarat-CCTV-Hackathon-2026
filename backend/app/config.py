@@ -11,19 +11,27 @@ class Settings(BaseSettings):
 
     # Intentionally non-routable defaults. Supply authorised values through a
     # local .env or process environment; endpoint hosts do not belong in Git.
+    # For the 2026-09-01 Integrator's Guide sandbox (Sentinel Camera Grid):
+    #   sandbox_catalogue_url = "https://<sandbox-host>/cameras.json"
+    #   sandbox_browser_base_url = "https://<sandbox-host>"
     sandbox_catalogue_url: str = "https://provided-outside-git.invalid/api/ingest"
     sandbox_browser_base_url: str = "https://provided-outside-git.invalid"
     # 2026-09-01 integrator's guide update: the catalogue and HLS host now
-    # sit behind a single password-gated session (POST password to
-    # {sandbox_browser_base_url}/auth/login -> Set-Cookie), not the
-    # previous no-auth/bearer-header model -- see fetch_catalogue() in
-    # app/pipeline/catalogue.py. None (the default) means "no login step",
-    # so the legacy no-auth sandbox keeps working unchanged.
+    # Session password for gated catalogues. The 2026-09-01 Integrator's Guide
+    # sandbox (Sentinel Camera Grid) gates catalogue/HLS behind a login:
+    # the backend POSTs this password to {sandbox_browser_base_url}/auth/login
+    # for a session cookie (see fetch_catalogue() in app/pipeline/catalogue.py).
+    # None (the default) means "no login step", so legacy no-auth sandboxes
+    # continue to work unchanged.
     sandbox_access_password: str | None = None
-    # RTSP/WHEP are served directly off a public IP (unauthenticated,
-    # confirmed by direct probe), never through the CDN/browser host above.
-    # Also None-safe: only cameras from a sandbox that actually offers this
-    # get rtsp_url/webrtc_url populated.
+    # Direct media host for RTSP and WebRTC/WHEP endpoints. When set, the
+    # backend constructs media URLs from this host and the configured ports
+    # (see parse_gov_feed_catalogue in app/pipeline/catalogue.py):
+    #   RTSP: rtsp://{sandbox_stream_host}:{sandbox_rtsp_port}/stream/{camera_id}
+    #   WHEP: http://{sandbox_stream_host}:{sandbox_webrtc_port}/stream/{camera_id}/whep
+    # Media is served unauthenticated directly off this IP/host, never through
+    # the CDN/browser host above. None (the default) disables this path, so
+    # only catalogues that provide full URLs in the feed are used instead.
     sandbox_stream_host: str | None = None
     sandbox_rtsp_port: int = 8554
     sandbox_webrtc_port: int = 8889

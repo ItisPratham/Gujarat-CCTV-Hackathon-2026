@@ -10,7 +10,7 @@ phase's smoke testing:
 curl (this check, 2026-08-31, post-login) ->
   POST /api/sync -> HTTP 502
   {"detail":"Sandbox catalogue API unavailable: Server error '502 Bad
-  Gateway' for url 'https://live.corp8.cloud/api/ingest' ..."}
+  Gateway' for url 'https://<redacted-sandbox-host>/api/ingest' ..."}
 ```
 
 `backend/scripts/smoke_test.py`'s "catalogue sync (idempotent)" check has
