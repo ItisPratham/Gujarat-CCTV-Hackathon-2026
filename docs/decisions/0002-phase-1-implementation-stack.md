@@ -24,7 +24,7 @@ Use the following Phase 1 stack:
 - YOLO11 with ByteTrack and fast-alpr/ONNX Runtime for the current ANPR baseline; and
 - direct worker subprocesses supervised by the modular monolith for Phase 1, without Redis, Kafka, Kubernetes, or a local microservice split.
 
-The exact backend package lock is `backend/requirements.txt`. The exact frontend dependency graph is `frontend-v2/package-lock.json`. Native dependencies such as PostgreSQL/PostGIS, FFmpeg, GPU drivers, CUDA, and ONNX Runtime compatibility must be recorded on the demo machine.
+The exact backend package lock is `backend/requirements.txt`. The exact frontend dependency graph is `frontend-v3/package-lock.json`. Native dependencies such as PostgreSQL/PostGIS, FFmpeg, GPU drivers, CUDA, and ONNX Runtime compatibility must be recorded on the demo machine.
 
 The ML requirements currently use minimum-version ranges for several packages. They are accepted as the working baseline, not as a reproducible lock. Producing a tested ML lock or environment manifest remains a `TEAM-NFR-002` gap and is deliberately not claimed complete by this ADR.
 

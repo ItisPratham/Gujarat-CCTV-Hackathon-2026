@@ -5,7 +5,7 @@ Parent: [architecture.md](architecture.md)
 
 ## Overview
 
-`frontend-v3` is a full visual reskin of the Sentinel operator console (`frontend-v2`), applying a cinematic dark theme inspired by the Razorpay Buildathon aesthetic. It shares the same React component structure, routing, and API contracts as v2 — only the design language, typography, and interaction layer differ.
+`frontend-v3` is a full visual reskin of the Sentinel operator console (formerly `frontend-v2`, removed 2026-09-09), applying a cinematic dark theme inspired by the Razorpay Buildathon aesthetic. It shares the same React component structure, routing, and API contracts as v2 — only the design language, typography, and interaction layer differ.
 
 ## Motivation
 
@@ -47,7 +47,7 @@ Sharp border-radius throughout (3-4px), contrasting with rounded/pill shapes. Ma
 
 ### Film Grain Overlay
 
-SVG fractal noise texture on `body::after` at 3.5% opacity with a `grainJitter` keyframe animation (0.7s, stepped). Creates an analog/cinematic depth without interfering with readability.
+SVG fractal noise texture on `body::after` at 3.5% opacity. It is static: the original stepped jitter animation forced a full-viewport repaint over every video tile on each step, which is the wrong trade for a console that stays open all shift.
 
 ## Animation System
 
@@ -66,7 +66,7 @@ Used in:
 
 | Element | Hover | Press |
 |---------|-------|-------|
-| Camera tiles | `scale(1.02)` + gold glow | `scale(0.98)` |
+| Camera tiles | gold border/glow only (no scale: tiles in a dense grid would overlap and the video re-rasterises) | — |
 | Result cards | `translateY(-2px) scale(1.01)` + gold glow | — |
 | Primary buttons | `translateY(-1px)` + gold glow | `scale(0.97)` |
 | Secondary buttons | gold border glow | `scale(0.97)` |
@@ -74,7 +74,7 @@ Used in:
 
 ### Glow Effects
 
-Gold accent glow (`box-shadow: 0 0 20px hsl(35 70% 60% / 0.2)`) applied on hover to interactive elements. Pulsing glow animations on status indicators (alert badges, running dots, nav count badges).
+Gold accent glow (`box-shadow: 0 0 20px hsl(35 70% 60% / 0.2)`) applied on hover to interactive elements. Exactly one element pulses: the nav alert-count badge, because it means "alerts you have not looked at". Critical badges and running-worker dots are static so a full table of them does not shimmer.
 
 ### Entrance Animations
 
@@ -82,17 +82,11 @@ Modals, toasts, focused players, and the logs panel all use CSS `@keyframes` ent
 
 ### Loading Screen
 
-`LoadingScreen.jsx` replaces the plain "Loading Sentinel..." text with a gold pulsing orb and rotating contextual messages:
-- "Warming up the surveillance grid..."
-- "Syncing with regional cameras..."
-- "Establishing encrypted channels..."
-- "Loading operator workspace..."
-- "Calibrating detection models..."
-- "Almost there, commander..."
+`LoadingScreen.jsx` shows a gold pulsing orb and one plain sentence ("Loading operator console…"). Rotating flavour copy was removed: it read as a game splash rather than a police console.
 
 ### Accessibility
 
-All animations and transitions respect `prefers-reduced-motion: reduce` via a global media query that sets durations to near-zero and removes hover transforms.
+All animations and transitions respect `prefers-reduced-motion: reduce` via a global media query that sets durations to near-zero and removes hover transforms. Buttons, links and other keyboard-focusable controls show the same gold `:focus-visible` ring as form fields.
 
 ## Directory Structure
 
@@ -109,7 +103,7 @@ frontend-v3/
     components/
       LoadingScreen.jsx # cinematic loading with rotating messages
       SentinelMark.jsx  # SVG mark using CSS custom properties
-    views/              # same structure as frontend-v2
+    views/              # one folder per console area
 ```
 
 ## Dependencies (additions over v2)
