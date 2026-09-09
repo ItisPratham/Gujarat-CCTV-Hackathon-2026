@@ -57,7 +57,10 @@ export async function api(path, opts = {}) {
     let detail = resp.statusText;
     try {
       const body = await resp.json();
-      detail = JSON.stringify(body.detail ?? body);
+      const d = body.detail ?? body;
+      // FastAPI's `detail` is usually a sentence; show it as one. Structured
+      // details (validation errors) are still stringified so nothing is lost.
+      detail = typeof d === "string" ? d : JSON.stringify(d);
     } catch {
       // response wasn't JSON; keep statusText
     }
@@ -65,7 +68,11 @@ export async function api(path, opts = {}) {
     if (resp.status === 401 && path !== "/auth/login") {
       window.dispatchEvent(new CustomEvent("sentinel:unauthorised"));
     }
-    throw new Error(`${resp.status}: ${detail}`);
+    // Views render err.message to the operator, so it carries the sentence
+    // and not the status code; code that needs the code reads err.status.
+    const err = new Error(detail || `Request failed (${resp.status})`);
+    err.status = resp.status;
+    throw err;
   }
   recordFeLog({ method, path, status: resp.status, ms });
   const ct = resp.headers.get("content-type") || "";

@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 
 import { api } from "../api.js";
 
@@ -14,6 +14,11 @@ const SESSION_REFRESH_MS = 60000;
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(null);
   const [loading, setLoading] = useState(true);
+  // True only when a signed-in session was rejected, so the sign-in form
+  // can say why it reappeared. A first visit's 401 is not a session ending.
+  const [sessionEnded, setSessionEnded] = useState(false);
+  const hadUser = useRef(false);
+  hadUser.current = user != null;
 
   const refresh = useCallback(async () => {
     try {
@@ -27,7 +32,10 @@ export function AuthProvider({ children }) {
 
   useEffect(() => {
     refresh();
-    const unauthorised = () => setUser(null);
+    const unauthorised = () => {
+      if (hadUser.current) setSessionEnded(true);
+      setUser(null);
+    };
     window.addEventListener("sentinel:unauthorised", unauthorised);
     return () => window.removeEventListener("sentinel:unauthorised", unauthorised);
   }, [refresh]);
@@ -59,6 +67,7 @@ export function AuthProvider({ children }) {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ email, password }),
     });
+    setSessionEnded(false);
     setUser(signedIn);
     return signedIn;
   }, []);
@@ -71,7 +80,10 @@ export function AuthProvider({ children }) {
     }
   }, []);
 
-  const value = useMemo(() => ({ user, loading, login, logout, refresh }), [user, loading, login, logout, refresh]);
+  const value = useMemo(
+    () => ({ user, loading, sessionEnded, login, logout, refresh }),
+    [user, loading, sessionEnded, login, logout, refresh],
+  );
   return <AuthCtx.Provider value={value}>{children}</AuthCtx.Provider>;
 }
 

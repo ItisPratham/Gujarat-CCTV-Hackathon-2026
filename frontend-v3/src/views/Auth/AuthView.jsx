@@ -11,7 +11,7 @@ import { usePageTitle } from "../../hooks/usePageTitle.js";
 const PASSWORD_MIN_LENGTH = 10;
 
 export default function AuthView() {
-  const { login } = useAuth();
+  const { login, sessionEnded } = useAuth();
   const [mode, setMode] = useState("login");
   usePageTitle(mode === "login" ? "Sign in" : "Request access");
   const [departments, setDepartments] = useState([]);
@@ -73,6 +73,9 @@ export default function AuthView() {
           </span>
         </div>
         <h1>{mode === "login" ? "Sign in" : "Request access"}</h1>
+        {sessionEnded && mode === "login" && (
+          <div className="auth-message" role="status">Your session ended. Sign in again to continue.</div>
+        )}
         <p className="hint">
           {mode === "login"
             ? "Every camera, stream, alert and administrative route requires an approved account."
