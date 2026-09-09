@@ -1,11 +1,12 @@
 import { Suspense, lazy } from "react";
-import { Navigate, NavLink, Route, Routes } from "react-router-dom";
+import { Navigate, NavLink, Route, Routes, useLocation } from "react-router-dom";
 
 import AlertsNavBadge from "./context/AlertsNavBadge.jsx";
 import { AlertsProvider } from "./context/AlertsContext.jsx";
 import { AuthProvider, isDepartmentAdmin, isSuperAdmin, useAuth } from "./context/AuthContext.jsx";
 import { CamerasProvider } from "./context/CamerasContext.jsx";
 import { DepartmentsProvider } from "./context/DepartmentsContext.jsx";
+import ErrorBoundary from "./components/ErrorBoundary.jsx";
 import LoadingScreen from "./components/LoadingScreen.jsx";
 import LogsPanel from "./components/LogsPanel.jsx";
 import SentinelMark from "./components/SentinelMark.jsx";
@@ -30,6 +31,7 @@ function navClass({ isActive }) {
 
 function AuthenticatedApp() {
   const { user, loading, logout } = useAuth();
+  const location = useLocation();
   // Registered here rather than per-form: it listens in the capture phase at
   // the document, so it covers the sign-in form and every modal at once.
   useFormValidationTheme(useToast());
@@ -73,6 +75,7 @@ function AuthenticatedApp() {
             </header>
 
             <main>
+              <ErrorBoundary resetKey={location.pathname}>
               <Suspense fallback={<LoadingScreen />}>
               <Routes>
                 <Route path="/" element={<Navigate to="/live" replace />} />
@@ -87,6 +90,7 @@ function AuthenticatedApp() {
                 <Route path="*" element={<Navigate to="/live" replace />} />
               </Routes>
               </Suspense>
+              </ErrorBoundary>
             </main>
 
             <StatusStrip />

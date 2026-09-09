@@ -609,6 +609,9 @@ tr.row-flash td {
   tr.row-flash td { animation: none; }
 }
 
+/* A view that threw (ErrorBoundary): plain, recoverable, no drama. */
+.view-error { max-width: 36rem; padding: var(--sp-8) var(--sp-6); display: grid; gap: var(--sp-3); justify-items: start; }
+
 /* Journey view */
 .journey-layout { display: flex; gap: 16px; align-items: flex-start; }
 .journey-layout .timeline { flex: 1; max-width: 520px; }
