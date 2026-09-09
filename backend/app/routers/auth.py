@@ -1,6 +1,8 @@
 import hashlib
 import json
 import os
+import time
+from collections import defaultdict, deque
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Literal
@@ -45,6 +47,30 @@ from app.models.auth import (
 from app.security import hash_password, normalise_email, token_digest, verify_password
 
 router = APIRouter()
+
+# Login brute-force guard: after LOGIN_MAX_FAILURES failed attempts for one
+# (client IP, email) pair inside LOGIN_WINDOW_SECONDS, further attempts get
+# 429 until the window slides. Keyed per email so one attacker cannot lock
+# out every account, and per IP so a shared office NAT is not punished for
+# one user's typos.
+# ponytail: in-memory, per-process; move the counter to the database or
+# Redis if the API ever runs as more than one worker process.
+LOGIN_MAX_FAILURES = 10
+LOGIN_WINDOW_SECONDS = 15 * 60
+_login_failures: dict[str, deque[float]] = defaultdict(deque)
+
+
+def _login_key(request: Request, email: str) -> str:
+    host = request.client.host if request.client else "unknown"
+    return f"{host}|{email}"
+
+
+def _login_locked(key: str) -> bool:
+    attempts = _login_failures[key]
+    cutoff = time.monotonic() - LOGIN_WINDOW_SECONDS
+    while attempts and attempts[0] < cutoff:
+        attempts.popleft()
+    return len(attempts) >= LOGIN_MAX_FAILURES
 
 
 def _audit_archive_line(event: AuditEvent) -> str:
@@ -162,10 +188,28 @@ def _user_out(user: User, grants: list[UserDepartmentAccess]) -> UserOut:
 
 
 @router.post("/auth/login", response_model=AuthMe)
-async def login(payload: LoginRequest, response: Response, session: AsyncSession = Depends(get_session)):
+async def login(
+    payload: LoginRequest, request: Request, response: Response, session: AsyncSession = Depends(get_session)
+):
     email = normalise_email(payload.email)
+    lock_key = _login_key(request, email)
+    if _login_locked(lock_key):
+        add_audit_event(
+            session,
+            actor_email=email,
+            action="auth.login",
+            target_type="session",
+            result="failure",
+            details={"reason": "rate_limited"},
+        )
+        await session.commit()
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Too many failed sign-in attempts; try again later",
+        )
     user = (await session.execute(select(User).where(User.email == email))).scalar_one_or_none()
     if user is None or not verify_password(payload.password, user.password_hash):
+        _login_failures[lock_key].append(time.monotonic())
         add_audit_event(
             session,
             actor_email=email,
@@ -188,6 +232,7 @@ async def login(payload: LoginRequest, response: Response, session: AsyncSession
         await session.commit()
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Account is disabled")
 
+    _login_failures.pop(lock_key, None)
     raw_token, _expires_at = await create_user_session(session, user)
     add_audit_event(session, actor=user, action="auth.login", target_type="session", result="success")
     await session.commit()
