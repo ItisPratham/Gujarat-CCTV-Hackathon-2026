@@ -28,6 +28,7 @@ import argparse
 import re
 import secrets
 import shutil
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -310,7 +311,8 @@ def test_track_thumbnail(ctx: Ctx, run_id: int):
     ref = with_thumb[0]["track_ref"]
     resp = ctx.operator.get(f"/api/investigate/runs/{run_id}/tracks/{ref}/thumb")
     ok = resp.status_code == 200 and resp.content[:2] == b"\xff\xd8"
-    return ok, f"HTTP {resp.status_code}, {len(resp.content)} bytes, JPEG magic={resp.content[:2] == b'\xff\xd8'}"
+    is_jpeg = resp.content[:2] == b"\xff\xd8"
+    return ok, f"HTTP {resp.status_code}, {len(resp.content)} bytes, JPEG magic={is_jpeg}"
 
 
 # --------------------------------------------------------------------------
@@ -442,6 +444,31 @@ def test_search_audit(ctx: Ctx):
         return False, "no investigation.searched audit row found"
     actor_email, details = rows[0]
     return bool(actor_email), f"actor={actor_email}, details={details}"
+
+
+@check("person search: requires auth, returns a ranked list, audited as kind=person")
+def test_person_search(ctx: Ctx, tmp_dir: Path):
+    """Coverage for the endpoint itself (auth, worker hand-off, audit), not
+    for ranking quality -- there is no accuracy claim to test here yet."""
+    query = tmp_dir / "person-query.jpg"
+    subprocess.run(
+        ["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "color=c=gray:s=96x192", "-frames:v", "1", str(query)],
+        check=True,
+    )
+    files = {"file": ("query.jpg", query.read_bytes(), "image/jpeg")}
+    unauth = httpx.post(f"{ctx.base_url}/api/investigate/search/person", files=files)
+    if unauth.status_code != 401:
+        return False, f"unauthenticated -> HTTP {unauth.status_code}"
+    resp = ctx.operator.post("/api/investigate/search/person", files=files, timeout=120.0)
+    if resp.status_code == 503:
+        return None, "person-embedding worker environment not available"
+    hits = require(resp, 200, "person search")
+    row = ctx.sql(
+        "SELECT details FROM audit_events WHERE action = 'investigation.searched' ORDER BY id DESC LIMIT 1",
+    )
+    audited = bool(row) and row[0][0].get("kind") == "person"
+    ranked = all(hits[i]["similarity"] >= hits[i + 1]["similarity"] for i in range(len(hits) - 1))
+    return audited and ranked, f"hits={len(hits)}, ranked={ranked}, audited={audited}"
 
 
 # --------------------------------------------------------------------------
@@ -578,6 +605,7 @@ def main() -> int:
             print("\nPlate search")
             test_plate_search(ctx, synthetic_run_id)
             test_search_audit(ctx)
+            test_person_search(ctx, tmp_dir)
 
             print("\nSubjects and linking")
             test_subject_link(ctx, synthetic_run_id)
