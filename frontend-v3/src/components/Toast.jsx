@@ -21,7 +21,7 @@ export function ToastProvider({ children }) {
   return (
     <ToastCtx.Provider value={showToast}>
       {children}
-      <div className={show ? "toast show" : "toast"}>{message}</div>
+      <div className={show ? "toast show" : "toast"} role="status" aria-live="polite">{message}</div>
     </ToastCtx.Provider>
   );
 }

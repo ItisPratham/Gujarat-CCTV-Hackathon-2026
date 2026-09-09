@@ -8,10 +8,18 @@ const AlertsCtx = createContext(null);
 
 const POLL_MS = 4000;
 
+// One AudioContext for the life of the page. Creating a fresh one per
+// alert leaked contexts; Chrome caps them at six, after which every
+// constructor throws and the beep silently stopped for the rest of the
+// shift.
+let audioCtx = null;
+
 function beep() {
   try {
     const AudioCtx = window.AudioContext || window.webkitAudioContext;
-    const ctx = new AudioCtx();
+    audioCtx ??= new AudioCtx();
+    const ctx = audioCtx;
+    if (ctx.state === "suspended") ctx.resume();
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
     osc.frequency.value = 880;
@@ -64,10 +72,11 @@ export function AlertsProvider({ children }) {
       // A watchlist alert names its plate; a suspicious-activity alert has
       // none, so fall back to its label ("Potentially dangerous person").
       const subject = first.plate ?? first.label ?? "alert";
+      const where = first.camera_name ?? first.camera_id;
       showToast(
         newIds.length === 1
-          ? `Alert: ${subject} on camera ${first.camera_id}`
-          : `${newIds.length} new alerts, most recent: ${subject} on camera ${first.camera_id}`
+          ? `Alert: ${subject} at ${where}`
+          : `${newIds.length} new alerts, most recent: ${subject} at ${where}`
       );
       beep();
     }
