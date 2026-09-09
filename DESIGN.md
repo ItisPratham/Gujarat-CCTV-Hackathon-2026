@@ -1,3 +1,5 @@
+> **Note (2026-09-09):** the served console is now `frontend-v3/`, a visual reskin of the `frontend-v2/` console this document describes. Layout, components and API contracts are unchanged; the palette, type and motion differences are in [docs/frontend-v3-design.md](docs/frontend-v3-design.md).
+
 # Sentinel — Operator Console Design Direction
 
 Status: **Implemented and merged to `main`. Not yet checkpoint evidence.**

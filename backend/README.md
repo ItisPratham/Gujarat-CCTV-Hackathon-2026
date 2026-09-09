@@ -2,7 +2,7 @@
 
 FastAPI + PostgreSQL/PostGIS implementation of the camera registry and onboarding pipeline described in [../docs/model1-build-spec.md](../docs/model1-build-spec.md).
 
-The active operator console is `frontend-v2/`. FastAPI serves its production build at `/` when `frontend-v2/dist/` exists. The old vanilla UI remains in the repository as historical migration context but is not served because it has no authentication flow.
+The active operator console is `frontend-v3/`. FastAPI serves its production build at `/` when `frontend-v3/dist/` exists. The old vanilla UI remains in the repository as historical migration context but is not served because it has no authentication flow.
 
 ## Prerequisites
 
@@ -51,13 +51,13 @@ real identifiers are included. See [fixtures/README.md](fixtures/README.md).
 
 ```bash
 # from the repository root
-cd frontend-v2
+cd frontend-v3
 npm ci
 npm run lint
 npm run build
 ```
 
-Return to the repository root before starting the backend. A successful build creates `frontend-v2/dist/`, which FastAPI serves at `/`. For frontend development with hot reload, follow [../frontend-v2/README.md](../frontend-v2/README.md) instead.
+Return to the repository root before starting the backend. A successful build creates `frontend-v3/dist/`, which FastAPI serves at `/`. For frontend development with hot reload, follow [../frontend-v3/README.md](../frontend-v3/README.md) instead.
 
 ## Run
 

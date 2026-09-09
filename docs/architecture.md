@@ -175,7 +175,7 @@ Accepted stack; exact package sources are recorded in ADR 0002:
 - OpenCV and FFmpeg/ffprobe for capture and probing;
 - YOLO11, ByteTrack, fast-alpr, and ONNX Runtime for the current ANPR baseline;
 - PostgreSQL/PostGIS;
-- React/Vite with React Leaflet (two frontend variants: `frontend-v2` for the baseline, `frontend-v3` for the Buildathon-reskinned operator console with GSAP animations); and
+- React/Vite with React Leaflet (two frontend variants: `frontend-v3` for the baseline, `frontend-v3` for the Buildathon-reskinned operator console with GSAP animations); and
 - process-local worker supervision for the current bounded demo.
 
 Redis/Kafka, Kubernetes, Docker Compose, and S3-compatible evidence storage are not implemented Phase 1 dependencies. They remain possible scale/deployment choices only after measurements and retention requirements justify them.
