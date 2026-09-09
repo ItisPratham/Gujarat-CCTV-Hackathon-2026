@@ -75,7 +75,7 @@ function LocationSearch({ onSelect }) {
         const hits = await api(`/geocode/search?q=${encodeURIComponent(query)}`);
         setResults(hits);
         setOpen(true);
-      } catch (_) {
+      } catch {
         setResults([]);
       } finally {
         setLoading(false);

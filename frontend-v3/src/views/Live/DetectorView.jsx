@@ -42,9 +42,10 @@ export default function DetectorView({ cameraId, mode, restartKey = 0 }) {
 
   usePolling(async () => {
     try {
-      setTelemetry(await api(`/analytics/telemetry/${cameraId}?mode=${mode}`));
+      // Stamp the fetch time here so render stays pure (no Date.now() in JSX).
+      setTelemetry({ ...(await api(`/analytics/telemetry/${cameraId}?mode=${mode}`)), fetched_at: Date.now() / 1000 });
       setMissing(false);
-    } catch (_) {
+    } catch {
       // 404 simply means no worker has published for this camera yet
       setMissing(true);
     }
@@ -55,7 +56,7 @@ export default function DetectorView({ cameraId, mode, restartKey = 0 }) {
   }
 
   const lastSeen = telemetry.last_detection_at
-    ? `${Math.round(Date.now() / 1000 - telemetry.last_detection_at)}s ago`
+    ? `${Math.round(telemetry.fetched_at - telemetry.last_detection_at)}s ago`
     : "nothing yet";
 
   return (

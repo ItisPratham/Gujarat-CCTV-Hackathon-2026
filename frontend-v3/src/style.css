@@ -110,13 +110,9 @@ body::after {
   opacity: 0.035;
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='300' height='300'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='4' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='1'/%3E%3C/svg%3E");
   background-repeat: repeat;
-  animation: grainJitter 0.7s steps(1) infinite;
-}
-@keyframes grainJitter {
-  0%, 100% { transform: translate(0, 0); }
-  25% { transform: translate(-2px, 1px); }
-  50% { transform: translate(1px, -1px); }
-  75% { transform: translate(-1px, 2px); }
+  /* Static on purpose: an animated full-viewport layer forces a repaint over
+     every video tile on each step, and an operator watching a grid for hours
+     does not need the screen to shimmer. */
 }
 
 /* One hierarchy for every heading in the app. Individual components used
@@ -363,6 +359,17 @@ textarea:focus-visible {
 }
 
 ::placeholder { color: var(--haze-400); opacity: 1; }
+
+/* Buttons, links, tiles and anything else focusable by keyboard get the
+   same gold ring as fields; without this, tabbing through the rail and
+   the camera grid is invisible on the dark ground. */
+button:focus-visible,
+a:focus-visible,
+summary:focus-visible,
+[tabindex]:focus-visible {
+  outline: 2px solid var(--entity);
+  outline-offset: 2px;
+}
 
 /* File inputs are excluded from the rule above (their internals are drawn
    by the OS and don't take padding sanely), but two are genuinely visible
@@ -962,14 +969,7 @@ nav .nav-btn.active {
 
 /* --- Scale feedback on interactive cards ------------------------------- */
 .camera-tile {
-  transition: border-color 0.18s, box-shadow 0.25s, transform 0.22s cubic-bezier(0.3, 0, 0.2, 1);
-}
-.camera-tile:hover {
-  transform: scale(1.02);
-}
-.camera-tile:active {
-  transform: scale(0.98);
-  transition-duration: 0.08s;
+  transition: border-color 0.18s, box-shadow 0.25s;
 }
 
 .result-card {
@@ -979,14 +979,9 @@ nav .nav-btn.active {
   transform: translateY(-2px) scale(1.01);
 }
 
-/* --- Badge glow pulse for critical alerts ------------------------------ */
-.badge-bad {
-  animation: badgePulse 2.5s ease-in-out infinite;
-}
-@keyframes badgePulse {
-  0%, 100% { box-shadow: none; }
-  50% { box-shadow: 0 0 8px hsl(4 80% 58% / 0.4); }
-}
+/* Critical badges and running dots are static. A table of twenty critical
+   rows all pulsing is noise, not urgency; the nav count badge below is the
+   one moving element, because it means "alerts you have not looked at". */
 
 /* --- Nav count badge pulse --------------------------------------------- */
 .nav-count-badge {
@@ -997,13 +992,8 @@ nav .nav-btn.active {
   50% { box-shadow: 0 0 10px hsl(4 80% 58% / 0.5); }
 }
 
-/* --- Status dot glow --------------------------------------------------- */
 .status-dot-running {
-  animation: dotGlow 2s ease-in-out infinite;
-}
-@keyframes dotGlow {
-  0%, 100% { box-shadow: 0 0 0 2px var(--nominal-soft); }
-  50% { box-shadow: 0 0 0 3px var(--nominal-soft), 0 0 8px var(--nominal); }
+  box-shadow: 0 0 0 2px var(--nominal-soft);
 }
 
 /* --- Table row hover lift ---------------------------------------------- */
@@ -1143,6 +1133,6 @@ dialog.modal::backdrop {
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
   }
-  .camera-tile:hover, .result-card:hover, .department-card:hover { transform: none; }
+  .result-card:hover, .department-card:hover { transform: none; }
   .primary:hover { transform: none; }
 }
