@@ -5,9 +5,11 @@ from contextlib import asynccontextmanager
 
 from fastapi import Depends, FastAPI
 from fastapi.openapi.docs import get_swagger_ui_html
-from fastapi.responses import JSONResponse
+from fastapi.exception_handlers import http_exception_handler
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app import log_stream
 from app.audit_middleware import append_access_audit
@@ -155,3 +157,18 @@ _REACT_DIST_DIR = os.path.join(_REPO_ROOT, "frontend-v3", "dist")
 # called by the React application enforce authentication.
 if os.path.isdir(_REACT_DIST_DIR):
     app.mount("/", StaticFiles(directory=_REACT_DIST_DIR, html=True), name="frontend")
+
+_INDEX_HTML = os.path.join(_REACT_DIST_DIR, "index.html")
+
+
+@app.exception_handler(StarletteHTTPException)
+async def spa_fallback(request, exc):
+    # The console is a single-page app with client-side routes. A refreshed
+    # /alerts or a shared /journey/<plate> link reaches the server as an
+    # unknown path; serve index.html and let the router take over. API and
+    # media paths keep their real 404s.
+    path = request.url.path
+    looks_like_route = not path.startswith("/api") and "." not in path.rsplit("/", 1)[-1]
+    if exc.status_code == 404 and looks_like_route and os.path.isfile(_INDEX_HTML):
+        return FileResponse(_INDEX_HTML)
+    return await http_exception_handler(request, exc)

@@ -71,6 +71,10 @@ def main() -> int:
     try:
         require(public.get("/api/cameras"), 401, "protected camera list")
         require(public.get("/openapi.json"), 401, "protected OpenAPI")
+        if (Path(__file__).resolve().parents[2] / "frontend-v3" / "dist" / "index.html").is_file():
+            deep_link = public.get("/journey/SMOKETESTPLATE")
+            assert deep_link.status_code == 200 and "<div id=\"root\">" in deep_link.text, "SPA deep link should serve index.html"
+        require(public.get("/api/definitely-not-a-route"), 404, "API 404 is not swallowed by the SPA fallback")
         lockout_email = f"rbac-lockout-{suffix}@sentinel.test"
         for _ in range(10):
             require(public.post("/api/auth/login", json={"email": lockout_email, "password": "wrong"}), 401, "failed login")
