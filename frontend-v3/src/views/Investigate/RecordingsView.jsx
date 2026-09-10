@@ -89,7 +89,7 @@ export default function RecordingsView() {
             );
           })}
           {rows.length === 0 && (
-            <tr><td colSpan={6} className="hint">No recordings uploaded yet.</td></tr>
+            <tr><td colSpan={6} className="hint">No recordings yet. Upload one to search it by plate or by photo.</td></tr>
           )}
         </tbody>
       </table>

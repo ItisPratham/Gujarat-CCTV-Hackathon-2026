@@ -261,7 +261,8 @@ nav .nav-btn:hover:not(.active) { background: var(--ink-700); }
    instead of sitting at a different x-position after each label's text. */
 .app-rail .nav-count-badge { margin-left: auto; }
 
-main { grid-area: main; padding: 20px; min-width: 0; }
+/* Wide tables scroll inside the work area; the page itself never scrolls sideways. */
+main { grid-area: main; padding: 20px; min-width: 0; overflow-x: auto; }
 
 /* Status strip: what's true regardless of view (DESIGN.md §6.1), so every
    screenshot and every frame of the demo recording is self-documenting. */
@@ -500,6 +501,9 @@ tr:hover td { background: hsl(35 70% 60% / 0.04); }
    the tile pane only, never markers/popups/controls, which sit in their own
    layers above it. */
 .dark-tiles { filter: invert(100%) hue-rotate(200deg) brightness(88%) contrast(85%) saturate(65%); }
+/* Leaflet paints #ddd behind tiles that have not arrived yet; on the journey
+   map that read as a bright window until every tile loaded. */
+.leaflet-container { background: var(--ink-800); }
 
 /* Leaflet's own chrome (leaflet.css) ships light by default -- popups,
    zoom control, attribution bar -- which would sit as bright cutouts on the

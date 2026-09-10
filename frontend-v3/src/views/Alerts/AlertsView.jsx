@@ -123,7 +123,7 @@ function AlertsTable({ status }) {
                 <td>{subjectCell(a)}</td>
                 <td>{a.camera_name}</td>
                 <td>{a.location_text}</td>
-                <td>{a.reason_code ?? "—"}</td>
+                <td>{a.reason_code?.replaceAll("_", " ") ?? "—"}</td>
                 <td>{severityBadge(a.severity)}</td>
                 <td>{a.match_confidence != null ? a.match_confidence.toFixed(2) : "—"}</td>
                 <td>{statusBadge(a.status)}</td>

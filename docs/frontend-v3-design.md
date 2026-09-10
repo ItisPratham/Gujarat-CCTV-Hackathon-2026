@@ -130,3 +130,23 @@ Or via `.claude/launch.json`:
   "port": 5175
 }
 ```
+
+## Browser review, 2026-09-10
+
+Walked every view against a throwaway backend seeded with the synthetic fixture (five cameras, two watchlist entries, six synthetic sightings), at 1440 px and 1024 px, checked against `DESIGN.md` §6-§11.
+
+Fixed in the same pass:
+
+- Refreshing any client route (`/alerts`, `/journey/<plate>`) in the served build returned the API's JSON 404. The backend now serves `index.html` for unknown non-`/api` paths.
+- The journey map showed Leaflet's light `#ddd` behind tiles that had not loaded; the map container is now `--ink-800`.
+- At 1024 px the registry table pushed the whole page sideways; the work area scrolls instead, the page never does.
+- Alert and watchlist reasons rendered as raw codes (`synthetic_training_match`); underscores become spaces.
+- Two empty states now say what to do next (Investigate recordings, Watchlist).
+
+Recorded, not changed:
+
+- GSAP entrance animations and modal/toast slide-ins contradict `DESIGN.md` §9 ("no entrance animations"). They are this reskin's deliberate choice and respect reduced motion; whether to keep them is a team call.
+- The gap-analysis report renders as a white printable page inside the dark console. It is the same HTML that becomes the PDF, so the contrast is by design, but it is the one bright surface in the console.
+- Alerts show the normalised plate (`SYNTHTEST0001`) while the watchlist shows the raw value (`SYNTH-TEST-0001`). The alert API does not return the raw value, so the console cannot align them without a backend change.
+- Live tiles for cameras with no stream endpoint still carry a `source live` badge; that reflects catalogue metadata, not playback, as documented above, but an operator may read it as a contradiction.
+

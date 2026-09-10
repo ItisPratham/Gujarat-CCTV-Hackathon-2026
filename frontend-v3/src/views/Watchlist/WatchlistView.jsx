@@ -81,7 +81,7 @@ export default function WatchlistView() {
       </div>
 
       {entries.length === 0 ? (
-        <p className="hint">No watchlist entries yet.</p>
+        <p className="hint">No watchlist entries yet. Add an entry or import a CSV to start matching plates.</p>
       ) : (
         <table ref={tableRef}>
           <thead>
@@ -101,7 +101,7 @@ export default function WatchlistView() {
                 <td>
                   <Link to={`/journey/${entry.normalised_value}`}>{entry.raw_value}</Link>
                 </td>
-                <td>{entry.reason_code ?? "—"}</td>
+                <td>{entry.reason_code?.replaceAll("_", " ") ?? "—"}</td>
                 <td>{severityBadge(entry.severity)}</td>
                 <td>{entry.source ?? "—"}</td>
                 <td>
