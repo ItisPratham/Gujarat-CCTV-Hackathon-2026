@@ -1,7 +1,7 @@
 """
 Headless ANPR observation worker
 =================================
-Runs vehicle detection+tracking (car_tracking.py) and plate reading (plates.py)
+Runs vehicle detection+tracking and plate reading (plates.py)
 against one live camera, with no display, and POSTs a sighting to the registry
 backend the first time a track's plate becomes CONFIRMED (plates.PlateReader's
 multi-frame, per-character vote over reads that are valid as read -- see

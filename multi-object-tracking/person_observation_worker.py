@@ -1,7 +1,7 @@
 """
 Headless person-counting observation worker
 =============================================
-Runs person detection+tracking (person_tracking.py's PERSON_CLASS_ID) against
+Runs person detection+tracking (tracking_common.PERSON_CLASS_ID) against
 one live camera, with no display, and POSTs a periodic aggregate to the
 registry backend: how many distinct people were tracked in the window, and
 the peak number seen in a single frame.
@@ -30,7 +30,7 @@ from ultralytics import YOLO
 
 import camera_feeds as feeds
 import tracking_common as tc
-from person_tracking import PERSON_CLASS_ID
+from tracking_common import PERSON_CLASS_ID
 from worker_telemetry import TelemetryWriter
 
 
@@ -136,7 +136,7 @@ def main():
     print(f"[PersonWorker] Connected over {reader.transport}: {reader.width}x{reader.height} @ {reader.fps:.1f} fps")
 
     # Person detection is a single class, so every box is a "person"; colour
-    # comes from person_tracking's per-track palette instead of a class map.
+    # comes from the single class_colors entry below instead of a class map.
     telemetry = TelemetryWriter(
         args.camera_id, "person", args.telemetry_dir,
         class_names={PERSON_CLASS_ID: "person"},

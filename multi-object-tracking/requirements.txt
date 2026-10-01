@@ -20,7 +20,7 @@ ultralytics>=8.4.63
 opencv-python>=4.8.0
 numpy>=1.24.0
 
-# --- number plate recognition (optional, for --plates) -------------------
+# --- number plate recognition ---------------------------------------------
 # fast-alpr pulls in opencv-python-headless, which SHADOWS opencv-python and
 # silently breaks cv2.imshow. After installing, restore the GUI build:
 #   pip install fast-alpr

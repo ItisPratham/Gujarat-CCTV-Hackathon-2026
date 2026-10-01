@@ -8,15 +8,11 @@ file can produce tens of thousands of box samples; POSTing that as one
 document would block the backend's single-process event loop for seconds
 while pydantic constructs it).
 
-Deliberately does NOT use `tracking_common.FrameReader` or
-`camera_feeds.LiveFrameReader`. Ultralytics' own `model.track(source=path,
-stream=True)` already handles local-file decoding (including `vid_stride`
-via `cap.grab()`, cheaper than decode-then-discard) and yields one already-
-tracked `Results` per frame in order -- there is nothing left for a custom
-reader to do here, and it sidesteps two latent bugs in `FrameReader`
-(no try/except around the decode thread, and "break on first read failure")
-that would otherwise need fixing for this to be reliable on real CCTV
-exports with occasional bad frames.
+Deliberately does NOT use `camera_feeds.LiveFrameReader`. Ultralytics' own
+`model.track(source=path, stream=True)` already handles local-file decoding
+(including `vid_stride` via `cap.grab()`, cheaper than decode-then-discard)
+and yields one already-tracked `Results` per frame in order -- there is
+nothing left for a custom reader to do here.
 
 Stride and tracker-buffer correctness
 --------------------------------------
@@ -55,8 +51,7 @@ from ultralytics import YOLO
 import person_embedding
 import plates as plates_mod
 import tracking_common as tc
-from car_tracking import VEHICLE_CLASSES, use_model_classes
-from person_tracking import PERSON_CLASS_ID
+from tracking_common import PERSON_CLASS_ID, VEHICLE_CLASSES, use_model_classes
 
 _LOG_DIR = Path(__file__).resolve().parent / "worker_logs"
 

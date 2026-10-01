@@ -4,7 +4,7 @@ Live camera feed discovery and streaming
 Talks to the configured ingest API, resolves HLS URLs, and provides a frame reader
 built for live sources rather than files.
 
-The important difference from the file reader in tracking_common: a live stream
+The important difference from reading a file: a live stream
 cannot be slowed down. If inference is slower than the stream, buffering frames
 just accumulates latency until the display is minutes behind reality. This
 reader drops stale frames instead, so what you see is always current.
@@ -280,15 +280,13 @@ class LiveFrameReader:
     first hiccup is useless for a camera that runs for days.
     """
 
-    def __init__(self, url, buffer=2, reconnect=True, max_retries=0, name="live",
+    def __init__(self, url, buffer=2, reconnect=True,
                  max_drift_seconds=6.0, fallback_url=None, timestamp_url=None):
         self.url = url
         self.fallback_url = fallback_url if fallback_url and fallback_url != url else None
         self.timestamp_url = timestamp_url or url
         self.queue = queue.Queue(maxsize=max(1, buffer))
         self.reconnect = reconnect
-        self.max_retries = max_retries  # 0 = unlimited
-        self.name = name
         # Reconnect once this connection has fallen this far behind the live
         # edge, so the detector keeps showing roughly what the operator is
         # watching rather than drifting further behind for the whole run.
@@ -307,7 +305,6 @@ class LiveFrameReader:
         self.stall_timeout = 180.0  # give up only after a long silence
         self.dropped = 0
         self.reconnects = 0
-        self.last_frame_at = None
         self.width = 0
         self.height = 0
         self.fps = 0.0
@@ -323,7 +320,7 @@ class LiveFrameReader:
         self._anchor = ProgramDateTimeAnchor(self.timestamp_url)
         self.epoch_id = 0
         self._last_pts_ms = None  # last raw pts seen, to detect a discontinuity
-        # Set by poll()/read() to describe the frame just returned.
+        # Set by poll() to describe the frame just returned.
         self.last_pts_ms = None
         self.last_epoch_id = None
         self.last_seen_at = None
@@ -368,7 +365,7 @@ class LiveFrameReader:
             if cap is None:
                 attempt += 1
                 self._error = "stream did not open"
-                if not self.reconnect or (self.max_retries and attempt >= self.max_retries):
+                if not self.reconnect:
                     break
                 # Back off, but stay responsive to stop().
                 if self.stopped.wait(min(2 * attempt, 15)):
@@ -470,34 +467,10 @@ class LiveFrameReader:
         if item is _EOS:
             return "eos", None
         frame, pts_ms, epoch_id = item
-        self.last_frame_at = time.time()
         self.last_pts_ms = pts_ms
         self.last_epoch_id = epoch_id
         self.last_seen_at = self._anchor.seen_at(pts_ms)
         return "frame", frame
-
-    def read(self, timeout=None):
-        """Blocking read. Returns the newest frame, or None when finished.
-
-        An empty queue is not the end of the stream: a reconnect can legitimately
-        take a minute. Waiting is only abandoned after `stall_timeout` of total
-        silence, or once the reader thread has actually given up.
-        """
-        deadline = time.time() + (timeout if timeout is not None else self.stall_timeout)
-        while True:
-            status, frame = self.poll(timeout=1.0)
-            if status == "frame":
-                return frame
-            if status == "eos":
-                return None
-            if time.time() >= deadline:
-                self._error = "stream stalled"
-                return None
-
-    @property
-    def waiting(self):
-        """True when the reader is between connections."""
-        return not self.finished.is_set() and self.queue.empty()
 
     def stop(self):
         self.stopped.set()
@@ -507,19 +480,6 @@ class LiveFrameReader:
         except queue.Empty:
             pass
         self.thread.join(timeout=3.0)
-
-
-def buffer_advice(width, height, buffer, infer_fps=20.0, segment_s=10.0):
-    """Describe what a given buffer depth costs and covers.
-
-    Frames arrive in 10s bursts and then stop. A buffer only smooths that gap if
-    it holds enough frames to keep the consumer fed through it, and full-res
-    frames are not cheap: 1280x960x3 is 3.7 MB each.
-    """
-    per_frame = width * height * 3 / 1e6  # MB
-    needed = int(infer_fps * segment_s)
-    return (f"~{per_frame * buffer:.0f} MB, covers {buffer / infer_fps:.1f}s "
-            f"of the ~{segment_s:.0f}s segment gap (~{needed} frames covers it fully)")
 
 
 # --------------------------------------------------------------------------

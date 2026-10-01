@@ -22,7 +22,7 @@ multi-object-tracking/ (heavy venv)                    backend/ (light venv)
 │ observation_worker.py --camera-id 21         │         │ POST /api/analytics/start      │
 │   camera_feeds.LiveFrameReader               │ Popen   │   camera_id=21                 │
 │     + ProgramDateTimeAnchor                  │◀────────│   spawns worker, tracks PID    │
-│   YOLO + ByteTrack (car_tracking.py)         │         │ GET  /api/analytics/status     │
+│   YOLO + ByteTrack (observation_worker.py)   │         │ GET  /api/analytics/status     │
 │   plates.PlateReader (existing voting)       │         │ POST /api/analytics/stop       │
 │   on first confirmed() per track:            │         │                                │
 │     POST /api/sightings ────────────────────┼────────▶│ POST /api/sightings            │

@@ -44,7 +44,7 @@ import tracking_common as tc
 from worker_telemetry import TelemetryWriter
 
 # best.pt's two classes. The checkpoint ships numeric ids only; these are the
-# clear English display labels (same mapping as inference.py).
+# clear English display labels.
 NORMAL_CLASS_ID = 0
 DANGEROUS_CLASS_ID = 1
 ENGLISH_LABELS = {
