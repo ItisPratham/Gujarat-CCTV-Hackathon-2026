@@ -8,7 +8,6 @@ from app.models.camera import (
     MAINTENANCE_STATUSES,
     METADATA_CONFIDENCES,
     OWNERSHIPS,
-    TRANSPORTS,
 )
 from app.models.recording import INGEST_KINDS
 from app.models.watchlist import SEVERITIES
@@ -353,7 +352,7 @@ class SightingCreate(BaseModel):
     epoch_id: int = 0
 
     # Evidence fields (Section 5 live-test Phase 3), all optional -- a
-    # worker without --plates, or a track whose crop never cleared the
+    # track whose crop never cleared the
     # size gate, still reports a sighting with none of these. The image
     # itself is never carried in this JSON payload: the worker (same host
     # as the backend, same convention as recordings_dir) writes the crop

@@ -90,7 +90,6 @@ paths:
 class _RelayHandle:
     camera_id: str
     proc: subprocess.Popen
-    started_at: float
     last_active: float
 
 
@@ -235,8 +234,7 @@ async def ensure_relay_running(camera_id: str, source_url: str, source_transport
         stdout=log_file,
         stderr=subprocess.STDOUT,
     )
-    now = time.time()
-    _relays[camera_id] = _RelayHandle(camera_id=camera_id, proc=proc, started_at=now, last_active=now)
+    _relays[camera_id] = _RelayHandle(camera_id=camera_id, proc=proc, last_active=time.time())
     _save_manifest()
     logger.info(
         "Started WebRTC relay for camera %s over %s (pid=%s), log=%s",

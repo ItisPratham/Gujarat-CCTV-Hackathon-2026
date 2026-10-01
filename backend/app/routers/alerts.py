@@ -28,6 +28,22 @@ router = APIRouter()
 SUSPICIOUS_DEDUP_WINDOW = timedelta(minutes=15)
 
 
+async def find_open_alert(session: AsyncSession, dedup_key: str, since: datetime) -> Alert | None:
+    """Most recent still-open alert with this dedup key raised at or after `since`."""
+    return (
+        await session.execute(
+            select(Alert)
+            .where(
+                Alert.dedup_key == dedup_key,
+                Alert.status == "open",
+                Alert.event_time >= since,
+            )
+            .order_by(Alert.event_time.desc())
+            .limit(1)
+        )
+    ).scalar_one_or_none()
+
+
 def _detail_stmt():
     """Alert joined to the plate/camera/watchlist context the UI needs to
     show anything meaningful. The sighting and watchlist joins are OUTER:
@@ -92,18 +108,7 @@ async def create_suspicious_alert(
     event_time = payload.event_time or datetime.now(timezone.utc)
     dedup_key = f"suspicious:{payload.camera_id}:{payload.track_id}"
     recent_cutoff = event_time - SUSPICIOUS_DEDUP_WINDOW
-    existing_open = (
-        await session.execute(
-            select(Alert)
-            .where(
-                Alert.dedup_key == dedup_key,
-                Alert.status == "open",
-                Alert.event_time >= recent_cutoff,
-            )
-            .order_by(Alert.event_time.desc())
-            .limit(1)
-        )
-    ).scalar_one_or_none()
+    existing_open = await find_open_alert(session, dedup_key, recent_cutoff)
     if existing_open is not None:
         return _to_out(await _get_detail(session, existing_open.id))
 
@@ -151,25 +156,22 @@ async def _get_detail(session: AsyncSession, alert_id: int):
     return row
 
 
-@router.post("/alerts/{alert_id}/acknowledge", response_model=AlertOut)
-async def acknowledge_alert(
-    alert_id: int,
-    auth: AuthContext = Depends(get_current_auth),
-    session: AsyncSession = Depends(get_session),
-):
+async def _transition(
+    session: AsyncSession, auth: AuthContext, alert_id: int, *, status: str, action: str, reject_resolved: bool
+) -> AlertOut:
     alert = await session.get(Alert, alert_id)
     if alert is None:
         raise HTTPException(status_code=404, detail=f"Alert {alert_id} not found")
-    if alert.status == "resolved":
+    if reject_resolved and alert.status == "resolved":
         raise HTTPException(status_code=409, detail="Alert is already resolved")
     camera = await session.get(Camera, alert.camera_id)
     require_department_access(auth, camera.department if camera else None, "operator")
-    alert.status = "acknowledged"
-    alert.acknowledged_at = datetime.now(timezone.utc)
+    alert.status = status
+    setattr(alert, f"{status}_at", datetime.now(timezone.utc))
     add_audit_event(
         session,
         actor=auth.user,
-        action="alert.acknowledged",
+        action=action,
         target_type="alert",
         target_id=alert.id,
         department=camera.department,
@@ -177,6 +179,17 @@ async def acknowledge_alert(
     )
     await session.commit()
     return _to_out(await _get_detail(session, alert_id))
+
+
+@router.post("/alerts/{alert_id}/acknowledge", response_model=AlertOut)
+async def acknowledge_alert(
+    alert_id: int,
+    auth: AuthContext = Depends(get_current_auth),
+    session: AsyncSession = Depends(get_session),
+):
+    return await _transition(
+        session, auth, alert_id, status="acknowledged", action="alert.acknowledged", reject_resolved=True
+    )
 
 
 @router.post("/alerts/{alert_id}/resolve", response_model=AlertOut)
@@ -185,21 +198,4 @@ async def resolve_alert(
     auth: AuthContext = Depends(get_current_auth),
     session: AsyncSession = Depends(get_session),
 ):
-    alert = await session.get(Alert, alert_id)
-    if alert is None:
-        raise HTTPException(status_code=404, detail=f"Alert {alert_id} not found")
-    camera = await session.get(Camera, alert.camera_id)
-    require_department_access(auth, camera.department if camera else None, "operator")
-    alert.status = "resolved"
-    alert.resolved_at = datetime.now(timezone.utc)
-    add_audit_event(
-        session,
-        actor=auth.user,
-        action="alert.resolved",
-        target_type="alert",
-        target_id=alert.id,
-        department=camera.department,
-        result="success",
-    )
-    await session.commit()
-    return _to_out(await _get_detail(session, alert_id))
+    return await _transition(session, auth, alert_id, status="resolved", action="alert.resolved", reject_resolved=False)

@@ -313,12 +313,7 @@ async def get_camera(
     auth: AuthContext = Depends(get_current_auth),
     session: AsyncSession = Depends(get_session),
 ):
-    camera = await session.get(Camera, camera_id)
-    if camera is None:
-        raise HTTPException(status_code=404, detail=f"Camera {camera_id!r} not found")
-    if not auth.has_department(camera.department):
-        raise HTTPException(status_code=403, detail="Department access denied")
-    return camera
+    return await get_authorised_camera(session, auth, camera_id)
 
 
 @router.get("/cameras/{camera_id}/health-history", response_model=list[CameraHealthObservationOut])
@@ -570,22 +565,9 @@ async def create_camera(
     # 'exact' default) logic as PUT, only passing fields the caller actually
     # provided so we don't accidentally default geocode_confidence to
     # 'exact' when no coordinates were given at all.
-    provided = {
-        k: v
-        for k, v in {
-            "department": payload.department,
-            "ownership": payload.ownership,
-            "camera_type": payload.camera_type,
-            "connectivity": payload.connectivity,
-            "storage_location": payload.storage_location,
-            "retention_days": payload.retention_days,
-            "metadata_confidence": payload.metadata_confidence,
-            "latitude": payload.latitude,
-            "longitude": payload.longitude,
-            "geocode_confidence": payload.geocode_confidence,
-        }.items()
-        if v is not None
-    }
+    provided = payload.model_dump(
+        exclude_none=True, exclude={"name", "location_text", "rtsp_url", "hls_url", "webrtc_url"}
+    )
     _apply_operator_update(camera, CameraOperatorUpdate(**provided))
 
     session.add(camera)

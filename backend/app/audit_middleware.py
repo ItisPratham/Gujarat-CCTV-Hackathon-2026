@@ -10,7 +10,7 @@ import logging
 
 from fastapi import Request
 
-from app.auth_service import AuthContext, add_audit_event
+from app.auth_service import AuthContext, _route_pattern, add_audit_event
 from app.db import async_session
 
 logger = logging.getLogger("sentinel.audit")
@@ -26,12 +26,6 @@ _HIGH_FREQUENCY_PREFIXES = (
     "/api/investigate/recordings/",
     "/api/investigate/runs/",
 )
-
-
-def _route_pattern(request: Request) -> str:
-    route = request.scope.get("route")
-    path = getattr(route, "path", None)
-    return path if isinstance(path, str) else request.url.path
 
 
 def _is_high_frequency_media_path(path: str) -> bool:

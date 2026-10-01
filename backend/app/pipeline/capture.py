@@ -62,10 +62,3 @@ async def capture_survey_frame(camera: Camera) -> str | None:
             return out_path
 
     return None
-
-
-async def run_survey_capture(cameras: list[Camera]) -> dict[str, str | None]:
-    results: dict[str, str | None] = {}
-    for camera in cameras:
-        results[camera.camera_id] = await capture_survey_frame(camera)
-    return results

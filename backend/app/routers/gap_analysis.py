@@ -1,8 +1,5 @@
-import os
-
 from fastapi import APIRouter, Depends, Query
-from fastapi.responses import HTMLResponse, Response
-from jinja2 import Environment, FileSystemLoader
+from fastapi.responses import HTMLResponse
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -10,11 +7,9 @@ from app.auth_service import AuthContext, authorised_departments, get_current_au
 from app.db import get_session
 from app.models.camera import Camera
 from app.services.gap_analysis import build_gap_analysis_report
+from app.services.html_report import pdf_response, render_template
 
 router = APIRouter()
-
-_TEMPLATE_DIR = os.path.join(os.path.dirname(os.path.dirname(__file__)), "templates")
-_jinja_env = Environment(loader=FileSystemLoader(_TEMPLATE_DIR), autoescape=True)
 
 
 async def _load_report(session: AsyncSession, auth: AuthContext):
@@ -51,18 +46,9 @@ async def gap_analysis_export(
     session: AsyncSession = Depends(get_session),
 ):
     report = await _load_report(session, auth)
-    template = _jinja_env.get_template("gap_analysis.html")
-    html = template.render(report=report)
+    html = render_template("gap_analysis.html", report=report)
 
     if format == "html":
         return HTMLResponse(content=html)
 
-    from weasyprint import HTML
-
-    pdf_bytes = HTML(string=html, base_url=_TEMPLATE_DIR).write_pdf()
-    filename = f"sentinel-gap-analysis-{report.generated_at.strftime('%Y%m%d')}.pdf"
-    return Response(
-        content=pdf_bytes,
-        media_type="application/pdf",
-        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
-    )
+    return pdf_response(html, f"sentinel-gap-analysis-{report.generated_at.strftime('%Y%m%d')}.pdf")

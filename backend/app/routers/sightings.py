@@ -2,13 +2,11 @@ import asyncio
 import csv
 import io
 import logging
-import os
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import FileResponse, HTMLResponse, Response
-from jinja2 import Environment, FileSystemLoader
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -25,6 +23,7 @@ from app.db import get_session
 from app.models.alert import Alert
 from app.models.camera import Camera, Sighting
 from app.models.watchlist import WatchlistEntry
+from app.routers.alerts import find_open_alert
 from app.schemas import (
     CameraSightingReport,
     CameraSightingReportRow,
@@ -36,14 +35,12 @@ from app.schemas import (
     SightingOut,
     VehicleJourney,
 )
+from app.services.html_report import pdf_response, render_template
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
 
 EVIDENCE_RETENTION_SWEEP_SECONDS = 3600.0
-
-_TEMPLATE_DIR = os.path.join(os.path.dirname(os.path.dirname(__file__)), "templates")
-_jinja_env = Environment(loader=FileSystemLoader(_TEMPLATE_DIR), autoescape=True)
 
 # How long an OPEN alert for the same (plate, watchlist entry) suppresses a
 # new one. Not specified anywhere in the spec; chosen as a reasonable default
@@ -114,19 +111,7 @@ async def create_sighting(
         for entry in entries:
             dedup_key = f"{normalised}:{entry.id}"
             recent_cutoff = payload.seen_at - ALERT_DEDUP_WINDOW
-            existing_open = (
-                await session.execute(
-                    select(Alert)
-                    .where(
-                        Alert.dedup_key == dedup_key,
-                        Alert.status == "open",
-                        Alert.event_time >= recent_cutoff,
-                    )
-                    .order_by(Alert.event_time.desc())
-                    .limit(1)
-                )
-            ).scalar_one_or_none()
-            if existing_open is not None:
+            if await find_open_alert(session, dedup_key, recent_cutoff) is not None:
                 continue
 
             alert = Alert(
@@ -196,17 +181,10 @@ async def get_sighting_evidence(
     return FileResponse(path, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=600"})
 
 
-@router.get("/vehicles/{plate}/journey", response_model=VehicleJourney)
-async def vehicle_journey(
-    plate: str,
-    auth: AuthContext = Depends(get_current_auth),
-    session: AsyncSession = Depends(get_session),
-):
-    """Ordered, camera-joined movement history for one plate.
-
-    A plate with no sightings is not an error -- returns an empty journey,
-    same convention as GET /sightings?plate= returning an empty list.
-    """
+async def _journey_rows(session: AsyncSession, auth: AuthContext, plate: str):
+    """One plate's sightings joined to their cameras, oldest first, filtered
+    to the caller's departments. Returns (normalised plate, visible rows,
+    restricted count, distinct camera count, unplaced count)."""
     normalised = plate_format.normalise(plate)
     stmt = (
         select(Sighting, Camera)
@@ -218,36 +196,46 @@ async def vehicle_journey(
     allowed = authorised_departments(auth)
     rows = all_rows if allowed is None else [(s, c) for s, c in all_rows if c.department in allowed]
     restricted = len(all_rows) - len(rows)
+    camera_count = len({camera.camera_id for _s, camera in rows})
+    unplaced = sum(1 for _s, camera in rows if camera.latitude is None or camera.longitude is None)
+    return normalised, rows, restricted, camera_count, unplaced
 
-    stops: list[JourneyStop] = []
-    camera_ids: set[str] = set()
-    unplaced = 0
-    for sighting, camera in rows:
-        camera_ids.add(camera.camera_id)
-        if camera.latitude is None or camera.longitude is None:
-            unplaced += 1
-        stops.append(
-            JourneyStop(
-                sighting_id=sighting.id,
-                camera_id=camera.camera_id,
-                camera_name=camera.name,
-                location_text=camera.location_text,
-                department=camera.department,
-                latitude=float(camera.latitude) if camera.latitude is not None else None,
-                longitude=float(camera.longitude) if camera.longitude is not None else None,
-                geocode_confidence=camera.geocode_confidence,
-                seen_at=sighting.seen_at,
-                confidence=float(sighting.confidence) if sighting.confidence is not None else None,
-                vehicle_type=sighting.vehicle_type,
-                epoch_id=sighting.epoch_id,
-                has_evidence=sighting.has_evidence,
-            )
+
+@router.get("/vehicles/{plate}/journey", response_model=VehicleJourney)
+async def vehicle_journey(
+    plate: str,
+    auth: AuthContext = Depends(get_current_auth),
+    session: AsyncSession = Depends(get_session),
+):
+    """Ordered, camera-joined movement history for one plate.
+
+    A plate with no sightings is not an error -- returns an empty journey,
+    same convention as GET /sightings?plate= returning an empty list.
+    """
+    normalised, rows, restricted, camera_count, unplaced = await _journey_rows(session, auth, plate)
+    stops = [
+        JourneyStop(
+            sighting_id=sighting.id,
+            camera_id=camera.camera_id,
+            camera_name=camera.name,
+            location_text=camera.location_text,
+            department=camera.department,
+            latitude=float(camera.latitude) if camera.latitude is not None else None,
+            longitude=float(camera.longitude) if camera.longitude is not None else None,
+            geocode_confidence=camera.geocode_confidence,
+            seen_at=sighting.seen_at,
+            confidence=float(sighting.confidence) if sighting.confidence is not None else None,
+            vehicle_type=sighting.vehicle_type,
+            epoch_id=sighting.epoch_id,
+            has_evidence=sighting.has_evidence,
         )
+        for sighting, camera in rows
+    ]
 
     return VehicleJourney(
         plate=normalised,
         sighting_count=len(stops),
-        camera_count=len(camera_ids),
+        camera_count=camera_count,
         first_seen=stops[0].seen_at if stops else None,
         last_seen=stops[-1].seen_at if stops else None,
         stops=stops,
@@ -262,17 +250,7 @@ async def build_journey_export(session: AsyncSession, auth: AuthContext, plate: 
     ("JSON, CSV and HTML/PDF contain the same stops and timestamps") holds
     by construction rather than by keeping four code paths in sync by hand.
     """
-    normalised = plate_format.normalise(plate)
-    stmt = (
-        select(Sighting, Camera)
-        .join(Camera, Camera.camera_id == Sighting.camera_id)
-        .where(Sighting.plate == normalised)
-        .order_by(Sighting.seen_at.asc())
-    )
-    all_rows = (await session.execute(stmt)).all()
-    allowed = authorised_departments(auth)
-    rows = all_rows if allowed is None else [(s, c) for s, c in all_rows if c.department in allowed]
-    restricted = len(all_rows) - len(rows)
+    normalised, rows, restricted, camera_count, unplaced = await _journey_rows(session, auth, plate)
 
     sighting_ids = [s.id for s, _c in rows]
     # Latest alert per sighting -- a plate can in principle match more than
@@ -293,12 +271,7 @@ async def build_journey_export(session: AsyncSession, auth: AuthContext, plate: 
             alerts_by_sighting.setdefault(sighting_id, (alert_id, status))
 
     stops: list[JourneyExportStop] = []
-    camera_ids: set[str] = set()
-    unplaced = 0
     for sequence, (sighting, camera) in enumerate(rows, start=1):
-        camera_ids.add(camera.camera_id)
-        if camera.latitude is None or camera.longitude is None:
-            unplaced += 1
         alert_id, alert_status = alerts_by_sighting.get(sighting.id, (None, None))
         stops.append(
             JourneyExportStop(
@@ -323,7 +296,7 @@ async def build_journey_export(session: AsyncSession, auth: AuthContext, plate: 
         plate=normalised,
         generated_at=datetime.now(timezone.utc),
         sighting_count=len(stops),
-        camera_count=len(camera_ids),
+        camera_count=camera_count,
         first_seen=stops[0].seen_at if stops else None,
         last_seen=stops[-1].seen_at if stops else None,
         unplaced_stops=unplaced,
@@ -377,19 +350,11 @@ async def vehicle_journey_export(
             headers={"Content-Disposition": f'attachment; filename="journey-{report.plate}-{date}.csv"'},
         )
 
-    template = _jinja_env.get_template("journey_report.html")
-    html = template.render(report=report)
+    html = render_template("journey_report.html", report=report)
     if format == "html":
         return HTMLResponse(content=html)
 
-    from weasyprint import HTML
-
-    pdf_bytes = HTML(string=html, base_url=_TEMPLATE_DIR).write_pdf()
-    return Response(
-        content=pdf_bytes,
-        media_type="application/pdf",
-        headers={"Content-Disposition": f'attachment; filename="journey-{report.plate}-{date}.pdf"'},
-    )
+    return pdf_response(html, f"journey-{report.plate}-{date}.pdf")
 
 
 async def build_camera_sighting_report(session: AsyncSession, auth: AuthContext, camera_id: str) -> CameraSightingReport:
@@ -471,19 +436,11 @@ async def camera_sightings_export(
             headers={"Content-Disposition": f'attachment; filename="camera-{report.camera_id}-sightings-{date}.csv"'},
         )
 
-    template = _jinja_env.get_template("camera_sightings_report.html")
-    html = template.render(report=report)
+    html = render_template("camera_sightings_report.html", report=report)
     if format == "html":
         return HTMLResponse(content=html)
 
-    from weasyprint import HTML
-
-    pdf_bytes = HTML(string=html, base_url=_TEMPLATE_DIR).write_pdf()
-    return Response(
-        content=pdf_bytes,
-        media_type="application/pdf",
-        headers={"Content-Disposition": f'attachment; filename="camera-{report.camera_id}-sightings-{date}.pdf"'},
-    )
+    return pdf_response(html, f"camera-{report.camera_id}-sightings-{date}.pdf")
 
 
 def sweep_expired_evidence_files() -> int:
