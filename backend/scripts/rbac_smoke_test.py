@@ -11,7 +11,6 @@ import csv
 import hashlib
 import io
 import json
-import re
 import secrets
 import sys
 import time
@@ -20,18 +19,10 @@ from pathlib import Path
 import httpx
 import psycopg2
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from _harness import pg_dsn, require  # noqa: E402
 from app.config import get_settings  # noqa: E402
-
-
-def pg_dsn(value: str) -> str:
-    return re.sub(r"^postgresql\+\w+://", "postgresql://", value)
-
-
-def require(response: httpx.Response, expected: int, label: str):
-    if response.status_code != expected:
-        raise AssertionError(f"{label}: expected {expected}, got {response.status_code}: {response.text[:300]}")
-    return response.json() if response.content else None
 
 
 def login(base_url: str, email: str, password: str) -> httpx.Client:

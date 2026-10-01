@@ -30,7 +30,6 @@ SUPER_ADMIN_* and WORKER_API_TOKEN values match the backend process.
 import argparse
 import csv
 import io
-import re
 import subprocess
 import sys
 import time
@@ -40,16 +39,12 @@ from pathlib import Path
 import httpx
 import psycopg2
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from _harness import RESULTS, check, pg_dsn, print_summary  # noqa: E402
 from app.config import get_settings  # noqa: E402
 
 MARKER = "SMOKETEST"
-
-
-def _pg_dsn(sqlalchemy_url: str) -> str:
-    """postgresql+psycopg2://... -> postgresql://... (psycopg2.connect wants
-    a plain DSN, not a SQLAlchemy dialect URL)."""
-    return re.sub(r"^postgresql\+\w+://", "postgresql://", sqlalchemy_url)
 
 
 class Ctx:
@@ -72,7 +67,7 @@ class Ctx:
         if audit_page.status_code != 200:
             raise RuntimeError(f"audit baseline failed with HTTP {audit_page.status_code}: {audit_page.text[:200]}")
         self.audit_total_at_start = audit_page.json()["total"]
-        self.db = psycopg2.connect(_pg_dsn(settings.sync_database_url))
+        self.db = psycopg2.connect(pg_dsn(settings.sync_database_url))
         self.db.autocommit = True
 
     def close(self):
@@ -97,29 +92,6 @@ class Ctx:
                 f"current run produced {new_event_count} audit events, but the page contains {len(page['events'])}"
             )
         return page["events"][:new_event_count]
-
-
-RESULTS = []
-
-
-def check(name):
-    """Decorator: run a test, catch anything, record (name, ok, detail)."""
-    def wrap(fn):
-        def runner(ctx):
-            try:
-                ok, detail = fn(ctx)
-            except Exception as exc:  # noqa: BLE001 - a test crashing is a failure, not a crash
-                ok, detail = False, f"raised {type(exc).__name__}: {exc}"
-            RESULTS.append((name, ok, detail))
-            # ok is None for a check that could not run for a reason that
-            # isn't a defect (an upstream outage) -- reported, but not a
-            # failure, so a red run always means something we can fix.
-            status = "SKIP" if ok is None else ("PASS" if ok else "FAIL")
-            print(f"  [{status}] {name} - {detail}")
-            return ok
-        runner.__name__ = fn.__name__
-        return runner
-    return wrap
 
 
 # --------------------------------------------------------------------------
@@ -704,18 +676,7 @@ def main():
         else:
             print("\n(skipping live camera pipeline test; pass --live to include it)")
 
-        print(f"\n{'=' * 60}")
-        passed = sum(1 for _, ok, _ in RESULTS if ok)
-        skipped = [n for n, ok, _ in RESULTS if ok is None]
-        failed = [n for n, ok, _ in RESULTS if ok is not None and not ok]
-        print(f"{passed}/{len(RESULTS) - len(skipped)} passed"
-              + (f" ({len(skipped)} skipped)" if skipped else ""))
-        if skipped:
-            print("SKIPPED: " + ", ".join(skipped))
-        if failed:
-            print("FAILED: " + ", ".join(failed))
-        print(f"{'=' * 60}")
-        sys.exit(0 if not failed else 1)
+        sys.exit(print_summary(RESULTS))
     finally:
         ctx.close()
 
