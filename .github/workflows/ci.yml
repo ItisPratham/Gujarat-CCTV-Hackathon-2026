@@ -52,10 +52,11 @@ jobs:
       SUPER_ADMIN_EMAIL: ci-admin@sentinel.test
       SUPER_ADMIN_PASSWORD: ci-only-throwaway-password
       WORKER_API_TOKEN: ci-only-throwaway-worker-token
-      AUDIT_ARCHIVE_DIR: ${{ github.workspace }}/ci-audit-archive
-      RECORDINGS_DIR: ${{ github.workspace }}/ci-recordings
-      EVIDENCE_DIR: ${{ github.workspace }}/ci-evidence
-      SURVEY_DIR: ${{ github.workspace }}/ci-survey
+      # Outside the checkout: the backend refuses an archive destination inside the repository.
+      AUDIT_ARCHIVE_DIR: /tmp/sentinel-ci/audit-archive
+      RECORDINGS_DIR: /tmp/sentinel-ci/recordings
+      EVIDENCE_DIR: /tmp/sentinel-ci/evidence
+      SURVEY_DIR: /tmp/sentinel-ci/survey
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
