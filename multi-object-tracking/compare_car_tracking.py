@@ -15,7 +15,7 @@ import cv2
 from ultralytics import YOLO
 
 import tracking_common as tc
-from car_tracking import VEHICLE_CLASSES, VEHICLE_COLORS, TRAIL_COLOR
+from car_tracking import VEHICLE_CLASSES, VEHICLE_COLORS, TRAIL_COLOR, use_model_classes
 
 # Each pane is scaled to this height before concatenation, so a 2556x1292 and a
 # 848x480 source produce a window that actually fits on screen.
@@ -77,6 +77,7 @@ def main():
     # Two model instances keep the tracker states isolated; sharing one would
     # mix track IDs between the videos.
     model1 = YOLO(args.model)
+    use_model_classes(model1)
     model2 = YOLO(args.model)
 
     reader1 = tc.FrameReader(args.source1, stride=args.vid_stride)

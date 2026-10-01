@@ -104,8 +104,20 @@ _TRACKER_CONFIG = {
     # per-person alerting are both sensitive to ID switches.
     "suspicious": "trackers/recommended.yaml",
 }
+
+
+def _vehicle_model() -> str:
+    # Weights are gitignored, so a machine may or may not have the fine-tuned
+    # five-class vehicle model (adds auto_rickshaw). Use the newest one found
+    # next to the workers (the timestamp in the name sorts), else stock COCO
+    # yolo11x, which Ultralytics downloads on first use. Evaluated at import:
+    # restart the backend after dropping in new weights.
+    tuned = sorted(_WORKER_DIR.glob("yolo11x-veh5-*_best.pt"))
+    return tuned[-1].name if tuned else "yolo11x.pt"
+
+
 _DEFAULT_MODEL = {
-    "vehicle": "yolo11x.pt",
+    "vehicle": _vehicle_model(),
     "person": "yolo11n.pt",
     # The purpose-trained two-class detector (normal vs potentially dangerous
     # person). Lives next to the worker; the worker's cwd is _WORKER_DIR.

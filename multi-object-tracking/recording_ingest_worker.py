@@ -55,7 +55,7 @@ from ultralytics import YOLO
 import person_embedding
 import plates as plates_mod
 import tracking_common as tc
-from car_tracking import VEHICLE_CLASSES
+from car_tracking import VEHICLE_CLASSES, use_model_classes
 from person_tracking import PERSON_CLASS_ID
 
 _LOG_DIR = Path(__file__).resolve().parent / "worker_logs"
@@ -381,6 +381,8 @@ def main():
     print(f"[IngestWorker] Device: {device} (fp16={half}, imgsz={args.imgsz})")
 
     model = YOLO(args.model)
+    if args.kind == "vehicle":
+        use_model_classes(model)
     plate_reader = None
     embed_persons = False
     if args.kind == "vehicle":

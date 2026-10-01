@@ -31,16 +31,40 @@ from ultralytics import YOLO
 import plates as plates_mod
 import tracking_common as tc
 
-# COCO class IDs for vehicles
-VEHICLE_CLASSES = {2: "car", 3: "motorcycle", 5: "bus", 7: "truck"}
-
-# Distinct colors for each vehicle type (BGR)
-VEHICLE_COLORS = {
-    2: (0, 200, 255),   # car - orange
-    3: (255, 100, 0),   # motorcycle - blue
-    5: (0, 255, 100),   # bus - green
-    7: (100, 0, 255),   # truck - purple
+# Distinct colors for each vehicle type (BGR), keyed by class NAME so the
+# same table serves COCO weights and the fine-tuned veh5 weights.
+_COLOR_BY_NAME = {
+    "car": (0, 200, 255),            # orange
+    "motorcycle": (255, 100, 0),     # blue
+    "bus": (0, 255, 100),            # green
+    "truck": (100, 0, 255),          # purple
+    "auto_rickshaw": (0, 255, 255),  # yellow
 }
+
+# Class id -> name / colour. Defaults are the COCO ids; use_model_classes()
+# refills both from the loaded weights, because class ids are a property of
+# the weights file: COCO has car=2, motorcycle=3, bus=5, truck=7, while the
+# veh5 fine-tune has car=0 .. auto_rickshaw=4. Filtering veh5 by the COCO
+# ids would keep only bus and truck and label them car and motorcycle.
+VEHICLE_CLASSES = {2: "car", 3: "motorcycle", 5: "bus", 7: "truck"}
+VEHICLE_COLORS = {i: _COLOR_BY_NAME[n] for i, n in VEHICLE_CLASSES.items()}
+
+
+def use_model_classes(model):
+    """Point VEHICLE_CLASSES/VEHICLE_COLORS at the loaded model's own ids.
+
+    Mutates the two dicts in place so modules that did
+    `from car_tracking import VEHICLE_CLASSES` see the change. Call once,
+    right after YOLO(...).
+    """
+    found = {int(i): n for i, n in model.names.items() if n in _COLOR_BY_NAME}
+    if not found:
+        raise SystemExit(f"Model has no vehicle classes; names={model.names}")
+    VEHICLE_CLASSES.clear()
+    VEHICLE_CLASSES.update(found)
+    VEHICLE_COLORS.clear()
+    VEHICLE_COLORS.update({i: _COLOR_BY_NAME[n] for i, n in found.items()})
+    return found
 
 TRAIL_COLOR = (0, 180, 255)  # warm orange
 
@@ -112,6 +136,7 @@ def main():
     tc.describe("Car Tracking", source, args, device, half)
 
     model = YOLO(args.model)
+    use_model_classes(model)
 
     reader = tc.FrameReader(source, stride=args.vid_stride)
     if not reader.is_opened():

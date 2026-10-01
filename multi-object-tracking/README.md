@@ -49,6 +49,20 @@ python -c "import torch; print(torch.__version__); print('MPS available:', torch
 The first worker start can download the YOLO model weights, so it may take
 longer than later starts.
 
+### Vehicle weights
+
+Weights (`*.pt`) are not in Git. With nothing else present, vehicle workers
+use stock COCO `yolo11x.pt`, which has no auto-rickshaw class. If a fine-tuned
+file named `yolo11x-veh5-<timestamp>_best.pt` sits in this directory, the
+backend picks the newest one as the vehicle default after a restart. That
+model has five classes (car, motorcycle, bus, truck, auto_rickshaw) and was
+trained at 960 px. Share the file through the team channel.
+
+The workers read class ids from whichever weights they load, so either file
+works without a code change. Person and suspicious-activity workers keep their
+own models; do not point them at the vehicle weights. No accuracy comparison
+between the two vehicle models is recorded yet.
+
 ## Start and monitor one ANPR worker
 
 Use a camera ID already present in the registry. Every worker opens its own

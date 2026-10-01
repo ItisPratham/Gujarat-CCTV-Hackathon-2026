@@ -37,7 +37,7 @@ from ultralytics import YOLO
 import camera_feeds as feeds
 import plates as plates_mod
 import tracking_common as tc
-from car_tracking import VEHICLE_CLASSES, VEHICLE_COLORS
+from car_tracking import VEHICLE_CLASSES, VEHICLE_COLORS, use_model_classes
 from worker_telemetry import TelemetryWriter
 
 
@@ -180,6 +180,7 @@ def main():
     print(f"[Worker] Report:  {args.report_to}/api/sightings")
 
     model = YOLO(args.model)
+    use_model_classes(model)
 
     print(f"[Worker] Connecting (up to {args.open_timeout:.0f}s)...")
     reader = feeds.LiveFrameReader(
