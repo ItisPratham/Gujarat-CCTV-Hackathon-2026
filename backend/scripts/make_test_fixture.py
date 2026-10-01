@@ -53,7 +53,17 @@ def pick_still() -> str | None:
         if os.path.exists(path):
             return path
     matches = sorted(glob.glob(os.path.join(_SURVEY_DIR, "*.jpg")))
-    return matches[0] if matches else None
+    if matches:
+        return matches[0]
+    # No survey stills on this machine (they are gitignored). Ultralytics
+    # ships a public sample photo of a bus and pedestrians inside the worker
+    # venv; panning over it still gives the detector real vehicles and
+    # people, so the ingest checks mean something on a clean clone.
+    bundled = sorted(glob.glob(os.path.join(
+        _HERE, "..", "..", "multi-object-tracking", ".venv", "lib", "python*",
+        "site-packages", "ultralytics", "assets", "bus.jpg",
+    )))
+    return bundled[0] if bundled else None
 
 
 def build_pan_clip(
@@ -65,6 +75,9 @@ def build_pan_clip(
     _run([
         "ffmpeg", "-y", "-loop", "1", "-i", still_path,
         "-vf", (
+            # Letterbox first so a portrait still is not stretched to 16:9.
+            f"scale={width}:{height}:force_original_aspect_ratio=decrease,"
+            f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2,"
             f"zoompan=z='min(zoom+{zoom_rate},1.4)':d=1:"
             f"x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':s={width}x{height},fps={fps}"
         ),
