@@ -9,6 +9,7 @@ import { useDepartments } from "../../context/DepartmentsContext.jsx";
 import { usePageTitle } from "../../hooks/usePageTitle.js";
 import CreateCameraModal from "./CreateCameraModal.jsx";
 import EditCameraModal from "./EditCameraModal.jsx";
+import { matchesCameraFilters } from "./constants.js";
 
 export default function CameraListView() {
   usePageTitle("Registry");
@@ -28,14 +29,7 @@ export default function CameraListView() {
   const rows = cameras.filter((c) => {
     const needle = query.trim().toLowerCase();
     if (needle && ![c.camera_id, c.name, c.location_text, c.department].some((value) => value?.toLowerCase().includes(needle))) return false;
-    if (dept && c.department !== dept) return false;
-    if (cameraType && c.camera_type !== cameraType) return false;
-    if (anpr === "true" && c.anpr_viable !== true) return false;
-    if (anpr === "false" && c.anpr_viable !== false) return false;
-    if (anpr === "null" && c.anpr_viable !== null) return false;
-    if (live === "true" && c.is_live !== true) return false;
-    if (live === "false" && c.is_live !== false) return false;
-    return true;
+    return matchesCameraFilters(c, { dept, cameraType, anpr, live });
   });
 
   async function handleResync() {

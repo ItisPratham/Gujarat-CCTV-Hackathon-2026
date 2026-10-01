@@ -18,7 +18,7 @@ import { usePolling } from "../../hooks/usePolling.js";
  * the two are seconds apart by construction and drawing these boxes on top
  * of the live video would misrepresent them as frame-accurate.
  */
-export default function DetectorView({ cameraId, mode, restartKey = 0 }) {
+export default function DetectorView({ cameraId, mode, restartKey }) {
   const [telemetry, setTelemetry] = useState(null);
   const [missing, setMissing] = useState(false);
   // One long-lived MJPEG connection, rendered natively by the <img>. The
@@ -60,7 +60,7 @@ export default function DetectorView({ cameraId, mode, restartKey = 0 }) {
     : "nothing yet";
 
   return (
-    <div className="detector-view">
+    <div>
       <img
         className="detector-frame"
         src={`${API}/analytics/stream/${cameraId}?mode=${mode}&k=${k}`}
@@ -90,7 +90,6 @@ export default function DetectorView({ cameraId, mode, restartKey = 0 }) {
             </dt>
             <dd>
               <meter
-                className="backlog-meter"
                 min="0"
                 max={telemetry.queue_capacity}
                 value={telemetry.queue_depth}

@@ -64,8 +64,7 @@ export function AuthProvider({ children }) {
   const login = useCallback(async (email, password) => {
     const signedIn = await api("/auth/login", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ email, password }),
+      json: { email, password },
     });
     setSessionEnded(false);
     setUser(signedIn);

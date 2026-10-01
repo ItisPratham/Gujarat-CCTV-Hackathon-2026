@@ -5,6 +5,7 @@ import DarkTileLayer from "../../components/DarkTileLayer.jsx";
 import { useCameras } from "../../context/CamerasContext.jsx";
 import { useDepartments } from "../../context/DepartmentsContext.jsx";
 import { usePageTitle } from "../../hooks/usePageTitle.js";
+import { matchesCameraFilters } from "./constants.js";
 
 const GUJARAT_CENTER = [22.6, 71.6];
 
@@ -30,15 +31,7 @@ export default function MapView() {
   const [showCoverage, setShowCoverage] = useState(false);
   const [coverageRadius, setCoverageRadius] = useState(250);
 
-  const filtered = cameras.filter((c) => {
-    if (dept && c.department !== dept) return false;
-    if (cameraType && c.camera_type !== cameraType) return false;
-    if (anpr === "true" && c.anpr_viable !== true) return false;
-    if (anpr === "false" && c.anpr_viable !== false) return false;
-    if (live === "true" && c.is_live !== true) return false;
-    if (live === "false" && c.is_live !== false) return false;
-    return true;
-  });
+  const filtered = cameras.filter((c) => matchesCameraFilters(c, { dept, cameraType, anpr, live }));
 
   const placed = filtered.filter((c) => c.latitude != null && c.longitude != null);
   const unplaced = filtered.filter((c) => c.latitude == null || c.longitude == null);

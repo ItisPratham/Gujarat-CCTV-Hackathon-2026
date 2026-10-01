@@ -18,7 +18,7 @@ import { useVisibility } from "../../hooks/useVisibility.js";
  * grid tile needs to show its own state rather than only the focused
  * camera's side panel knowing it.
  */
-export default function CameraTile({ camera, active, focused, paused, analyticsState, onFocus, onVisibilityChange }) {
+export default function CameraTile({ camera, active, paused, analyticsState, onFocus, onVisibilityChange }) {
   const videoRef = useRef(null);
   const [visRef, visible] = useVisibility();
 
@@ -38,7 +38,7 @@ export default function CameraTile({ camera, active, focused, paused, analyticsS
     return (
       <div
         ref={visRef}
-        className={`camera-tile camera-tile-empty camera-tile-nostream${focused ? " focused" : ""}`}
+        className="camera-tile camera-tile-empty camera-tile-nostream"
         onClick={focusable ? () => onFocus(camera.camera_id) : undefined}
         role={focusable ? "button" : undefined}
         tabIndex={focusable ? 0 : undefined}
@@ -60,7 +60,7 @@ export default function CameraTile({ camera, active, focused, paused, analyticsS
   return (
     <div
       ref={visRef}
-      className={`camera-tile${focused ? " focused" : ""}`}
+      className="camera-tile"
       onClick={() => onFocus(camera.camera_id)}
     >
       {active ? (

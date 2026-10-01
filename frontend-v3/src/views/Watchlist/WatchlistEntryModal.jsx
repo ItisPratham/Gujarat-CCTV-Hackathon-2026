@@ -44,28 +44,26 @@ export default function WatchlistEntryModal({ open, entry, onClose, onSaved }) {
       if (isEdit) {
         await api(`/watchlist/${entry.id}`, {
           method: "PUT",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
+          json: {
             reason_code: form.reason_code || null,
             severity: form.severity,
             notes: form.notes || null,
             source: form.source || null,
             active: form.active,
-          }),
+          },
         });
         showToast("Saved");
       } else {
         await api("/watchlist", {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
+          json: {
             raw_value: form.raw_value,
             reason_code: form.reason_code || undefined,
             severity: form.severity,
             notes: form.notes || undefined,
             source: form.source || undefined,
             active: form.active,
-          }),
+          },
         });
         showToast("Added to watchlist");
       }

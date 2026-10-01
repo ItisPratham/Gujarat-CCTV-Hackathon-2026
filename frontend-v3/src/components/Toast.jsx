@@ -1,7 +1,6 @@
 import { createContext, useCallback, useContext, useRef, useState } from "react";
 
-// Same single-toast, class-toggled pattern as the vanilla app's #toast
-// element (style.css already has .toast/.toast.show) -- context-based here
+// One class-toggled toast (.toast/.toast.show in style.css), context-based
 // so any view or provider (AlertsContext included) can raise one without
 // prop drilling.
 const ToastCtx = createContext(null);

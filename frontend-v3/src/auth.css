@@ -1,4 +1,4 @@
-.app-loading, .auth-page {
+.auth-page {
   min-height: 100vh;
   display: grid;
   place-items: center;
@@ -52,8 +52,7 @@
    this file. */
 .session-summary small, td small, .grant-row small { color: var(--muted); }
 
-.admin-heading, .admin-user-title { display: flex; gap: 10px; align-items: center; }
-.admin-heading { justify-content: space-between; }
+.admin-heading { display: flex; gap: 10px; align-items: center; justify-content: space-between; }
 .admin-heading h2 { margin-bottom: 4px; }
 /* Section headings were 14px -- the same size as body text, which is the
    whole reason they read as having no presence. They take the h2 step now. */
@@ -66,15 +65,16 @@
   display: grid; grid-template-columns: repeat(auto-fit, minmax(380px, 1fr));
   gap: 12px; align-items: start;
 }
-.admin-user-card { background: var(--surface-1); border: 1px solid var(--border); border-radius: var(--radius); padding: 14px; box-shadow: var(--depth-1); }
-.admin-user-title { justify-content: space-between; }
 /* The card's three bands -- identity, existing access, grant-another -- were
    running together with no separation, so the grant rows and the add-a-grant
    row read as one undifferentiated block of dropdowns. Each band is now
    ruled off and labelled. */
-.admin-user-card { display: grid; gap: 0; padding: 0; overflow: hidden; }
+.admin-user-card {
+  background: var(--surface-1); border: 1px solid var(--border); border-radius: var(--radius);
+  box-shadow: var(--depth-1); display: grid; gap: 0; padding: 0; overflow: hidden;
+}
 .admin-user-title {
-  padding: 14px; border-bottom: 1px solid var(--border);
+  display: flex; gap: 10px; padding: 14px; border-bottom: 1px solid var(--border);
   justify-content: space-between; align-items: flex-start;
 }
 .admin-user-ident { display: grid; gap: 2px; min-width: 0; }
@@ -142,9 +142,8 @@
 }
 .department-card[open] summary::before { transform: rotate(90deg); }
 .department-card summary strong { flex: 0 0 auto; }
-.department-card-counts { margin-left: auto; }
+.department-card-counts { margin-left: auto; color: var(--muted); font-size: 12.5px; font-variant-numeric: tabular-nums; }
 .department-card[open] summary { margin-bottom: 10px; }
-.department-card-counts { color: var(--muted); font-size: 12.5px; font-variant-numeric: tabular-nums; }
 .department-members-table { box-shadow: none; border-radius: 0; background: transparent; }
 .department-members-table th { background: transparent; }
 

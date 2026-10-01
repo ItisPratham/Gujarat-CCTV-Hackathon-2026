@@ -49,8 +49,7 @@ function PlateSearch() {
       setHits(
         await api("/investigate/search/plate", {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ plate: value, fuzzy, limit: 50 }),
+          json: { plate: value, fuzzy, limit: 50 },
         }),
       );
       setSearchedFor(value);

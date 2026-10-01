@@ -2,21 +2,8 @@ import { Link } from "react-router-dom";
 
 import { trackThumbUrl } from "../../api.js";
 import { CertaintyMark } from "../../components/Badge.jsx";
+import { occurrenceLabel } from "../../format.js";
 import { useGsapReveal } from "../../hooks/useGsapReveal.js";
-
-function fmtMs(ms) {
-  const totalSec = Math.floor(ms / 1000);
-  const mm = String(Math.floor(totalSec / 60)).padStart(2, "0");
-  const ss = String(totalSec % 60).padStart(2, "0");
-  return `${mm}:${ss}`;
-}
-
-function whenLabel(recording, track) {
-  if (recording.recorded_at) {
-    return new Date(new Date(recording.recorded_at).getTime() + track.first_ms).toLocaleString();
-  }
-  return `${fmtMs(track.first_ms)} into recording`;
-}
 
 function rankOf(hit, mode) {
   return mode === "person" ? hit.similarity : hit.track.best_conf;
@@ -103,7 +90,7 @@ export default function ResultsGrid({ hits, query, mode = "plate" }) {
                     {mode === "person" ? (
                       <CertaintyMark
                         state={h.similarity >= 0.7 ? "confirmed" : "inferred"}
-                        value={`${whenLabel(recording, h.track)} · ${(h.similarity * 100).toFixed(0)}%`}
+                        value={`${occurrenceLabel(recording, h.track)} · ${(h.similarity * 100).toFixed(0)}%`}
                         label="appearance match"
                       />
                     ) : (
@@ -118,7 +105,7 @@ export default function ResultsGrid({ hits, query, mode = "plate" }) {
                       // plate as "inferred".
                       <CertaintyMark
                         state={h.match_kind === "exact" ? "confirmed" : "inferred"}
-                        value={whenLabel(recording, h.track)}
+                        value={occurrenceLabel(recording, h.track)}
                         label={h.match_kind === "exact" ? undefined : "fuzzy match"}
                       />
                     )}

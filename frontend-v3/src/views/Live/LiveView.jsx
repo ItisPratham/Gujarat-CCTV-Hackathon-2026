@@ -62,15 +62,12 @@ export default function LiveView() {
   // Several cameras may run ANPR at once now (up to
   // max_concurrent_vehicle_workers -- demo default 3, production-safe
   // default 1; see backend/app/config.py), so changing focus is purely a
-  // viewing choice and must not touch analytics_enabled on the camera
-  // being left. The toggle control still only lives on the focused
+  // viewing choice (plain setFocusedId) and must not touch
+  // analytics_enabled on the camera being left. The toggle control still only lives on the focused
   // camera's side panel (see AnalyticsToggle below) -- an operator builds
   // up the enabled set by focusing each camera in turn and switching it
   // on, and turns one off the same way, rather than every tile carrying
   // its own control.
-  const changeFocus = useCallback((nextId) => {
-    setFocusedId(nextId);
-  }, []);
 
   // Starting ANPR must put the newly-started vehicle detector in view. If
   // the operator previously inspected person/suspicious output, leaving that
@@ -281,7 +278,7 @@ export default function LiveView() {
                 active={activeIds.has(c.camera_id)}
                 paused={!!focusedId && focusedHasStream && streamLimit === 1}
                 analyticsState={vehicleStatusByCameraId.get(c.camera_id)?.state}
-                onFocus={changeFocus}
+                onFocus={setFocusedId}
                 onVisibilityChange={handleVisibilityChange}
               />
             ))}
@@ -341,7 +338,7 @@ export default function LiveView() {
                 ))}
               </ul>
             )}
-            <button className="secondary live-back" onClick={() => changeFocus(null)}>
+            <button className="secondary live-back" onClick={() => setFocusedId(null)}>
               Back to grid
             </button>
           </div>

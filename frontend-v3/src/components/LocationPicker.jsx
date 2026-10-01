@@ -4,7 +4,7 @@ import { MapContainer, Marker, useMap, useMapEvents } from "react-leaflet";
 import { api } from "../api.js";
 import DarkTileLayer from "./DarkTileLayer.jsx";
 
-// Roughly centred on Gujarat -- same default as the vanilla app's picker.
+// Roughly centred on Gujarat.
 const GUJARAT_CENTER = [22.6, 71.6];
 
 // Long enough that a normal typing cadence never fires more than one
@@ -119,9 +119,7 @@ function LocationSearch({ onSelect }) {
 /**
  * Click the map or drag the pin to set (latitude, longitude); typing into
  * the paired number inputs elsewhere in the form re-centres this map via
- * the `latitude`/`longitude` props -- same bidirectional behaviour as the
- * vanilla app's createLocationPicker, rebuilt on react-leaflet idioms
- * instead of raw Leaflet calls against manually-queried <input> elements.
+ * the `latitude`/`longitude` props, so the two stay in sync both ways.
  */
 export default function LocationPicker({ latitude, longitude, onChange }) {
   const hasPosition = latitude != null && longitude != null;

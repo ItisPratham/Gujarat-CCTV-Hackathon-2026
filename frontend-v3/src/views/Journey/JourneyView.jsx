@@ -2,12 +2,10 @@ import { Fragment, useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 
 import { api } from "../../api.js";
+import { fmtTime } from "../../format.js";
 import RouteMap from "../../components/RouteMap.jsx";
+import { useCameras } from "../../context/CamerasContext.jsx";
 import { usePageTitle } from "../../hooks/usePageTitle.js";
-
-function fmtTime(iso) {
-  return new Date(iso).toLocaleString();
-}
 
 // The interval between two consecutive sightings is the most
 // investigatively interesting number on this screen -- it's what says
@@ -60,19 +58,14 @@ export default function JourneyView() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
   const [hoveredIndex, setHoveredIndex] = useState(null);
-  const [coverage, setCoverage] = useState(null);
+  const { cameras } = useCameras();
 
   // Honesty requirement (§6): state how many registered cameras can read
   // plates at all, so a short route reads as a coverage finding, not a
-  // broken feature.
-  useEffect(() => {
-    api("/cameras")
-      .then((cams) => setCoverage({
-        viable: cams.filter((c) => c.anpr_viable === true).length,
-        total: cams.length,
-      }))
-      .catch(() => {});
-  }, []);
+  // broken feature. Omitted until the shared camera list has loaded.
+  const coverage = cameras.length > 0
+    ? { viable: cameras.filter((c) => c.anpr_viable === true).length, total: cameras.length }
+    : null;
 
   useEffect(() => {
     setSearchValue(routePlate ?? "");
@@ -140,7 +133,7 @@ export default function JourneyView() {
           </p>
 
           {journey.restricted_stops > 0 && (
-            <p className="hint restricted-notice">
+            <p className="hint">
               {journey.restricted_stops} additional stop(s) are hidden because their departments are outside your grants.
             </p>
           )}
@@ -182,7 +175,6 @@ export default function JourneyView() {
                           {s.confidence != null ? (
                             <>
                               <meter
-                                className="confidence-meter"
                                 min="0"
                                 max="1"
                                 value={s.confidence}
