@@ -9,12 +9,6 @@
       "url": "http://localhost:5175"
     },
     {
-      "name": "landing",
-      "runtimeExecutable": "python",
-      "runtimeArgs": ["-m", "http.server", "8090", "--directory", "landing"],
-      "port": 8090
-    },
-    {
       "name": "frontend-v3",
       "runtimeExecutable": "npm",
       "runtimeArgs": ["--prefix", "frontend-v3", "run", "dev"],

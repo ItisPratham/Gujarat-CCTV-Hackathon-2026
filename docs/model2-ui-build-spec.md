@@ -9,8 +9,8 @@ forward-looking plan — see `PROJECT_STATE.md` for current status and
 React 19 + Vite, `react-router-dom` v7, `react-leaflet` v5, `hls.js` v1.7.
 No TypeScript, Tailwind, Redux, or SSR — the spec's original React 18 target
 moved to 19 because Vite's current template and react-leaflet 5/react-router
-7 pull it in with no conflicts. Lives at `frontend-v3/`; the vanilla Model 1
-UI (`frontend/`) remains as migration reference only. It is no longer served because it has no authentication flow; `frontend-v3/` is the only application shell.
+7 pull it in with no conflicts. Lives at `frontend-v3/`; the earlier vanilla
+(`frontend/`) and v2 consoles have been removed; `frontend-v3/` is the only application shell.
 
 ## Routes
 

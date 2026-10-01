@@ -9,7 +9,7 @@ Date: 2026-08-30 (direction accepted); implementation recorded 2026-08-30
 Owners: Team
 
 This document states the visual and interaction direction for the React
-operator console (`frontend-v2/`), the token system that expresses it, and the
+operator console (`frontend-v3/`), the token system that expresses it, and the
 rules for the components that recur across every view.
 
 All six adoption steps in §13 are merged on `main`. Four details remain
