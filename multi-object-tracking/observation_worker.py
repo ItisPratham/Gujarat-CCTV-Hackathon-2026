@@ -15,9 +15,10 @@ split exists to prevent.
 
 seen_at/frame_pts_ms/epoch_id come from camera_feeds.LiveFrameReader's
 ProgramDateTimeAnchor (see camera_feeds.py for why this is anchored PTS, not
-datetime.now()). If a stream is never successfully anchored (every playlist
-fetch failed), seen_at is sent as null and the backend rejects the sighting
-rather than inventing a timestamp.
+datetime.now()). Until a stream is anchored (no playlist fetch has succeeded
+yet), a confirmed plate is not reported at all: the loop logs "skipping
+report" and tries again on a later frame rather than inventing a timestamp. A
+stream that never anchors therefore reports nothing.
 
 Usage:
     python observation_worker.py --camera-id 21 --report-to http://127.0.0.1:8000

@@ -233,15 +233,18 @@ class Sighting(Base):
 
     # Evidence fields (Section 5 live-test Phase 3). `plate` above is
     # already the normalised/format-repaired value the watchlist actually
-    # matches against; raw_ocr_text is what OCR's single best individual
-    # read said before that repair, kept as a separate, honest fact.
+    # matches against; raw_ocr_text is OCR's single highest-confidence
+    # read for the track as the worker stored it: normalised, and itself
+    # format-repaired whenever repair succeeded (plates.PlateVote.add). So
+    # despite the name it is not guaranteed to be the pre-repair text.
     raw_ocr_text: Mapped[str | None] = mapped_column(Text)
     bbox: Mapped[dict | None] = mapped_column(JSONB)
     model_version: Mapped[str | None] = mapped_column(Text)
     # Relative path under settings.evidence_dir. The row is the durable
     # record even after the file is removed by retention (see
-    # app/pipeline/evidence.py) -- never nulled on expiry, only the bytes
-    # disappear. Mirrors Track.thumb_path's same split in Investigate.
+    # sweep_expired_evidence_files in app/routers/sightings.py) -- never
+    # nulled on expiry, only the bytes disappear. Mirrors Track.thumb_path's
+    # same split in Investigate.
     evidence_path: Mapped[str | None] = mapped_column(Text)
 
     @property

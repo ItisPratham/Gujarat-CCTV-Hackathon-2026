@@ -390,15 +390,17 @@ class PlateVote:
         return text, sum(r.confidence for r in agreeing) / len(agreeing), len(agreeing)
 
     def best_evidence(self):
-        """(raw_text, confidence, width) of this track's single
+        """(text, confidence, width) of this track's single
         highest-confidence read -- for Section 5's evidence-record
-        requirement (raw OCR text, distinct from the confirmed `plate` a
-        sighting reports). "Raw" here means before format-repair, not before
-        normalise() -- reads are stored post-normalise already; capturing the
-        true pre-normalise string would need a second field threaded through
-        read_crop(), deferred as out of scope for what this evidence is
-        actually for (showing an operator what OCR genuinely saw, not
-        exact-byte forensics)."""
+        requirement (one individual read, distinct from the confirmed `plate` a
+        sighting reports). The text is the read as add() stored it:
+        normalised, and format-repaired whenever repair_indian() succeeded.
+        It is the unrepaired OCR text only for a read that already matched
+        the format or could not be repaired. Capturing the true pre-repair
+        or pre-normalise string would need a second field threaded through
+        add() and read_crop(), deferred as out of scope for what this
+        evidence is actually for (showing an operator the best single read,
+        not exact-byte forensics)."""
         if not self.reads:
             return None, 0.0, 0
         r = max(self.reads, key=lambda r: r.confidence)
