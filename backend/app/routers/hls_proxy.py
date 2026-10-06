@@ -59,9 +59,49 @@ _ABSOLUTE_URI_RE = re.compile(r'URI="(/[^"]*)"')
 _ABS_MARKER = "_abs"
 
 
+# The absolute-path URIs this proxy has rewritten into a playlist for each
+# (camera, viewer). An "_abs/..." request is honoured only for one of these:
+# the gateway's root also serves every other camera and the catalogue, so
+# without the list the marker would let a viewer of one camera read them all.
+# ponytail: grows for the life of a viewer session, which is fine for one
+# static key path; cap it if a gateway ever rotates key paths per segment.
+_abs_uris: dict[tuple[str, str], set[str]] = {}
+
+
 def _rewrite_absolute_uris(playlist_text: str, camera_id: str, viewer: str) -> str:
     prefix = f"/api/hls/{camera_id}/{viewer}/{_ABS_MARKER}"
     return _ABSOLUTE_URI_RE.sub(lambda m: f'URI="{prefix}{m.group(1)}"', playlist_text)
+
+
+def _upstream_url(hls_url: str, filename: str, abs_uris: set[str]) -> str | None:
+    """Where one proxied path is fetched from, or None when it is not part of
+    this camera's stream.
+
+    `filename` comes straight from the request. Unchecked, a viewer of one
+    camera could ask for `../<another camera>/index.m3u8`, or for a full URL,
+    and the backend would fetch it with its own gateway session.
+    """
+    # The server has already percent-decoded the path once. A "%" or a
+    # backslash still present can only be a dot segment smuggled past the
+    # checks below for the gateway to normalise instead.
+    if "%" in filename or "\\" in filename:
+        return None
+    if filename.startswith(f"{_ABS_MARKER}/"):
+        # A rewritten absolute-path URI (see _rewrite_absolute_uris) --
+        # resolve against the upstream's own scheme+host root, matching
+        # where the original, unrewritten URI="/..." would have resolved
+        # on the upstream itself.
+        path = filename[len(_ABS_MARKER):]
+        if path not in abs_uris:
+            return None
+        parsed = urlparse(hls_url)
+        return f"{parsed.scheme}://{parsed.netloc}{path}"
+    base = hls_url.rsplit("/", 1)[0] + "/"
+    # urljoin collapses dot segments and lets an absolute URL replace the
+    # base outright, so anything that leaves this camera's directory no
+    # longer starts with it.
+    upstream_url = urljoin(base, filename)
+    return upstream_url if upstream_url.startswith(base) else None
 
 
 async def _reap_idle_clients() -> None:
@@ -72,6 +112,7 @@ async def _reap_idle_clients() -> None:
     for key in [k for k, seen in _last_used.items() if now - seen > _CLIENT_IDLE_TIMEOUT]:
         client = _clients.pop(key, None)
         _last_used.pop(key, None)
+        _abs_uris.pop(key, None)
         if client is not None and not client.is_closed:
             await client.aclose()
 
@@ -126,16 +167,9 @@ async def hls_proxy(
             raise HTTPException(status_code=404, detail="Camera has no stream URL")
         _hls_url_cache[camera_id] = hls_url
 
-    if filename.startswith(f"{_ABS_MARKER}/"):
-        # A rewritten absolute-path URI (see _rewrite_absolute_uris) --
-        # resolve against the upstream's own scheme+host root, matching
-        # where the original, unrewritten URI="/..." would have resolved
-        # on the upstream itself.
-        parsed = urlparse(hls_url)
-        upstream_url = f"{parsed.scheme}://{parsed.netloc}/{filename[len(_ABS_MARKER) + 1:]}"
-    else:
-        base = hls_url.rsplit("/", 1)[0] + "/"
-        upstream_url = urljoin(base, filename)
+    upstream_url = _upstream_url(hls_url, filename, _abs_uris.get((camera_id, viewer), set()))
+    if upstream_url is None:
+        raise HTTPException(status_code=404, detail="Not part of this camera's stream")
     if request.url.query:
         upstream_url = f"{upstream_url}?{request.url.query}"
 
@@ -156,6 +190,9 @@ async def hls_proxy(
         # from "playlist fetched fine".
         if "#EXTINF" not in upstream.text and "#EXT-X-STREAM-INF" not in upstream.text:
             raise HTTPException(status_code=503, detail="Upstream playlist is empty (session expired)")
+        _abs_uris.setdefault((camera_id, viewer), set()).update(
+            uri.split("?", 1)[0] for uri in _ABSOLUTE_URI_RE.findall(upstream.text)
+        )
         rewritten = _rewrite_absolute_uris(upstream.text, camera_id, viewer)
         return Response(
             content=rewritten,

@@ -97,6 +97,7 @@ jobs:
       - run: python scripts/matching_policy_test.py
       - run: python scripts/journey_export_test.py
       - run: python scripts/analytics_source_selection_test.py
+      - run: python scripts/hls_proxy_path_test.py
       # No database or model key needed: the Copilot suite runs against fakes.
       - run: python -m pytest -q
       # investigate_smoke_test.py needs the multi-object-tracking ML venv for
