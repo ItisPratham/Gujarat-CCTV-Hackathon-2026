@@ -129,6 +129,23 @@ def parse_gov_feed_catalogue(data: list[dict], settings) -> list[CatalogueCamera
     return cameras
 
 
+def parse_catalogue_response(resp: httpx.Response, parser, *parser_args) -> list[CatalogueCamera]:
+    """Decode a fetched catalogue and run `parser` over it. A body that is
+    not JSON (an HTML error or sign-in page, an empty 200) or not the shape
+    the parser expects is an upstream failure like a timeout or a 5xx, so
+    it is raised as an httpx error: both sync routes already turn those
+    into a 502 instead of an opaque 500 of our own."""
+    resp.raise_for_status()
+    try:
+        return parser(resp.json(), *parser_args)
+    except (ValueError, LookupError, TypeError, AttributeError) as exc:
+        raise httpx.DecodingError(
+            f"catalogue response is not the expected JSON "
+            f"(content-type {resp.headers.get('content-type')!r}; {type(exc).__name__}: {exc})",
+            request=resp.request,
+        ) from exc
+
+
 async def sandbox_login(client: httpx.AsyncClient, settings) -> None:
     """Authenticates `client` against the sandbox's password-gated session
     (see Settings.sandbox_access_password's docstring) -- a no-op, not an
@@ -150,8 +167,6 @@ async def fetch_catalogue() -> list[CatalogueCamera]:
     async with httpx.AsyncClient(timeout=15.0, follow_redirects=True) as client:
         await sandbox_login(client, settings)
         resp = await client.get(settings.sandbox_catalogue_url)
-        resp.raise_for_status()
-        data = resp.json()
     if settings.sandbox_stream_host:
-        return parse_gov_feed_catalogue(data, settings)
-    return parse_sentinel_default(data, settings.sandbox_browser_base_url)
+        return parse_catalogue_response(resp, parse_gov_feed_catalogue, settings)
+    return parse_catalogue_response(resp, parse_sentinel_default, settings.sandbox_browser_base_url)

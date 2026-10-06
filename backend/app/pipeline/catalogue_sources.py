@@ -26,7 +26,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.camera import Camera
 from app.models.catalogue_source import CatalogueSource
-from app.pipeline.catalogue import parse_sentinel_default
+from app.pipeline.catalogue import parse_catalogue_response, parse_sentinel_default
 from app.schemas import SyncResult
 
 logger = logging.getLogger("sentinel.pipeline.catalogue_sources")
@@ -94,10 +94,8 @@ async def run_source_sync(session: AsyncSession, source: CatalogueSource) -> Syn
 
     async with httpx.AsyncClient(timeout=15.0) as client:
         resp = await client.get(source.base_url, headers=headers)
-        resp.raise_for_status()
-        data = resp.json()
 
-    cameras = parser(data, source.browser_base_url or "")
+    cameras = parse_catalogue_response(resp, parser, source.browser_base_url or "")
 
     # Scoped to this source only -- one source's absence list must never
     # mention another source's cameras, the legacy sync's, or manual ones.

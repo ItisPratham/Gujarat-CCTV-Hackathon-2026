@@ -32,8 +32,10 @@ import csv
 import io
 import subprocess
 import sys
+import threading
 import time
 from datetime import datetime, timedelta, timezone
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
 import httpx
@@ -369,6 +371,45 @@ def test_sync(ctx):
         f"fetched={result['fetched']} inserted={result['inserted']} updated={result['updated']}"
 
 
+@check("catalogue source answering non-JSON or a wrong shape -> 502, not 500")
+def test_source_sync_bad_response(ctx):
+    # A local stand-in for a broken upstream: first an HTML page (what an
+    # error page or a login redirect looks like), then JSON whose rows lack
+    # the fields the adapter needs.
+    bodies = [("text/html", b"<html>sign in</html>"), ("application/json", b'[{"name": "no id"}]')]
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            content_type, body = bodies[0]
+            self.send_response(200)
+            self.send_header("Content-Type", content_type)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):
+            pass
+
+    name = f"{MARKER} broken source"
+    server = HTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        r = ctx.client.post("/api/catalogue-sources", json={
+            "name": name, "adapter": "sentinel_default", "allow_private_host": True,
+            "base_url": f"http://127.0.0.1:{server.server_port}/api/ingest",
+        })
+        if r.status_code != 201:
+            return False, f"register source HTTP {r.status_code}: {r.text[:200]}"
+        statuses = []
+        while bodies:
+            statuses.append(ctx.client.post(f"/api/catalogue-sources/{r.json()['id']}/sync").status_code)
+            bodies.pop(0)
+        return statuses == [502, 502], f"HTML body, then wrongly shaped JSON -> HTTP {statuses}"
+    finally:
+        server.shutdown()
+        ctx.sql("DELETE FROM catalogue_sources WHERE name = %s", (name,))
+
+
 @check("gap analysis (JSON + HTML + PDF)")
 def test_gap_analysis(ctx):
     r = ctx.client.get("/api/gap-analysis")
@@ -661,7 +702,8 @@ def main():
 
         print("Model 1 -- registry, onboarding, gap analysis")
         for fn in (test_health, test_camera_list, test_camera_detail,
-                   test_manual_camera_lifecycle, test_bulk_import, test_sync, test_gap_analysis):
+                   test_manual_camera_lifecycle, test_bulk_import, test_sync,
+                   test_source_sync_bad_response, test_gap_analysis):
             fn(ctx)
 
         print("\nModel 2 -- watchlist, sightings, matching, alerts")

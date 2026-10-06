@@ -16,13 +16,13 @@ GET  /api/cameras/:id             single camera
 GET  /api/cameras/:id/health-history bounded, department-scoped probe observation history (?limit=1..500)
 PUT  /api/cameras/:id             operator field updates
 POST /api/cameras/bulk            validated CSV create/update import
-POST /api/sync                    re-run catalogue sync (Stage 1)
+POST /api/sync                    re-run catalogue sync (Stage 1); 502 if the catalogue is unreachable, errors, or answers with anything but the expected JSON
 POST /api/catalogue-sources       register a named, credentialed camera source -- see note below
 GET  /api/catalogue-sources       list registered sources (super admin, no secrets)
 GET  /api/catalogue-sources/:id   single source (super admin, no secrets)
 PUT  /api/catalogue-sources/:id   partial update; omitted auth_secret leaves it unchanged
 DELETE /api/catalogue-sources/:id 409 if any camera still references it -- deactivate instead
-POST /api/catalogue-sources/:id/sync  read-only per-source sync, see note below
+POST /api/catalogue-sources/:id/sync  read-only per-source sync, see note below; same 502 rule as /api/sync
 POST /api/probe                   re-run stream probe (Stage 2; all or one via ?camera_id=)
 POST /api/geocode                 re-run geocoding (Stage 4; all or one via ?camera_id=, ?force=)
 GET  /api/geocode/search          authenticated free-text place search used by the registry map picker (?q=)
