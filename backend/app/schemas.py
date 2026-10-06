@@ -1,6 +1,8 @@
 from datetime import datetime
+from pathlib import PurePosixPath
+from typing import Annotated
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field
 
 from app.models.camera import (
     CAMERA_TYPES,
@@ -11,6 +13,20 @@ from app.models.camera import (
 )
 from app.models.recording import INGEST_KINDS
 from app.models.watchlist import SEVERITIES
+
+
+def _stored_relative_path(value: str | None) -> str | None:
+    if value is not None:
+        path = PurePosixPath(value)
+        if path.is_absolute() or ".." in path.parts:
+            raise ValueError("must be a relative path with no '..' segments")
+    return value
+
+
+# A worker-reported file path that the backend stores and later joins onto
+# evidence_dir / recordings_dir. Rejected here so a path that leaves that
+# folder is never stored; app.security.file_inside re-checks when serving.
+StoredRelativePath = Annotated[str | None, AfterValidator(_stored_relative_path)]
 
 
 class CameraOut(BaseModel):
@@ -361,7 +377,7 @@ class SightingCreate(BaseModel):
     raw_ocr_text: str | None = None
     bbox: dict | None = None
     model_version: str | None = None
-    evidence_path: str | None = None
+    evidence_path: StoredRelativePath = None
 
 
 class SightingOut(BaseModel):
@@ -740,7 +756,7 @@ class IngestChunkTrack(BaseModel):
     frame_count: int
     best_conf: float
     boxes: TrackBoxesOut
-    thumb_path: str | None = None
+    thumb_path: StoredRelativePath = None
     plate_confirmed: str | None = None
     plate_tentative: str | None = None
     plate_confidence: float | None = None

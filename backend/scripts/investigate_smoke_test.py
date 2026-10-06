@@ -29,6 +29,7 @@ import secrets
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -270,7 +271,7 @@ def test_tracks_and_boxes(ctx: Ctx, run_id: int, duration_s: float):
     return dt_ok and coords_ok and len(boxes["b"]) > 0, f"{len(tracks)} tracks, sample has {len(boxes['b'])} box samples, dt_ms={boxes['dt_ms']}"
 
 
-@check("thumbnail is a real JPEG")
+@check("thumbnail is a real JPEG, and never served from outside the recordings folder")
 def test_track_thumbnail(ctx: Ctx, run_id: int):
     tracks = require(ctx.operator.get(f"/api/investigate/runs/{run_id}/tracks"), 200, "list tracks")
     with_thumb = [t for t in tracks if t["thumb_path"]]
@@ -278,9 +279,22 @@ def test_track_thumbnail(ctx: Ctx, run_id: int):
         return False, "no track has a thumb_path"
     ref = with_thumb[0]["track_ref"]
     resp = ctx.operator.get(f"/api/investigate/runs/{run_id}/tracks/{ref}/thumb")
-    jpeg_magic = resp.content[:2] == b"\xff\xd8"
-    ok = resp.status_code == 200 and jpeg_magic
-    return ok, f"HTTP {resp.status_code}, {len(resp.content)} bytes, JPEG magic={jpeg_magic}"
+    is_jpeg = resp.content[:2] == b"\xff\xd8"
+
+    # A thumb_path already in the table that points at a real file outside
+    # recordings_dir must 404 -- same containment as sighting evidence.
+    set_thumb = "UPDATE tracks SET thumb_path = %s WHERE run_id = %s AND track_ref = %s"
+    with tempfile.TemporaryDirectory() as tmp:
+        outside = Path(tmp).resolve() / "outside.jpg"
+        outside.write_bytes(b"\xff\xd8")
+        ctx.sql(set_thumb, (str(outside), run_id, ref))
+        try:
+            escaped = ctx.operator.get(f"/api/investigate/runs/{run_id}/tracks/{ref}/thumb").status_code
+        finally:
+            ctx.sql(set_thumb, (with_thumb[0]["thumb_path"], run_id, ref))
+
+    ok = resp.status_code == 200 and is_jpeg and escaped == 404
+    return ok, f"HTTP {resp.status_code}, {len(resp.content)} bytes, JPEG magic={is_jpeg}; outside path -> HTTP {escaped}"
 
 
 # --------------------------------------------------------------------------

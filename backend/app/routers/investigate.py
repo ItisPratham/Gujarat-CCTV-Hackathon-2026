@@ -74,6 +74,7 @@ from app.schemas import (
     TrackLinkRequest,
     TrackOut,
 )
+from app.security import file_inside
 
 logger = logging.getLogger("sentinel.investigate")
 
@@ -820,8 +821,8 @@ async def get_track_thumb(
     track = await _get_track(session, auth, run_id, track_ref)
     if not track.thumb_path:
         raise HTTPException(status_code=404, detail="No thumbnail for this track")
-    path = Path(get_settings().recordings_dir) / track.thumb_path
-    if not path.exists():
+    path = file_inside(get_settings().recordings_dir, track.thumb_path)
+    if path is None:
         raise HTTPException(status_code=404, detail="Thumbnail missing on disk")
     # A track's crop never changes. `private` keeps it out of shared caches;
     # the short max-age spares a results page re-authenticating dozens of

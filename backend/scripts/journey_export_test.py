@@ -9,6 +9,7 @@ Covers exactly what the plan calls out by name:
     - JSON, CSV and HTML/PDF contain the same stops and timestamps.
     - Unplaced or restricted stops are counted honestly.
     - Evidence links resolve only for authorised users.
+    - Evidence is served only from inside the evidence folder.
 
 All test data uses the f"{MARKER}JE..." plate prefix / camera names and is
 deleted at the end regardless of pass/fail. Reuses smoke_test.py's Ctx for
@@ -25,8 +26,10 @@ Usage (from backend/, using the backend's own .venv):
 import argparse
 import csv
 import io
+import os
 import secrets
 import sys
+import tempfile
 import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -36,9 +39,13 @@ import httpx
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from _harness import RESULTS, check, print_summary  # noqa: E402
+from app.config import get_settings  # noqa: E402
 from smoke_test import Ctx, MARKER  # noqa: E402
 
 PREFIX = f"{MARKER}JE"
+# Same resolution as the backend's own: relative to backend/, where both
+# the backend and this script are run from.
+EVIDENCE_ROOT = Path(get_settings().evidence_dir).resolve()
 
 
 def make_camera(ctx, name, department, latitude=None, longitude=None):
@@ -56,11 +63,11 @@ def make_camera(ctx, name, department, latitude=None, longitude=None):
     return camera_id
 
 
-def post_sighting(ctx, camera_id, plate, confidence, seen_at):
+def post_sighting(ctx, camera_id, plate, confidence, seen_at, evidence_path=None):
     r = ctx.client.post("/api/sightings", headers=ctx.worker_headers, json={
         "camera_id": camera_id, "plate": plate, "confidence": confidence,
         "seen_at": seen_at.isoformat(),
-        "evidence_path": None,
+        "evidence_path": evidence_path,
     })
     if r.status_code != 201:
         raise RuntimeError(f"sighting for {camera_id} -> HTTP {r.status_code}: {r.text[:200]}")
@@ -212,6 +219,53 @@ def test_restricted_stop_and_evidence(ctx):
         ctx.sql("DELETE FROM users WHERE email = %s", (viewer_email,))
 
 
+@check("evidence_path inside the evidence folder is served")
+def test_evidence_served(ctx):
+    cam = make_camera(ctx, f"{PREFIX} evidence cam", "Police")
+    # The shape observation_worker.py's write_evidence_crop reports.
+    rel = f"{cam}/track-1-{int(time.time() * 1000)}.jpg"
+    path = EVIDENCE_ROOT / rel
+    path.parent.mkdir(parents=True, exist_ok=True)
+    content = secrets.token_bytes(32)
+    path.write_bytes(content)
+    try:
+        sighting = post_sighting(ctx, cam, f"{PREFIX}4", 0.9, datetime.now(timezone.utc), rel)
+        r = ctx.client.get(f"/api/sightings/{sighting['sighting_id']}/evidence")
+        if r.status_code != 200 or r.content != content:
+            return False, f"expected the stored file back, got HTTP {r.status_code} ({len(r.content)}b)"
+        return True, f"{len(content)}b served for a <camera_id>/track-<id>-<ms>.jpg path"
+    finally:
+        path.unlink()
+        path.parent.rmdir()
+
+
+@check("evidence_path outside the evidence folder -> 404, and rejected at ingest")
+def test_evidence_outside_folder(ctx):
+    cam = make_camera(ctx, f"{PREFIX} escape cam", "Police")
+    sighting_id = post_sighting(ctx, cam, f"{PREFIX}5", 0.9, datetime.now(timezone.utc))["sighting_id"]
+    EVIDENCE_ROOT.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory() as tmp:
+        # A real, readable file: a 404 below can only come from the
+        # containment check, never from the file simply being absent.
+        outside = Path(tmp).resolve() / "outside.jpg"
+        outside.write_bytes(secrets.token_bytes(32))
+        for label, bad in (("absolute", str(outside)), ("climbing", os.path.relpath(outside, EVIDENCE_ROOT))):
+            # Written straight to the table: a row stored before ingest
+            # validation existed can hold such a path, so the read side
+            # must refuse it on its own.
+            ctx.sql("UPDATE sightings SET evidence_path = %s WHERE id = %s", (bad, sighting_id))
+            r_get = ctx.client.get(f"/api/sightings/{sighting_id}/evidence")
+            if r_get.status_code != 404:
+                return False, f"{label} evidence_path already in the table should 404, got HTTP {r_get.status_code}"
+            r_post = ctx.client.post("/api/sightings", headers=ctx.worker_headers, json={
+                "camera_id": cam, "plate": f"{PREFIX}5", "confidence": 0.9,
+                "seen_at": datetime.now(timezone.utc).isoformat(), "evidence_path": bad,
+            })
+            if r_post.status_code != 422:
+                return False, f"{label} evidence_path should be rejected at ingest, got HTTP {r_post.status_code}"
+    return True, "absolute and ..-climbing paths: 404 from the evidence endpoint, 422 at ingest"
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--base-url", default="http://127.0.0.1:8000")
@@ -219,11 +273,13 @@ def main():
 
     ctx = Ctx(args.base_url)
     camera_names = [f"{PREFIX} cam A", f"{PREFIX} cam B", f"{PREFIX} cam C",
-                    f"{PREFIX} cam unplaced", f"{PREFIX} home cam", f"{PREFIX} other-dept cam"]
+                    f"{PREFIX} cam unplaced", f"{PREFIX} home cam", f"{PREFIX} other-dept cam",
+                    f"{PREFIX} evidence cam", f"{PREFIX} escape cam"]
     try:
         print(f"Journey export reconciliation tests against {args.base_url}\n")
         for fn in (test_ordering, test_format_reconciliation, test_unplaced_stop,
-                   test_restricted_stop_and_evidence):
+                   test_restricted_stop_and_evidence, test_evidence_served,
+                   test_evidence_outside_folder):
             fn(ctx)
 
         sys.exit(print_summary(RESULTS))

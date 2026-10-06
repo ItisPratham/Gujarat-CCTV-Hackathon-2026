@@ -35,6 +35,7 @@ from app.schemas import (
     SightingOut,
     VehicleJourney,
 )
+from app.security import file_inside
 from app.services.html_report import pdf_response, render_template
 
 router = APIRouter()
@@ -166,7 +167,8 @@ async def get_sighting_evidence(
     """The evidence crop for one sighting -- mirrors investigate.py's
     get_track_thumb: 404 if the sighting never had evidence, and 404 (not
     500) if retention has already deleted the file out from under a still-
-    live evidence_path reference."""
+    live evidence_path reference, or if that reference points anywhere
+    outside evidence_dir."""
     sighting = await session.get(Sighting, sighting_id)
     if sighting is None:
         raise HTTPException(status_code=404, detail=f"Sighting {sighting_id} not found")
@@ -174,8 +176,8 @@ async def get_sighting_evidence(
     require_department_access(auth, camera.department if camera else None)
     if not sighting.evidence_path:
         raise HTTPException(status_code=404, detail="No evidence recorded for this sighting")
-    path = Path(get_settings().evidence_dir) / sighting.evidence_path
-    if not path.exists():
+    path = file_inside(get_settings().evidence_dir, sighting.evidence_path)
+    if path is None:
         raise HTTPException(status_code=404, detail="Evidence image has expired and is no longer on disk")
     # Immutable per sighting; see get_track_thumb for the cache reasoning.
     return FileResponse(path, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=600"})
