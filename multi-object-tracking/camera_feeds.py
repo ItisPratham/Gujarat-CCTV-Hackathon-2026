@@ -21,6 +21,7 @@ import json
 import os
 import queue
 import re
+import ssl
 import threading
 import time
 import urllib.parse
@@ -88,6 +89,31 @@ _EOS = object()
 UA = "Mozilla/5.0"
 
 
+def _ssl_context():
+    """Verifying TLS context for this module's urllib fetches.
+
+    A python.org macOS interpreter has an empty default trust store until its
+    "Install Certificates" step has been run, and every HTTPS fetch here then
+    fails with CERTIFICATE_VERIFY_FAILED. When the default store is empty,
+    load the certifi bundle instead (present in the worker venv as a
+    dependency of requests). Certificate and hostname verification stay on
+    either way; there is deliberately no unverified fallback, so without
+    certifi the fetch still fails closed.
+    """
+    context = ssl.create_default_context()
+    # ponytail: "no CAs loaded yet" stands in for "empty store". An OpenSSL
+    # that keeps its roots only in a hashed directory loads them lazily and
+    # also counts zero here; certifi's roots are then added alongside, which
+    # still verifies. Probe the default paths if that ever needs telling apart.
+    if not context.cert_store_stats()["x509_ca"]:
+        try:
+            import certifi
+            context.load_verify_locations(cafile=certifi.where())
+        except (ImportError, OSError):
+            pass
+    return context
+
+
 # --------------------------------------------------------------------------
 # Discovery
 # --------------------------------------------------------------------------
@@ -99,7 +125,7 @@ def fetch_cameras(timeout=20):
             "SANDBOX_CATALOGUE_URL is required; obtain it outside Git and export it locally"
         )
     req = urllib.request.Request(API_URL, headers={"User-Agent": UA})
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
+    with urllib.request.urlopen(req, timeout=timeout, context=_ssl_context()) as resp:
         return json.load(resp)["cameras"]
 
 
@@ -161,23 +187,40 @@ class ProgramDateTimeAnchor:
     """
 
     REFRESH_INTERVAL_S = 30.0
+    # Spacing between attempts until the first anchor of an epoch lands. Short,
+    # because a plate confirmed on an unanchored stream cannot be reported;
+    # not per frame, because each attempt is a blocking fetch on the reader
+    # thread and a gateway that is failing should not be hammered.
+    # ponytail: fixed interval, no backoff -- a playlist that never carries the
+    # tag is fetched every 3s for the worker's whole run. Back off if that
+    # load ever matters.
+    UNANCHORED_RETRY_S = 3.0
     _PDT_RE = re.compile(r"#EXT-X-PROGRAM-DATE-TIME:(\S+)")
+    # ISO 8601 as HLS playlists carry it: whole seconds, an optional fraction
+    # of any length, then Z, +hh:mm, +hhmm, +hh, or no offset at all.
+    _PDT_VALUE_RE = re.compile(
+        r"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:[.,](\d+))?(?:Z|([+-])(\d\d)(?::?([0-5]\d))?)?",
+        re.IGNORECASE,
+    )
 
     def __init__(self, master_url):
         self.master_url = master_url
         # Program-date-time is HLS playlist metadata. An RTSP-only source is
-        # still a valid detector input, but asking urllib to fetch it as a
-        # playlist on every decoded frame wastes the worker's entire budget.
+        # still a valid detector input, but urllib cannot fetch it as a
+        # playlist, so every attempt would be a wasted call on the reader thread.
         # Keep its source PTS/epoch for diagnostics and leave `seen_at` null
         # rather than inventing an absolute timestamp from frame arrival.
         self.supports_program_date_time = urllib.parse.urlparse(master_url).scheme in {"http", "https"}
         self._opener = urllib.request.build_opener(
-            urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar())
+            urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()),
+            urllib.request.HTTPSHandler(context=_ssl_context()),
         )
         self._variant_url = None
         self.anchor_wall = None      # datetime (UTC) or None if never anchored
         self.anchor_pts_ms = None
-        self._last_refresh_at = 0.0  # time.monotonic()
+        # time.monotonic() when the last fetch attempt ended, successful or
+        # not; None means the next refresh() fetches at once.
+        self._last_attempt_at = None
         # Seconds this connection has fallen behind the live edge, summed
         # across refreshes. See refresh() for how it is derived and why it
         # is immune to our own system clock being wrong.
@@ -203,21 +246,40 @@ class ProgramDateTimeAnchor:
         matches = cls._PDT_RE.findall(text)
         if not matches:
             return None
-        # Python 3.11+ fromisoformat accepts the trailing 'Z'.
-        return datetime.fromisoformat(matches[-1])
+        # Parsed by hand rather than with datetime.fromisoformat: before
+        # Python 3.11 that rejects a trailing 'Z', an offset without a colon
+        # (+0530, the form ffmpeg writes) and any fraction that is not exactly
+        # 3 or 6 digits, and the worker venv runs 3.10. A rejected value is
+        # swallowed by refresh(), so the stream would silently never anchor.
+        parts = cls._PDT_VALUE_RE.fullmatch(matches[-1])
+        if parts is None:
+            raise ValueError(f"unparseable EXT-X-PROGRAM-DATE-TIME: {matches[-1]!r}")
+        stamp, fraction, sign, hours, minutes = parts.groups()
+        # No offset means UTC, which is what this class documents the tag as;
+        # it is never read as this machine's local time.
+        offset = timedelta(hours=int(hours or 0), minutes=int(minutes or 0))
+        wall = datetime.fromisoformat(stamp).replace(
+            microsecond=int((fraction or "")[:6].ljust(6, "0")),
+            tzinfo=timezone(-offset if sign == "-" else offset),
+        )
+        return wall.astimezone(timezone.utc)
 
-    def refresh(self, current_pts_ms, force=False):
-        """Re-anchor from the live playlist. Cheap enough to call often; only
-        does real work every REFRESH_INTERVAL_S unless force=True (reconnect).
+    def refresh(self, current_pts_ms):
+        """Re-anchor from the live playlist. Cheap enough to call on every
+        frame; it only fetches when an attempt is due: at once after
+        construction or reset(), then every UNANCHORED_RETRY_S until an anchor
+        lands, and every REFRESH_INTERVAL_S once anchored.
 
         Returns True if the anchor was updated, False if skipped or a fetch
         failed - a failed refresh just means the previous anchor keeps being
-        extrapolated a bit longer, never a crash.
+        extrapolated until the next attempt, never a crash.
         """
         if not self.supports_program_date_time:
             return False
-        now = time.monotonic()
-        if not force and (now - self._last_refresh_at) < self.REFRESH_INTERVAL_S:
+        interval = (self.REFRESH_INTERVAL_S if self.anchor_wall is not None
+                    else self.UNANCHORED_RETRY_S)
+        if (self._last_attempt_at is not None
+                and time.monotonic() - self._last_attempt_at < interval):
             return False
         try:
             if self._variant_url is None:
@@ -226,6 +288,12 @@ class ProgramDateTimeAnchor:
             wall = self._parse_program_date_time(text)
         except Exception:
             return False
+        finally:
+            # Stamped when the attempt ends, and on failure too: the interval
+            # is then time spent decoding between fetches, even when each
+            # fetch hangs for its full timeout. Stamping only on success is
+            # what let a failing playlist be refetched on every frame.
+            self._last_attempt_at = time.monotonic()
         if wall is None:
             return False
 
@@ -243,15 +311,15 @@ class ProgramDateTimeAnchor:
 
         self.anchor_wall = wall
         self.anchor_pts_ms = current_pts_ms
-        self._last_refresh_at = now
         return True
 
     def reset(self):
         """Drop the anchor (used on reconnect/epoch bump so a stale anchor is
-        never extrapolated across a discontinuity)."""
+        never extrapolated across a discontinuity). The next refresh() fetches
+        at once, so the new epoch anchors on its first frame."""
         self.anchor_wall = None
         self.anchor_pts_ms = None
-        self._last_refresh_at = 0.0
+        self._last_attempt_at = None
         # A reconnect re-enters at the live edge, so accumulated slippage
         # from the previous connection no longer describes where we are.
         self.drift_since_connect = 0.0
@@ -383,7 +451,6 @@ class LiveFrameReader:
             first_connection = False
             self._anchor.reset()
             self._last_pts_ms = None
-            anchored = False
 
             while not self.stopped.is_set():
                 success, frame = cap.read()
@@ -396,11 +463,11 @@ class LiveFrameReader:
                     # restarting mid-connection. New epoch, fresh anchor.
                     self.epoch_id += 1
                     self._anchor.reset()
-                    anchored = False
                 self._last_pts_ms = pts_ms
 
-                if self._anchor.refresh(pts_ms, force=not anchored):
-                    anchored = True
+                # Every frame asks; the anchor decides when a fetch is due
+                # (at once after a reset, then on its own retry/refresh pace).
+                if self._anchor.refresh(pts_ms):
                     # Fell too far behind live: drop this connection so the
                     # loop below reopens at the live edge. Deliberately reuses
                     # the ordinary reconnect path (epoch bump, anchor reset,
@@ -415,7 +482,12 @@ class LiveFrameReader:
                         self.resyncs += 1
                         break
 
-                self._push((frame, pts_ms, self.epoch_id))
+                # seen_at is fixed here, on the reader thread, under the
+                # anchor and epoch this frame was decoded in. By the time the
+                # frame is polled the anchor may belong to a later epoch, and
+                # extrapolating that one back to this pts gives a wrong time.
+                # A frame decoded before its epoch anchored stays None.
+                self._push((frame, pts_ms, self.epoch_id, self._anchor.seen_at(pts_ms)))
 
             cap.release()
             if not self.reconnect or self.stopped.is_set():
@@ -427,8 +499,8 @@ class LiveFrameReader:
         self.queue.put(_EOS)
 
     def _push(self, item):
-        """Enqueue a (frame, pts_ms, epoch_id) item, discarding the oldest if
-        we are behind."""
+        """Enqueue a (frame, pts_ms, epoch_id, seen_at) item, discarding the
+        oldest if we are behind."""
         try:
             self.queue.put_nowait(item)
         except queue.Full:
@@ -455,8 +527,9 @@ class LiveFrameReader:
         window unresponsive - keypresses and the close button included.
 
         On "frame", last_pts_ms/last_epoch_id/last_seen_at describe that same
-        frame (last_seen_at is the best-known absolute UTC datetime, or None
-        if the stream has never been successfully anchored yet).
+        frame (last_seen_at is the best-known absolute UTC datetime, worked
+        out when the frame was decoded, or None if its epoch had not been
+        successfully anchored by then).
         """
         try:
             item = self.queue.get(timeout=timeout)
@@ -466,10 +539,10 @@ class LiveFrameReader:
             return "waiting", None
         if item is _EOS:
             return "eos", None
-        frame, pts_ms, epoch_id = item
+        frame, pts_ms, epoch_id, seen_at = item
         self.last_pts_ms = pts_ms
         self.last_epoch_id = epoch_id
-        self.last_seen_at = self._anchor.seen_at(pts_ms)
+        self.last_seen_at = seen_at
         return "frame", frame
 
     def stop(self):
