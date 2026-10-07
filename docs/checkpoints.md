@@ -101,8 +101,8 @@ Linked requirements: `GOV-FUN-008` through `GOV-FUN-010`.
 ## C7 - Submission package
 
 - [ ] Presentation draft covers every item in `GOV-SUB-001`.
-- [ ] HLD covers every item in `GOV-SUB-002`.
-- [ ] Scale plan includes compute, GPU, bandwidth, storage, HA/DR, security, rollout, and cost.
+- [x] HLD covers every item in `GOV-SUB-002`. [Sentinel-High-Level-Design.pdf](Sentinel-High-Level-Design.pdf) §2-§13; see the `GOV-SUB-002` ledger row for the section map. Teammate review remains.
+- [ ] Scale plan includes compute, GPU, bandwidth, storage, HA/DR, security, rollout, and cost. [Sentinel-High-Level-Design.pdf](Sentinel-High-Level-Design.pdf) §9 covers tiers, workload shares, the bandwidth argument, partitioning and recovery paths, and §11 security; GPU sizing, storage tiers, RPO/RTO, rollout waves, and cost are still missing from the document.
 - [ ] Own-feed video is 2-3 minutes and shows functioning software.
 - [ ] Government-feed video and timestamped output report reconcile.
 - [ ] Demo narration distinguishes built, measured, simulated, and proposed capabilities.

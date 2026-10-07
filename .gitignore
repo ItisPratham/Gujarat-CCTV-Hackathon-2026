@@ -70,18 +70,37 @@ backend/evidence/
 # checked in.
 /fixtures/live-test/
 
-# Government-mode recordings (backend/scripts/government_feed_relay.py,
-# app/services/government_mode.py): real footage from the government-
-# provided feeds (see multi-object-tracking/record_live_clips.py). The
-# *.mp4 clips + .json sidecars are deliberately tracked (via Git LFS --
-# see .gitattributes) for this submission -- an explicit re-include,
-# since the generic *.mp4 rule above would otherwise still catch these.
-# Only the relay's own local runtime state (mediamtx pid/log files, never
-# useful outside this machine) stays ignored.
-/recorded-streams/_relay/
-!/recorded-streams/*.mp4
-
 # IDE and OS
 .DS_Store
 .idea/
 .vscode/
+
+# Partial model-weight downloads
+*.part
+
+# Vehicle-model fine-tuning: scripts/, configs/, report_assets/ and the .md
+# write-ups are committed; generated and data folders stay local -- licensed
+# third-party datasets, real camera frames, training runs, weights and logs.
+/multi-object-tracking/finetune/raw/
+/multi-object-tracking/finetune/datasets/
+/multi-object-tracking/finetune/runs/
+/multi-object-tracking/finetune/weights/
+/multi-object-tracking/finetune/logs/
+/multi-object-tracking/finetune/**/*.zip
+
+# Government-mode recordings ARE tracked on this branch (main ignores the whole
+# folder instead). The explicit re-include is needed because the generic *.mp4
+# rule above would otherwise still catch them; it covers subdirectories too,
+# matching government_feed_relay.py's own recursive discovery. Only the relay's
+# local runtime state (pid, config and log files) stays ignored.
+#
+# Never add main's "/recorded-streams/" rule here: git cannot re-include a file
+# whose parent directory is excluded, so every new clip would silently become
+# uncommittable.
+/recorded-streams/_relay/
+!/recorded-streams/**/*.mp4
+
+# Third-party binaries fetched per machine, never vendored: mediamtx backs
+# the WebRTC/WHEP preview relay and the demo/government mode relays. Point
+# MEDIAMTX_BIN at wherever it lands on this machine.
+/tools/

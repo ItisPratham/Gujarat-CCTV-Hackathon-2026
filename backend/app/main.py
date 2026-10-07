@@ -5,11 +5,14 @@ from contextlib import asynccontextmanager
 
 from fastapi import Depends, FastAPI
 from fastapi.openapi.docs import get_swagger_ui_html
-from fastapi.responses import JSONResponse
+from fastapi.exception_handlers import http_exception_handler
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app import log_stream
+from app.config import get_settings
 from app.audit_middleware import append_access_audit
 from app.auth_service import AuthContext, ensure_seed_super_admin, get_current_auth
 from app.pipeline import webrtc_relay
@@ -19,6 +22,7 @@ from app.routers import (
     auth,
     cameras,
     catalogue_sources,
+    copilot,
     demo_mode,
     gap_analysis,
     government_mode,
@@ -47,10 +51,23 @@ async def lifespan(_app: FastAPI):
     analytics.kill_orphans_from_previous_run()
     webrtc_relay.kill_orphans_from_previous_run()
     await ensure_seed_super_admin()
+    # Say so at startup. The console hides the Copilot launcher when this is
+    # unset, which is right for an operator but leaves a developer hunting
+    # for a button that was never rendered.
+    if get_settings().openrouter_api_key:
+        logging.getLogger("sentinel.copilot").info(
+            "Copilot enabled (model: %s)", get_settings().openrouter_model
+        )
+    else:
+        logging.getLogger("sentinel.copilot").warning(
+            "Copilot disabled: OPENROUTER_API_KEY is not set in backend/.env. "
+            "The console will not show its launcher."
+        )
     # Monitoring requires an explicit operator action after every backend
     # restart, so no prior persisted intent may auto-start workers here --
     # see clear_persisted_intent.
     await analytics.clear_persisted_intent()
+    await investigate.reap_stuck_normalising_on_startup()
     await investigate.reconcile_ingest_on_startup()
     try:
         await webrtc_relay.ensure_mediamtx_running()
@@ -105,7 +122,11 @@ app = FastAPI(
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[
-        "http://localhost:5173", "http://127.0.0.1:5173",
+        "http://localhost:5173", "http://127.0.0.1:5173",  # Vite's default port
+        # Each console pins its own dev port with strictPort (see its
+        # vite.config.js), so both can run side by side.
+        "http://localhost:5174", "http://127.0.0.1:5174",  # frontend-v3
+        "http://localhost:5175", "http://127.0.0.1:5175",  # client
         "http://localhost:8000", "http://127.0.0.1:8000",
     ],
     allow_credentials=True,
@@ -135,6 +156,7 @@ app.include_router(webrtc.router, prefix="/api", tags=["webrtc"])
 app.include_router(investigate.router, prefix="/api", tags=["investigate"])
 app.include_router(demo_mode.router, prefix="/api", tags=["demo-mode"])
 app.include_router(government_mode.router, prefix="/api", tags=["government-mode"])
+app.include_router(copilot.router, prefix="/api", tags=["copilot"])
 
 
 @app.get("/api/health")
@@ -153,11 +175,24 @@ async def protected_docs(_auth: AuthContext = Depends(get_current_auth)):
 
 
 _REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(__file__)))
-_REACT_DIST_DIR = os.path.join(_REPO_ROOT, "frontend-v2", "dist")
+_REACT_DIST_DIR = os.path.join(_REPO_ROOT, "frontend-v3", "dist")
 
 # Static assets are public so the login page can load; all data/media APIs
-# called by the React application enforce authentication. The old vanilla UI
-# is deliberately not mounted because it has no login flow and would present
-# a misleading unauthenticated application shell.
+# called by the React application enforce authentication.
 if os.path.isdir(_REACT_DIST_DIR):
     app.mount("/", StaticFiles(directory=_REACT_DIST_DIR, html=True), name="frontend")
+
+_INDEX_HTML = os.path.join(_REACT_DIST_DIR, "index.html")
+
+
+@app.exception_handler(StarletteHTTPException)
+async def spa_fallback(request, exc):
+    # The console is a single-page app with client-side routes. A refreshed
+    # /alerts or a shared /journey/<plate> link reaches the server as an
+    # unknown path; serve index.html and let the router take over. API and
+    # media paths keep their real 404s.
+    path = request.url.path
+    looks_like_route = not path.startswith("/api") and "." not in path.rsplit("/", 1)[-1]
+    if exc.status_code == 404 and looks_like_route and os.path.isfile(_INDEX_HTML):
+        return FileResponse(_INDEX_HTML)
+    return await http_exception_handler(request, exc)

@@ -22,11 +22,12 @@ Read these files in order before starting work:
 2. [docs/requirements.md](docs/requirements.md) - authoritative requirement ledger and traceability matrix.
 3. [docs/approach.md](docs/approach.md) - recommended execution plan for a three-person team.
 4. [docs/architecture.md](docs/architecture.md) - accepted Phase 1 system shape and data flow.
-5. [DESIGN.md](DESIGN.md) - merged operator-console visual direction, tokens, component rules, and remaining evidence gaps.
-6. [docs/checkpoints.md](docs/checkpoints.md) - dated milestones and exit criteria.
-7. [docs/context-management.md](docs/context-management.md) - cross-machine and cross-LLM collaboration protocol.
-8. [docs/sandbox-access.md](docs/sandbox-access.md) - redacted local sandbox access checks, limits, and safe diagnostic commands.
-9. [AGENTS.md](AGENTS.md) - operating rules for coding agents.
+5. [docs/Sentinel-High-Level-Design.pdf](docs/Sentinel-High-Level-Design.pdf) - the submission Technical Proposal / High-Level Design (15 pages, dated 2026-09-01; the editable source is the `.docx` beside it): architecture, deployment, integration, ingestion, analytics and watchlists, alerting, statewide scale, security, department prerequisites, and measured performance.
+6. [DESIGN.md](DESIGN.md) - merged operator-console visual direction, tokens, component rules, and remaining evidence gaps.
+7. [docs/checkpoints.md](docs/checkpoints.md) - dated milestones and exit criteria.
+8. [docs/context-management.md](docs/context-management.md) - cross-machine and cross-LLM collaboration protocol.
+9. [docs/sandbox-access.md](docs/sandbox-access.md) - redacted local sandbox access checks, limits, and safe diagnostic commands.
+10. [AGENTS.md](AGENTS.md) - operating rules for coding agents.
 
 ## Current state
 
@@ -52,14 +53,17 @@ This is a team implementation decision, not an official rule. See [ADR 0001](doc
 |-- AGENTS.md
 |-- PROJECT_STATE.md
 |-- CONTRIBUTING.md
+|-- LICENSE
 |-- backend/
-|-- frontend-v2/
-|-- frontend/
+|-- frontend-v3/
+|-- client/
 |-- multi-object-tracking/
 |-- docs/
 |   |-- requirements.md
 |   |-- approach.md
 |   |-- architecture.md
+|   |-- Sentinel-High-Level-Design.pdf
+|   |-- Sentinel-High-Level-Design.docx
 |   |-- checkpoints.md
 |   |-- context-management.md
 |   |-- api.md
@@ -69,11 +73,12 @@ This is a team implementation decision, not an official rule. See [ADR 0001](doc
 |   |-- decisions/
 |   `-- handoffs/
 `-- .github/
+    |-- workflows/ci.yml
     |-- pull_request_template.md
     `-- ISSUE_TEMPLATE/
 ```
 
-`frontend-v2/` is the active and only served operator console. `frontend/` is retained as migration history but is not mounted because it has no authentication flow. The backend and analytics worker remain separate processes even though the backend is a modular monolith.
+`frontend-v3/` is the operator console the backend serves ([docs/frontend-v3-design.md](docs/frontend-v3-design.md)). `client/` is a second console over the same API, run from its own dev server on port 5175 ([client/README.md](client/README.md)); it adds the fine-tuned vehicle mode switch and the Copilot assistant panel. The earlier `frontend/` and `frontend-v2/` trees were removed on 2026-09-09; their history stays in Git. The backend and analytics worker remain separate processes even though the backend is a modular monolith.
 
 ## Branch and review workflow
 
@@ -104,9 +109,15 @@ A permanent `develop` branch is intentionally not used.
 
 ## Setup and run commands
 
-The API and persistence layer live in `backend/`. The active React console lives in `frontend-v2/`; a production build is served by FastAPI when `frontend-v2/dist/` exists. The vanilla `frontend/` is retained only as an unserved migration reference. The separate ANPR/person analytics environment is documented in [multi-object-tracking/README.md](multi-object-tracking/README.md). See [backend/README.md](backend/README.md) and [frontend-v2/README.md](frontend-v2/README.md).
+The API and persistence layer live in `backend/`. The active React console lives in `frontend-v3/`; a production build is served by FastAPI when `frontend-v3/dist/` exists. The separate ANPR/person analytics environment is documented in [multi-object-tracking/README.md](multi-object-tracking/README.md). See [backend/README.md](backend/README.md), [frontend-v3/README.md](frontend-v3/README.md), and [client/README.md](client/README.md).
+
+GitHub Actions ([.github/workflows/ci.yml](.github/workflows/ci.yml)) runs the lint/build of both consoles and the backend migration, fixture, smoke, RBAC, matching-policy, and journey-export suites against a PostGIS service on every push and pull request. It does not exercise the ML workers or any sandbox feed.
 
 The authenticated general smoke suite covers registry CRUD, health and maintenance history, CSV updates, catalogue sync, gap-report exports, watchlists, observations, matching, alerts, and journeys. A separate synthetic RBAC suite covers roles, approvals, grants, read/denial audit, maintenance controls, database-level audit immutability, and digest-verifiable archive download/delivery. They do not prove all-camera probe/survey/geocode completion, a provisioned immutable retention policy, official/live feed health, production identity security, or ML accuracy. A same-host clean-clone rehearsal passed on Python 3.13, and the project owner has confirmed a teammate second-machine rehearsal; keep a redacted reviewer transcript with the submission materials.
+
+## Licence
+
+MIT, see [LICENSE](LICENSE).
 
 ## Source priority
 

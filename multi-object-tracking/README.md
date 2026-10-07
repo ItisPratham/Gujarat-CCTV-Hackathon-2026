@@ -49,6 +49,32 @@ python -c "import torch; print(torch.__version__); print('MPS available:', torch
 The first worker start can download the YOLO model weights, so it may take
 longer than later starts.
 
+### Vehicle weights
+
+Weights (`*.pt`) are not in Git. There are two vehicle modes, chosen per
+camera, and a camera runs one or the other:
+
+- `vehicle` always uses stock COCO `yolo11x.pt`, which has no auto-rickshaw
+  class. Ultralytics downloads it on first use.
+- `vehicle_finetuned` uses a fine-tuned file named
+  `yolo11x-veh5-<timestamp>_best.pt` from this directory. The backend picks the
+  newest one it finds at startup, so restart it after adding a file. That model
+  has five classes (car, motorcycle, bus, truck, auto_rickshaw) and was trained
+  at 960 px. Share the file through the team channel. Without it, starting this
+  mode fails with a missing-weights error; `vehicle` is unaffected.
+
+`vehicle` never switches to the fine-tuned weights on its own. The choice is
+explicit so the two can be compared on the same camera. The `client/` console
+has the per-camera switch; from the API it is `mode=vehicle_finetuned` or the
+camera's `analytics_finetuned_enabled` flag (see `docs/api.md`).
+
+The workers read class ids from whichever weights they load, so either file
+works without a code change. Person and suspicious-activity workers keep their
+own models; do not point them at the vehicle weights. The training setup and a
+comparison of the two models are in [finetune/](finetune/README.md) and
+[finetune/v11x_fintune_comparison.md](finetune/v11x_fintune_comparison.md);
+those numbers come from that write-up's own datasets, not from sandbox feeds.
+
 ## Start and monitor one ANPR worker
 
 Use a camera ID already present in the registry. Every worker opens its own
@@ -78,25 +104,30 @@ active watchlist entry can then create an alert.
 
 ### Stream transport and timestamp behaviour
 
-**HLS preferred:**
-- HLS is preferred when both HLS and RTSP are registered because its media
-  playlist provides the authoritative `EXT-X-PROGRAM-DATE-TIME` anchor for
-  sighting timestamps.
-- The analytics supervisor launches workers over HLS when available.
+**RTSP/TCP inference with HLS fallback:**
 
-**RTSP-only custom streams:**
-- A manually-registered RTSP-only stream (no HLS) is passed directly to the
-  worker and forced to TCP via OpenCV/FFmpeg capture options, never falling
-  back to catalogue lookup.
-- RTSP-only sources can show detector telemetry, but cannot create timestamped
-  sightings or alerts until an authoritative source-time mapping is available.
-  The worker preserves packet timing and does not substitute frame-arrival time.
+- The analytics supervisor prefers a registered RTSP endpoint and forces TCP
+  through OpenCV's FFmpeg backend. This applies to catalogue and manually
+  registered streams; workers never fall back to hard-coded camera discovery.
+- When the same camera also has HLS, a failed RTSP open falls back to HLS. The
+  HLS media playlist remains the authoritative
+  `EXT-X-PROGRAM-DATE-TIME` anchor even while frames are decoded from RTSP.
+- A manually registered RTSP-only stream can still publish detector telemetry,
+  but cannot create timestamped sightings or alerts until an authoritative
+  source-time mapping is available. The worker preserves packet timing and
+  does not substitute frame-arrival time.
 
 **Browser playback:**
-- A browser cannot play raw RTSP. For operator viewing of an RTSP-only camera,
-  register an HLS or WHEP preview path as well.
+
+- A browser cannot play raw RTSP. The focused Live player asks the authenticated
+  backend for WHEP/WebRTC; FFmpeg pulls RTSP over TCP (or HLS if RTSP is absent),
+  republishes it into local MediaMTX, and MediaMTX serves WebRTC to the browser.
+- Grid tiles and the focused player's fallback remain HLS-based. An RTSP-only
+  camera is therefore focusable but has no grid playback or HLS fallback if
+  WebRTC negotiation fails.
 
 **Live-state semantics:**
+
 - The tile's "live" flag reflects the catalogue's `is_live` metadata and stored
   URL availability, **not** whether the player has actually buffered media.
 - The UI displays `connected` only after the HLS player buffers a fragment.

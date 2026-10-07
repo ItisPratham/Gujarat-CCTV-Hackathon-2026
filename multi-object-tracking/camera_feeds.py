@@ -46,9 +46,17 @@ from datetime import datetime, timedelta, timezone
 # the same trade with liveSyncDurationCount). If a camera ever fails to open
 # because its newest segment is still being written, the reader's existing
 # reconnect path retries; raise this toward -3 to trade latency for margin.
+# rtsp_transport;tcp: the sandbox's own integrator's guide requires this
+# ("force RTSP over TCP"). FFmpeg's RTSP default is UDP, which on the real
+# WAN path to the sandbox drops/reorders packets -- confirmed live: the
+# detector view showed heavy macroblock smearing (missing reference-frame
+# data corrupting everything until the next keyframe) while the tracker
+# itself kept running fine underneath. Harmless for the HLS candidate: an
+# option a demuxer doesn't recognise is just ignored (any resulting log
+# line is already silenced by quiet_ffmpeg()).
 os.environ.setdefault(
     "OPENCV_FFMPEG_CAPTURE_OPTIONS",
-    "timeout;60000000|rw_timeout;60000000|live_start_index;-1",
+    "rtsp_transport;tcp|timeout;60000000|rw_timeout;60000000|live_start_index;-1",
 )
 
 import cv2  # noqa: E402  (must follow the env var above)
@@ -273,8 +281,10 @@ class LiveFrameReader:
     """
 
     def __init__(self, url, buffer=2, reconnect=True, max_retries=0, name="live",
-                 max_drift_seconds=6.0):
+                 max_drift_seconds=6.0, fallback_url=None, timestamp_url=None):
         self.url = url
+        self.fallback_url = fallback_url if fallback_url and fallback_url != url else None
+        self.timestamp_url = timestamp_url or url
         self.queue = queue.Queue(maxsize=max(1, buffer))
         self.reconnect = reconnect
         self.max_retries = max_retries  # 0 = unlimited
@@ -301,11 +311,16 @@ class LiveFrameReader:
         self.width = 0
         self.height = 0
         self.fps = 0.0
+        self.transport = None
         self._error = None
         self.thread = threading.Thread(target=self._reader, daemon=True)
 
         # -- absolute time anchoring (see ProgramDateTimeAnchor) --
-        self._anchor = ProgramDateTimeAnchor(url)
+        # Frames may come from RTSP while absolute time comes from the same
+        # camera's HLS program-date-time metadata. The pairing is refreshed
+        # against the current frame PTS and reset on every reconnect/transport
+        # switch; frame-arrival wall time is never substituted.
+        self._anchor = ProgramDateTimeAnchor(self.timestamp_url)
         self.epoch_id = 0
         self._last_pts_ms = None  # last raw pts seen, to detect a discontinuity
         # Set by poll()/read() to describe the frame just returned.
@@ -327,16 +342,23 @@ class LiveFrameReader:
         return self
 
     def _connect(self):
-        cap = cv2.VideoCapture(self.url, cv2.CAP_FFMPEG)
-        if not cap.isOpened():
-            cap.release()
-            return None
-        # Keep OpenCV's own buffer shallow; our queue handles staleness.
-        cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
-        self.width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
-        self.height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
-        self.fps = cap.get(cv2.CAP_PROP_FPS) or 25.0
-        return cap
+        candidates = [self.url]
+        if self.fallback_url:
+            candidates.append(self.fallback_url)
+        for candidate in candidates:
+            cap = cv2.VideoCapture(candidate, cv2.CAP_FFMPEG)
+            if not cap.isOpened():
+                cap.release()
+                continue
+            # Keep OpenCV's own buffer shallow; our queue handles staleness.
+            cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
+            self.width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
+            self.height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
+            self.fps = cap.get(cv2.CAP_PROP_FPS) or 25.0
+            scheme = urllib.parse.urlparse(candidate).scheme.lower()
+            self.transport = "rtsp" if scheme in {"rtsp", "rtsps"} else "hls"
+            return cap
+        return None
 
     def _reader(self):
         attempt = 0

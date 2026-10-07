@@ -16,12 +16,11 @@ than introducing a new inconsistency between the two preview transports.
 import logging
 import secrets
 import time
-from urllib.parse import urljoin
+from urllib.parse import urljoin, urlparse
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import Response
-from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth_service import AuthContext, get_authorised_camera, get_current_auth
@@ -33,10 +32,6 @@ from app.pipeline import webrtc_relay
 logger = logging.getLogger("sentinel.webrtc")
 
 router = APIRouter()
-
-# hls_url is effectively static per camera; same reasoning and cache shape
-# as hls_proxy.py's own _hls_url_cache.
-_hls_url_cache: dict[str, str] = {}
 
 # Opaque session_id -> (real mediamtx WHEP resource URL, created_at). Never
 # hand the raw mediamtx URL (a 127.0.0.1 address, but still an internal
@@ -52,15 +47,16 @@ def _purge_stale_sessions() -> None:
         _sessions.pop(session_id, None)
 
 
-async def _resolve_hls_url(session: AsyncSession, camera_id: str) -> str:
-    hls_url = _hls_url_cache.get(camera_id)
-    if hls_url is None:
-        result = await session.execute(select(Camera.hls_url).where(Camera.camera_id == camera_id))
-        hls_url = result.scalar_one_or_none()
-        if not hls_url:
-            raise HTTPException(status_code=404, detail="Camera has no stream URL")
-        _hls_url_cache[camera_id] = hls_url
-    return hls_url
+def _preview_source(camera: Camera) -> tuple[str, str]:
+    """Prefer low-latency RTSP/TCP, falling back to HLS availability."""
+    if camera.rtsp_url:
+        scheme = urlparse(camera.rtsp_url).scheme.lower()
+        if scheme not in {"rtsp", "rtsps"}:
+            raise HTTPException(status_code=422, detail="Camera RTSP endpoint has an unsupported URL scheme")
+        return camera.rtsp_url, "rtsp"
+    if camera.hls_url:
+        return camera.hls_url, "hls"
+    raise HTTPException(status_code=404, detail="Camera has no RTSP or HLS preview source")
 
 
 @router.post("/webrtc/{camera_id}/whep")
@@ -70,12 +66,12 @@ async def webrtc_whep_offer(
     auth: AuthContext = Depends(get_current_auth),
     session: AsyncSession = Depends(get_session),
 ):
-    await get_authorised_camera(session, auth, camera_id, "viewer")
-    hls_url = await _resolve_hls_url(session, camera_id)
+    camera = await get_authorised_camera(session, auth, camera_id, "viewer")
+    source_url, source_transport = _preview_source(camera)
 
     settings = get_settings()
     try:
-        await webrtc_relay.ensure_relay_running(camera_id, hls_url)
+        await webrtc_relay.ensure_relay_running(camera_id, source_url, source_transport)
         await webrtc_relay.wait_path_ready(camera_id, settings.webrtc_relay_start_timeout_seconds)
     except RuntimeError as exc:
         raise HTTPException(status_code=502, detail=f"WebRTC relay failed to start: {exc}") from exc

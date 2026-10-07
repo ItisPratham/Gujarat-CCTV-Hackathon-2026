@@ -1,7 +1,7 @@
 """
 Live Car Tracking from HLS camera feeds
 =======================================
-Runs the vehicle tracker directly against a live camera from the corp8 ingest
+Runs the vehicle tracker directly against a live camera from the sandbox ingest
 API. No download step: OpenCV/FFmpeg decodes the HLS stream in place.
 
 Usage:
@@ -30,7 +30,7 @@ from ultralytics import YOLO
 import camera_feeds as feeds
 import plates as plates_mod
 import tracking_common as tc
-from car_tracking import VEHICLE_CLASSES, draw_overlays
+from car_tracking import VEHICLE_CLASSES, draw_overlays, use_model_classes
 
 # Stream throughput varies wildly between cameras (3 FPS to 22 FPS measured on
 # the same network). Use `camera_feeds.py --probe` to pick a healthy one.
@@ -93,6 +93,7 @@ def main():
     print(f"[Car Live] Device:  {device} (fp16={half}, imgsz={args.imgsz})")
 
     model = YOLO(args.model)
+    use_model_classes(model)
 
     print(f"[Car Live] Connecting (up to {args.open_timeout:.0f}s)...")
     reader = feeds.LiveFrameReader(url, buffer=args.buffer,

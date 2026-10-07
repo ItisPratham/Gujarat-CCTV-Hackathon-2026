@@ -1,0 +1,106 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  console:
+    name: Operator console (frontend-v3)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend-v3
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend-v3/package-lock.json
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run build
+
+  client:
+    name: Second console (client)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: client
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: client/package-lock.json
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run build
+
+  backend:
+    name: Backend API smoke suites
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgis/postgis:17-3.5
+        env:
+          POSTGRES_USER: sentinel
+          POSTGRES_PASSWORD: sentinel
+          POSTGRES_DB: sentinel
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U sentinel"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    defaults:
+      run:
+        working-directory: backend
+    env:
+      DATABASE_URL: postgresql+asyncpg://sentinel:sentinel@localhost:5432/sentinel
+      SYNC_DATABASE_URL: postgresql+psycopg2://sentinel:sentinel@localhost:5432/sentinel
+      # Non-routable sandbox values: the catalogue-sync check skips, nothing
+      # external is contacted, and no credential is needed.
+      SANDBOX_CATALOGUE_URL: https://provided-outside-git.invalid/api/ingest
+      SANDBOX_BROWSER_BASE_URL: https://provided-outside-git.invalid
+      SUPER_ADMIN_EMAIL: ci-admin@sentinel.test
+      SUPER_ADMIN_PASSWORD: ci-only-throwaway-password
+      WORKER_API_TOKEN: ci-only-throwaway-worker-token
+      # Outside the checkout: the backend refuses an archive destination inside the repository.
+      AUDIT_ARCHIVE_DIR: /tmp/sentinel-ci/audit-archive
+      RECORDINGS_DIR: /tmp/sentinel-ci/recordings
+      EVIDENCE_DIR: /tmp/sentinel-ci/evidence
+      SURVEY_DIR: /tmp/sentinel-ci/survey
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+      - name: System packages (ffmpeg for probes, Pango for WeasyPrint PDF export)
+        run: sudo apt-get update -q && sudo apt-get install -y -q ffmpeg libpango-1.0-0 libpangoft2-1.0-0
+      - run: pip install -r requirements.txt
+      - run: psql postgresql://sentinel:sentinel@localhost:5432/sentinel -c "CREATE EXTENSION IF NOT EXISTS postgis;"
+      - run: alembic upgrade head
+      - run: python scripts/seed_synthetic_demo.py && python scripts/seed_synthetic_demo.py --verify
+      - name: Start backend
+        run: |
+          mkdir -p "$AUDIT_ARCHIVE_DIR" "$RECORDINGS_DIR" "$EVIDENCE_DIR" "$SURVEY_DIR"
+          nohup uvicorn app.main:app --port 8000 > uvicorn.log 2>&1 &
+          curl --silent --retry 30 --retry-delay 1 --retry-connrefused --output /dev/null http://127.0.0.1:8000/api/health
+      - run: python scripts/smoke_test.py
+      - run: python scripts/rbac_smoke_test.py
+      - run: python scripts/matching_policy_test.py
+      - run: python scripts/journey_export_test.py
+      - run: python scripts/analytics_source_selection_test.py
+      # No database or model key needed: the Copilot suite runs against fakes.
+      - run: python -m pytest -q
+      # investigate_smoke_test.py needs the multi-object-tracking ML venv for
+      # its ingest checks and stays a documented manual run.
+      - name: Backend log
+        if: always()
+        run: tail -n 100 uvicorn.log

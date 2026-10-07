@@ -29,6 +29,7 @@ from sqlalchemy import delete
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth_service import AuthContext, add_audit_event
+from app.config import get_settings
 from app.models.alert import Alert
 from app.models.analytics_count import AnalyticsCount
 from app.models.auth import Department
@@ -49,8 +50,8 @@ _MANIFEST_PATH = os.path.join(_FIXTURE_DIR, "manifest.json")
 # rtsp_url() -- duplicated rather than imported so this app package never
 # depends on backend/scripts (the dependency runs the other way: scripts
 # import from app, not app from scripts).
-_RELAY_HLS_PORT = 8888
-_RELAY_RTSP_PORT = 8554
+_RELAY_HLS_PORT = 8898
+_RELAY_RTSP_PORT = 8567  # see live_test_relay.py's own port comment
 _ROLE_CAMERA_ID_PREFIX = "test-camera-"
 
 DEMO_DEPARTMENT = "Police"
@@ -134,10 +135,20 @@ async def get_status() -> DemoModeStatus:
     return _status_from_state(demo_state.load())
 
 
+def _relay_env() -> dict:
+    # live_test_relay.py is a standalone script (no pydantic-settings import),
+    # so it can't see Settings.mediamtx_bin on its own -- and since this
+    # backend is normally launched as plain `uvicorn app.main:app` (no
+    # --env-file, no dotenv-into-os.environ step), .env-only values like
+    # MEDIAMTX_BIN never reach os.environ here either. Resolve it the same
+    # way the in-process webrtc relay does and forward it explicitly.
+    return {**os.environ, "MEDIAMTX_BIN": get_settings().mediamtx_bin}
+
+
 def _start_relay() -> None:
     result = subprocess.run(
         [sys.executable, _RELAY_SCRIPT, "start"],
-        cwd=_BACKEND_DIR, capture_output=True, text=True, timeout=40,
+        cwd=_BACKEND_DIR, capture_output=True, text=True, timeout=40, env=_relay_env(),
     )
     if result.returncode != 0:
         raise RuntimeError(
@@ -156,6 +167,15 @@ def _stop_relay() -> None:
 async def enable(session: AsyncSession, auth: AuthContext) -> DemoModeStatus:
     existing = demo_state.load()
     if existing:
+        # The state file surviving does not mean the relay is still alive --
+        # a backend restart, a closed terminal, or a machine sleep can kill
+        # the mediamtx/ffmpeg processes while this file just sits there.
+        # _start_relay() -> live_test_relay.py's own cmd_start is already
+        # idempotent per-process (checks what is still running and only (re)starts what's
+        # actually dead), so re-running it here is cheap when everything is
+        # fine and self-healing when it isn't -- no separate liveness check
+        # needed, and no manual disable/enable cycle required to recover.
+        _start_relay()
         return _status_from_state(existing)
 
     # Mutually exclusive with government_mode: it deliberately does the

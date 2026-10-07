@@ -11,8 +11,30 @@ class Settings(BaseSettings):
 
     # Intentionally non-routable defaults. Supply authorised values through a
     # local .env or process environment; endpoint hosts do not belong in Git.
+    # For the 2026-09-01 Integrator's Guide sandbox (Sentinel Camera Grid):
+    #   sandbox_catalogue_url = "https://<sandbox-host>/cameras.json"
+    #   sandbox_browser_base_url = "https://<sandbox-host>"
     sandbox_catalogue_url: str = "https://provided-outside-git.invalid/api/ingest"
     sandbox_browser_base_url: str = "https://provided-outside-git.invalid"
+    # 2026-09-01 integrator's guide update: the catalogue and HLS host now
+    # Session password for gated catalogues. The 2026-09-01 Integrator's Guide
+    # sandbox (Sentinel Camera Grid) gates catalogue/HLS behind a login:
+    # the backend POSTs this password to {sandbox_browser_base_url}/auth/login
+    # for a session cookie (see fetch_catalogue() in app/pipeline/catalogue.py).
+    # None (the default) means "no login step", so legacy no-auth sandboxes
+    # continue to work unchanged.
+    sandbox_access_password: str | None = None
+    # Direct media host for RTSP and WebRTC/WHEP endpoints. When set, the
+    # backend constructs media URLs from this host and the configured ports
+    # (see parse_gov_feed_catalogue in app/pipeline/catalogue.py):
+    #   RTSP: rtsp://{sandbox_stream_host}:{sandbox_rtsp_port}/stream/{camera_id}
+    #   WHEP: http://{sandbox_stream_host}:{sandbox_webrtc_port}/stream/{camera_id}/whep
+    # Media is served unauthenticated directly off this IP/host, never through
+    # the CDN/browser host above. None (the default) disables this path, so
+    # only catalogues that provide full URLs in the feed are used instead.
+    sandbox_stream_host: str | None = None
+    sandbox_rtsp_port: int = 8554
+    sandbox_webrtc_port: int = 8889
 
     survey_dir: str = "survey"
 
@@ -42,6 +64,17 @@ class Settings(BaseSettings):
     # Its own budget so it never competes with the mandatory ANPR pool.
     # Override via MAX_CONCURRENT_SUSPICIOUS_WORKERS.
     max_concurrent_suspicious_workers: int = 3
+    # ANPR finetuned mode: the fine-tuned veh5 checkpoint (adds auto_rickshaw;
+    # see multi-object-tracking/finetune/v11x_fintune_comparison.md), run
+    # through the exact same worker/pipeline as vehicle mode. Mutually
+    # exclusive with vehicle mode per camera (see _apply_operator_update).
+    # It gets the same three-worker demo profile as baseline vehicle mode.
+    # Same caveat as that
+    # cap: this build's GPU has documented VRAM limits (see
+    # finetune/decision.md D7), so lower it on a smaller machine rather than
+    # treating three concurrent yolo11x-class workers as a promise. Override
+    # via MAX_CONCURRENT_VEHICLE_FINETUNED_WORKERS.
+    max_concurrent_vehicle_finetuned_workers: int = 3
     analytics_open_timeout_seconds: float = 60.0
 
     # Demo authentication. The account identity may be stable, but its secret
@@ -63,6 +96,24 @@ class Settings(BaseSettings):
     # Service-to-service authentication for analytics workers posting
     # observations/counts. This is separate from human browser sessions.
     worker_api_token: str | None = None
+
+    # Copilot: the conversational agent (app/agent). OpenRouter speaks the
+    # OpenAI chat-completions shape, so it is called with httpx rather than
+    # an SDK. Server-side only -- the key must never reach the browser, so
+    # it lives here and not in any VITE_* variable, which Vite compiles into
+    # the bundle. Unset disables the endpoint with a 503 and hides the
+    # launcher, rather than failing per request.
+    openrouter_api_key: str | None = None
+    # Must support native tool calling ("tools" in the model's
+    # supported_parameters on OpenRouter) -- without it the Copilot can only
+    # chat, which is not the feature. gpt-5-mini is the cost/accuracy knee:
+    # reliable on multi-tool turns at roughly a tenth of Sonnet's price.
+    openrouter_model: str = "openai/gpt-5-mini"
+    openrouter_base_url: str = "https://openrouter.ai/api/v1"
+    # Bounds one user turn. Without it a model that keeps calling tools can
+    # spend an unbounded number of paid completions on a single message.
+    copilot_max_tool_iterations: int = 8
+    copilot_request_timeout_seconds: float = 60.0
 
     # Investigate: offline recordings uploaded for forensic search.
     recordings_dir: str = "recordings"

@@ -28,6 +28,10 @@ class CameraOut(BaseModel):
     # Analytics can additionally consume RTSP/TCP. This is intentionally a
     # capability flag rather than an endpoint so it cannot leak source URLs.
     analytics_stream_available: bool
+    # Focused preview can be relayed to WHEP/WebRTC from RTSP or HLS. Dropped
+    # by accident in an earlier merge, which silently pinned every focused
+    # player to the HLS fallback; docs/api.md always documented it.
+    webrtc_preview_available: bool
 
     codec: str | None
     width: int | None
@@ -56,6 +60,7 @@ class CameraOut(BaseModel):
     last_successful_connect: datetime | None
     health_reason: str | None
     analytics_enabled: bool
+    analytics_finetuned_enabled: bool
 
     # A plain internal reference id, not sensitive like the source's URL/
     # credential fields -- NULL means the official sandbox catalogue sync
@@ -107,6 +112,7 @@ class CameraOperatorUpdate(BaseModel):
     anpr_notes: str | None = None
 
     analytics_enabled: bool | None = None
+    analytics_finetuned_enabled: bool | None = None
 
     def validate_choices(self) -> list[str]:
         return _validate_choice_fields(

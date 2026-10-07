@@ -2,7 +2,7 @@
 
 FastAPI + PostgreSQL/PostGIS implementation of the camera registry and onboarding pipeline described in [../docs/model1-build-spec.md](../docs/model1-build-spec.md).
 
-The active operator console is `frontend-v2/`. FastAPI serves its production build at `/` when `frontend-v2/dist/` exists. The old vanilla UI remains in the repository as historical migration context but is not served because it has no authentication flow.
+The active operator console is `frontend-v3/`. FastAPI serves its production build at `/` when `frontend-v3/dist/` exists. The old vanilla UI remains in the repository as historical migration context but is not served because it has no authentication flow.
 
 ## Prerequisites
 
@@ -51,13 +51,13 @@ real identifiers are included. See [fixtures/README.md](fixtures/README.md).
 
 ```bash
 # from the repository root
-cd frontend-v2
+cd frontend-v3
 npm ci
 npm run lint
 npm run build
 ```
 
-Return to the repository root before starting the backend. A successful build creates `frontend-v2/dist/`, which FastAPI serves at `/`. For frontend development with hot reload, follow [../frontend-v2/README.md](../frontend-v2/README.md) instead.
+Return to the repository root before starting the backend. A successful build creates `frontend-v3/dist/`, which FastAPI serves at `/`. For frontend development with hot reload, follow [../frontend-v3/README.md](../frontend-v3/README.md) instead.
 
 ## Run
 
@@ -121,4 +121,16 @@ The default run is not a complete offline or deterministic test suite: its catal
 
 The optional `--live` test probes for a currently reachable camera rather than assuming a fixed ID. It reports worker lifecycle separately from whether a plate happened to be confirmed during the run. Do not use `--live` for routine verification, and never retain observed identifiers or footage in Git or shared logs.
 
-No other automated tests exist yet.
+`tests/` (pytest) covers the Copilot only: the tool registry's contract, permission handling, and the SSE protocol, against fakes, so it needs no database and no model key. Run it with `.venv/bin/python -m pytest`. It cannot show that the system prompt behaves; `scripts/copilot.py prompts` does that against a real model and costs API credit.
+
+## Copilot
+
+`app/agent/` is a conversational assistant behind `POST /api/copilot/chat` (contract in [docs/api.md](../docs/api.md), rationale in [ADR 0004](../docs/decisions/0004-copilot-in-process-agent.md)). It runs in-process so its tools execute under the caller's own `AuthContext`; scope never comes from the model, and the registry holds no delete or administration tool.
+
+It is off unless `OPENROUTER_API_KEY` is set in `backend/.env`. Startup logs which way it went. The key is server-side only: never put it in a `VITE_*` variable, which Vite compiles into the browser bundle. With the key set, the backend makes outbound calls to the configured model provider and each turn costs API credit.
+
+```bash
+.venv/bin/python scripts/copilot.py key              # balance, configured model, cost per exchange
+.venv/bin/python scripts/copilot.py tools            # every read tool against the configured database
+.venv/bin/python scripts/copilot.py prompts          # behaviour checklist against the real model
+```

@@ -36,6 +36,7 @@ from datetime import datetime, timezone
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth_service import AuthContext, add_audit_event
+from app.config import get_settings
 from app.models.camera import Camera
 from app.schemas import GovernmentModeStatus
 from app.services import demo_state
@@ -51,8 +52,8 @@ _STATE_PATH = os.path.join(_RECORDING_DIR, "_relay", "government_mode_state.json
 # hls_url()/rtsp_url() -- duplicated rather than imported for the same
 # reason demo_mode.py duplicates live_test_relay.py's: this app package
 # never depends on backend/scripts.
-_RELAY_HLS_PORT = 8890
-_RELAY_RTSP_PORT = 8556
+_RELAY_HLS_PORT = 8900
+_RELAY_RTSP_PORT = 8566
 _PATH_PREFIX = "gov-camera-"
 
 
@@ -67,29 +68,43 @@ def _relay_rtsp_url(camera_id: str) -> str:
 def _discover_recordings() -> dict[str, str]:
     """Must stay in lockstep with government_feed_relay.py's own
     discover_recordings() -- same completed-recording-plus-sidecar,
-    latest-wins logic, so this module's camera_id -> hls/rtsp swap always
-    matches whatever the relay actually ends up serving."""
+    latest-wins logic (including subdirectories, e.g. an operator's own
+    "newly added clips/" folder), so this module's camera_id -> hls/rtsp
+    swap always matches whatever the relay actually ends up serving."""
     if not os.path.isdir(_RECORDING_DIR):
         return {}
+    state_dir = os.path.dirname(_STATE_PATH)
     best: dict[str, tuple[str, str]] = {}
-    for entry in sorted(os.listdir(_RECORDING_DIR)):
-        if not entry.endswith(".json"):
-            continue
-        try:
-            with open(os.path.join(_RECORDING_DIR, entry)) as f:
-                meta = json.load(f)
-        except (OSError, json.JSONDecodeError):
-            continue
-        camera_id = meta.get("camera_id")
-        if not camera_id:
-            continue
-        clip_path = os.path.join(_RECORDING_DIR, entry[: -len(".json")] + ".mp4")
-        if not os.path.isfile(clip_path):
-            continue
-        recorded_at = meta.get("recorded_at_utc", "")
-        current = best.get(camera_id)
-        if current is None or recorded_at > current[0]:
-            best[camera_id] = (recorded_at, clip_path)
+    for root, dirs, files in os.walk(_RECORDING_DIR):
+        dirs[:] = [d for d in dirs if os.path.join(root, d) != state_dir]
+        for entry in sorted(files):
+            if not entry.endswith(".json"):
+                continue
+            try:
+                with open(os.path.join(root, entry)) as f:
+                    meta = json.load(f)
+            except (OSError, json.JSONDecodeError):
+                continue
+            camera_id = meta.get("camera_id")
+            if not camera_id:
+                continue
+            # Normally the sidecar and clip share a basename (one recording,
+            # one camera). An explicit "clip_path" (a filename relative to
+            # the sidecar's own directory) lets several camera_ids re-onboard
+            # the *same* physical recording under different identities --
+            # e.g. building a multi-stop journey demo along a real corridor
+            # from one clip, without duplicating tens of MB of video per stop.
+            explicit_clip = meta.get("clip_path")
+            clip_path = (
+                os.path.join(root, explicit_clip) if explicit_clip
+                else os.path.join(root, entry[: -len(".json")] + ".mp4")
+            )
+            if not os.path.isfile(clip_path):
+                continue
+            recorded_at = meta.get("recorded_at_utc", "")
+            current = best.get(camera_id)
+            if current is None or recorded_at > current[0]:
+                best[camera_id] = (recorded_at, clip_path)
     return {camera_id: clip_path for camera_id, (_, clip_path) in best.items()}
 
 
@@ -134,10 +149,20 @@ async def get_status() -> GovernmentModeStatus:
     return _status_from_state(_load_gov_state())
 
 
+def _relay_env() -> dict:
+    # government_feed_relay.py is a standalone script (no pydantic-settings
+    # import), so it can't see Settings.mediamtx_bin on its own -- and since
+    # this backend is normally launched as plain `uvicorn app.main:app` (no
+    # --env-file, no dotenv-into-os.environ step), .env-only values like
+    # MEDIAMTX_BIN never reach os.environ here either. Resolve it the same
+    # way the in-process webrtc relay does and forward it explicitly.
+    return {**os.environ, "MEDIAMTX_BIN": get_settings().mediamtx_bin}
+
+
 def _start_relay() -> None:
     result = subprocess.run(
         [sys.executable, _RELAY_SCRIPT, "start"],
-        cwd=_BACKEND_DIR, capture_output=True, text=True, timeout=40,
+        cwd=_BACKEND_DIR, capture_output=True, text=True, timeout=40, env=_relay_env(),
     )
     if result.returncode != 0:
         raise RuntimeError(
@@ -156,6 +181,16 @@ def _stop_relay() -> None:
 async def enable(session: AsyncSession, auth: AuthContext) -> GovernmentModeStatus:
     existing = _load_gov_state()
     if existing:
+        # The state file surviving does not mean the relay is still alive --
+        # a backend restart, a closed terminal, or a machine sleep can kill
+        # the mediamtx/ffmpeg processes while this file just sits there.
+        # _start_relay() -> government_feed_relay.py's own cmd_start is
+        # already idempotent per-process (checks what is still running and only
+        # (re)starts what's actually dead), so re-running it here is cheap
+        # when everything is fine and self-healing when it isn't -- no
+        # separate liveness check needed, and no manual disable/enable
+        # cycle required to recover.
+        _start_relay()
         return _status_from_state(existing)
 
     if demo_state.is_active():
