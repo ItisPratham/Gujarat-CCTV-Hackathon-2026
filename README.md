@@ -56,6 +56,7 @@ This is a team implementation decision, not an official rule. See [ADR 0001](doc
 |-- LICENSE
 |-- backend/
 |-- frontend-v3/
+|-- client/
 |-- multi-object-tracking/
 |-- docs/
 |   |-- requirements.md
@@ -77,7 +78,7 @@ This is a team implementation decision, not an official rule. See [ADR 0001](doc
     `-- ISSUE_TEMPLATE/
 ```
 
-`frontend-v3/` is the only operator console ([docs/frontend-v3-design.md](docs/frontend-v3-design.md)). The earlier `frontend/` and `frontend-v2/` trees were removed on 2026-09-09; their history stays in Git. The backend and analytics worker remain separate processes even though the backend is a modular monolith.
+`frontend-v3/` is the operator console the backend serves ([docs/frontend-v3-design.md](docs/frontend-v3-design.md)). `client/` is a second console over the same API, run from its own dev server on port 5175 ([client/README.md](client/README.md)); it adds the fine-tuned vehicle mode switch and the Copilot assistant panel. The earlier `frontend/` and `frontend-v2/` trees were removed on 2026-09-09; their history stays in Git. The backend and analytics worker remain separate processes even though the backend is a modular monolith.
 
 ## Branch and review workflow
 
@@ -108,9 +109,9 @@ A permanent `develop` branch is intentionally not used.
 
 ## Setup and run commands
 
-The API and persistence layer live in `backend/`. The active React console lives in `frontend-v3/`; a production build is served by FastAPI when `frontend-v3/dist/` exists. The separate ANPR/person analytics environment is documented in [multi-object-tracking/README.md](multi-object-tracking/README.md). See [backend/README.md](backend/README.md) and [frontend-v3/README.md](frontend-v3/README.md).
+The API and persistence layer live in `backend/`. The active React console lives in `frontend-v3/`; a production build is served by FastAPI when `frontend-v3/dist/` exists. The separate ANPR/person analytics environment is documented in [multi-object-tracking/README.md](multi-object-tracking/README.md). See [backend/README.md](backend/README.md), [frontend-v3/README.md](frontend-v3/README.md), and [client/README.md](client/README.md).
 
-GitHub Actions ([.github/workflows/ci.yml](.github/workflows/ci.yml)) runs the console lint/build and the backend migration, fixture, smoke, RBAC, matching-policy, and journey-export suites against a PostGIS service on every push and pull request. It does not exercise the ML workers or any sandbox feed.
+GitHub Actions ([.github/workflows/ci.yml](.github/workflows/ci.yml)) runs the lint/build of both consoles and the backend migration, fixture, smoke, RBAC, matching-policy, and journey-export suites against a PostGIS service on every push and pull request. It does not exercise the ML workers or any sandbox feed.
 
 The authenticated general smoke suite covers registry CRUD, health and maintenance history, CSV updates, catalogue sync, gap-report exports, watchlists, observations, matching, alerts, and journeys. A separate synthetic RBAC suite covers roles, approvals, grants, read/denial audit, maintenance controls, database-level audit immutability, and digest-verifiable archive download/delivery. They do not prove all-camera probe/survey/geocode completion, a provisioned immutable retention policy, official/live feed health, production identity security, or ML accuracy. A same-host clean-clone rehearsal passed on Python 3.13, and the project owner has confirmed a teammate second-machine rehearsal; keep a redacted reviewer transcript with the submission materials.
 

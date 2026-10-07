@@ -23,6 +23,23 @@ jobs:
       - run: npm run lint
       - run: npm run build
 
+  client:
+    name: Second console (client)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: client
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: client/package-lock.json
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run build
+
   backend:
     name: Backend API smoke suites
     runs-on: ubuntu-latest
@@ -80,6 +97,8 @@ jobs:
       - run: python scripts/matching_policy_test.py
       - run: python scripts/journey_export_test.py
       - run: python scripts/analytics_source_selection_test.py
+      # No database or model key needed: the Copilot suite runs against fakes.
+      - run: python -m pytest -q
       # investigate_smoke_test.py needs the multi-object-tracking ML venv for
       # its ingest checks and stays a documented manual run.
       - name: Backend log
