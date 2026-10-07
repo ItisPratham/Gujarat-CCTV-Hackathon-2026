@@ -118,16 +118,19 @@ frontend-v3/
 ```bash
 cd frontend-v3
 npm install
-npm run dev -- --port 5175
+npm run dev
 ```
+
+The dev server is pinned to port 5174 in `vite.config.js` (`strictPort`), which
+the backend's CORS allowlist names. `client/` pins 5175, so both run together.
 
 Or via `.claude/launch.json`:
 ```json
 {
   "name": "frontend-v3",
   "runtimeExecutable": "npm",
-  "runtimeArgs": ["--prefix", "frontend-v3", "run", "dev", "--", "--host", "--port", "5175"],
-  "port": 5175
+  "runtimeArgs": ["--prefix", "frontend-v3", "run", "dev"],
+  "port": 5174
 }
 ```
 

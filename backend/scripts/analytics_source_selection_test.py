@@ -36,6 +36,7 @@ def camera(camera_id: str, *, hls_url: str | None = None, rtsp_url: str | None =
         hls_url=hls_url,
         rtsp_url=rtsp_url,
         analytics_enabled=False,
+        analytics_finetuned_enabled=False,
         created_at=datetime.now(timezone.utc),
         updated_at=datetime.now(timezone.utc),
     )

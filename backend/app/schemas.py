@@ -28,7 +28,9 @@ class CameraOut(BaseModel):
     # Analytics can additionally consume RTSP/TCP. This is intentionally a
     # capability flag rather than an endpoint so it cannot leak source URLs.
     analytics_stream_available: bool
-    # Focused preview can be relayed to WHEP/WebRTC from RTSP or HLS.
+    # Focused preview can be relayed to WHEP/WebRTC from RTSP or HLS. Dropped
+    # by accident in an earlier merge, which silently pinned every focused
+    # player to the HLS fallback; docs/api.md always documented it.
     webrtc_preview_available: bool
 
     codec: str | None
@@ -58,6 +60,7 @@ class CameraOut(BaseModel):
     last_successful_connect: datetime | None
     health_reason: str | None
     analytics_enabled: bool
+    analytics_finetuned_enabled: bool
 
     # A plain internal reference id, not sensitive like the source's URL/
     # credential fields -- NULL means the official sandbox catalogue sync
@@ -109,6 +112,7 @@ class CameraOperatorUpdate(BaseModel):
     anpr_notes: str | None = None
 
     analytics_enabled: bool | None = None
+    analytics_finetuned_enabled: bool | None = None
 
     def validate_choices(self) -> list[str]:
         return _validate_choice_fields(
@@ -838,3 +842,26 @@ class SubjectOut(BaseModel):
 
 class TrackLinkRequest(BaseModel):
     subject_id: int
+
+
+class CameraSightingReportRow(BaseModel):
+    sequence: int
+    sighting_id: int
+    seen_at: datetime
+    plate: str | None
+    confidence: float | None
+    vehicle_type: str | None
+    evidence_url: str | None
+
+
+class CameraSightingReport(BaseModel):
+    camera_id: str
+    camera_name: str
+    location_text: str
+    department: str | None
+    generated_at: datetime
+    sighting_count: int
+    distinct_plate_count: int
+    first_seen: datetime | None
+    last_seen: datetime | None
+    rows: list[CameraSightingReportRow]

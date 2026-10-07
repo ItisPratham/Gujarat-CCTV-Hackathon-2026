@@ -121,4 +121,16 @@ The default run is not a complete offline or deterministic test suite: its catal
 
 The optional `--live` test probes for a currently reachable camera rather than assuming a fixed ID. It reports worker lifecycle separately from whether a plate happened to be confirmed during the run. Do not use `--live` for routine verification, and never retain observed identifiers or footage in Git or shared logs.
 
-No other automated tests exist yet.
+`tests/` (pytest) covers the Copilot only: the tool registry's contract, permission handling, and the SSE protocol, against fakes, so it needs no database and no model key. Run it with `.venv/bin/python -m pytest`. It cannot show that the system prompt behaves; `scripts/copilot.py prompts` does that against a real model and costs API credit.
+
+## Copilot
+
+`app/agent/` is a conversational assistant behind `POST /api/copilot/chat` (contract in [docs/api.md](../docs/api.md), rationale in [ADR 0004](../docs/decisions/0004-copilot-in-process-agent.md)). It runs in-process so its tools execute under the caller's own `AuthContext`; scope never comes from the model, and the registry holds no delete or administration tool.
+
+It is off unless `OPENROUTER_API_KEY` is set in `backend/.env`. Startup logs which way it went. The key is server-side only: never put it in a `VITE_*` variable, which Vite compiles into the browser bundle. With the key set, the backend makes outbound calls to the configured model provider and each turn costs API credit.
+
+```bash
+.venv/bin/python scripts/copilot.py key              # balance, configured model, cost per exchange
+.venv/bin/python scripts/copilot.py tools            # every read tool against the configured database
+.venv/bin/python scripts/copilot.py prompts          # behaviour checklist against the real model
+```

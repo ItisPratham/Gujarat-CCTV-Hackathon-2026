@@ -12,6 +12,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app import log_stream
+from app.config import get_settings
 from app.audit_middleware import append_access_audit
 from app.auth_service import AuthContext, ensure_seed_super_admin, get_current_auth
 from app.pipeline import webrtc_relay
@@ -21,6 +22,7 @@ from app.routers import (
     auth,
     cameras,
     catalogue_sources,
+    copilot,
     gap_analysis,
     hls_proxy,
     investigate,
@@ -47,10 +49,23 @@ async def lifespan(_app: FastAPI):
     analytics.kill_orphans_from_previous_run()
     webrtc_relay.kill_orphans_from_previous_run()
     await ensure_seed_super_admin()
+    # Say so at startup. The console hides the Copilot launcher when this is
+    # unset, which is right for an operator but leaves a developer hunting
+    # for a button that was never rendered.
+    if get_settings().openrouter_api_key:
+        logging.getLogger("sentinel.copilot").info(
+            "Copilot enabled (model: %s)", get_settings().openrouter_model
+        )
+    else:
+        logging.getLogger("sentinel.copilot").warning(
+            "Copilot disabled: OPENROUTER_API_KEY is not set in backend/.env. "
+            "The console will not show its launcher."
+        )
     # Monitoring requires an explicit operator action after every backend
     # restart, so no prior persisted intent may auto-start workers here --
     # see clear_persisted_intent.
     await analytics.clear_persisted_intent()
+    await investigate.reap_stuck_normalising_on_startup()
     await investigate.reconcile_ingest_on_startup()
     try:
         await webrtc_relay.ensure_mediamtx_running()
@@ -105,7 +120,11 @@ app = FastAPI(
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[
-        "http://localhost:5173", "http://127.0.0.1:5173",
+        "http://localhost:5173", "http://127.0.0.1:5173",  # Vite's default port
+        # Each console pins its own dev port with strictPort (see its
+        # vite.config.js), so both can run side by side.
+        "http://localhost:5174", "http://127.0.0.1:5174",  # frontend-v3
+        "http://localhost:5175", "http://127.0.0.1:5175",  # client
         "http://localhost:8000", "http://127.0.0.1:8000",
     ],
     allow_credentials=True,
@@ -133,6 +152,7 @@ app.include_router(analytics.router, prefix="/api", tags=["analytics"])
 app.include_router(hls_proxy.router, prefix="/api", tags=["hls-proxy"])
 app.include_router(webrtc.router, prefix="/api", tags=["webrtc"])
 app.include_router(investigate.router, prefix="/api", tags=["investigate"])
+app.include_router(copilot.router, prefix="/api", tags=["copilot"])
 
 
 @app.get("/api/health")
