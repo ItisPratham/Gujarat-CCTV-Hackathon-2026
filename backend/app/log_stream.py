@@ -3,9 +3,10 @@
 Two sources are exposed to the frontend over Server-Sent Events (see
 routers/logs.py):
 
-  * "backend"  -- this process's own logging output (uvicorn + the sentinel.*
-                  loggers), captured by attaching RingBufferHandler to the
-                  root logger at startup.
+  * "backend"  -- this process's own logging output (the sentinel.* loggers
+                  and any library logger that propagates to root; not
+                  uvicorn's own -- see install()), captured by attaching
+                  RingBufferHandler to the root logger at startup.
   * "workers"  -- the ANPR/person inference subprocesses, which write to
                   multi-object-tracking/worker_logs/camera-<id>-<mode>.log;
                   tailed from disk on demand.
@@ -14,6 +15,11 @@ Everything is in-memory and best-effort: a bounded ring buffer for backend
 records, and byte-offset tailing for worker files. Nothing here is persisted
 by this module, and a failure to capture a log line must never disturb the
 thing being logged -- every path is guarded.
+
+Every line from either source goes through redact_urls() before it is
+buffered or returned, so no upstream endpoint reaches a viewer. That is a
+second layer only: the routes are super-admin only, and that restriction is
+what protects the camera ids and plate reads these lines also carry.
 
 The ring buffer is thread-safe (a logging handler can emit from any thread --
 uvicorn's, the event loop's, a worker pool's) and hands out entries by a
@@ -27,11 +33,27 @@ from __future__ import annotations
 import itertools
 import logging
 import os
+import re
 import threading
 import time
 from collections import deque
 from glob import glob
 from pathlib import Path
+
+# Any scheme, not a fixed list: ffmpeg reports a failed connect as
+# tcp://host:port, and a database URL is postgresql+asyncpg://. The scheme
+# length is bounded so a long unbroken token cannot make the scan quadratic.
+_URL_RE = re.compile(r"([a-z][a-z0-9+.-]{1,30})://\S+", re.IGNORECASE)
+
+
+def redact_urls(text: str) -> str:
+    """Replace every URL in `text` with `<scheme>://<redacted>`, dropping
+    host, credentials, path and query alike."""
+    # ponytail: only scheme://... is recognised. A bare host:port or IP with
+    # no scheme passes through; the super-admin gate covers those. Redact the
+    # configured sandbox hosts by value if a wider audience ever returns.
+    return _URL_RE.sub(r"\1://<redacted>", text)
+
 
 # The Logs panel is a live tail that keeps only the last ~50 lines, so the
 # server-side backlog a viewer receives on connect is capped to match --
@@ -55,7 +77,7 @@ class RingBufferHandler(logging.Handler):
                 "ts": record.created,
                 "level": record.levelname,
                 "logger": record.name,
-                "msg": self.format(record),
+                "msg": redact_urls(self.format(record)),
             }
             with _lock:
                 _buffer.append(entry)
@@ -71,9 +93,11 @@ def backend_entries_since(seq: int) -> list[dict]:
 
 
 def install(level: int = logging.INFO) -> None:
-    """Attach the ring-buffer handler to the root logger, once. uvicorn's
-    loggers propagate to root by default, so this captures access lines and
-    the sentinel.* loggers together."""
+    """Attach the ring-buffer handler to the root logger, once. This captures
+    the sentinel.* loggers and any library logger that propagates to root.
+    It does not capture uvicorn's own output: uvicorn's default log config
+    sets propagate=False on `uvicorn` and `uvicorn.access`, so its access
+    and server lines never reach the root logger."""
     root = logging.getLogger()
     if any(isinstance(h, RingBufferHandler) for h in root.handlers):
         return
@@ -115,14 +139,20 @@ def _source_label(path: str) -> str:
 def worker_initial_offsets() -> dict[str, int]:
     """Starting byte offset per worker log for a fresh viewer: a little before
     the end of each existing file, so the panel opens with recent context
-    rather than empty, then tails forward from there."""
+    rather than empty, then tails forward from there. The offset is moved on
+    to the next line start: a backfill that opened mid-line could open
+    mid-URL, past the scheme redact_urls() looks for."""
     offsets: dict[str, int] = {}
     for path in glob(str(_WORKER_LOG_DIR / "*.log")):
         try:
-            size = os.path.getsize(path)
+            start = max(0, os.path.getsize(path) - _WORKER_BACKFILL_BYTES)
+            if start:
+                with open(path, "rb") as fh:
+                    fh.seek(start)
+                    start += len(fh.readline())
         except OSError:
             continue
-        offsets[path] = max(0, size - _WORKER_BACKFILL_BYTES)
+        offsets[path] = start
     return offsets
 
 
@@ -160,5 +190,10 @@ def worker_lines_since(offsets: dict[str, int]) -> list[dict]:
         for raw in data.decode("utf-8", errors="replace").splitlines():
             line = raw.rstrip("\r")
             if line.strip():
-                out.append({"source": label, "ts": now, "msg": line})
+                # ponytail: redacted a line at a time, as read. A line the
+                # worker is still writing can straddle two polls, and a URL
+                # cut after its scheme is then missed. Workers run unbuffered
+                # and write a message at a time, so it is a narrow race; hold
+                # back the unterminated tail here if it ever shows up.
+                out.append({"source": label, "ts": now, "msg": redact_urls(line)})
     return out
