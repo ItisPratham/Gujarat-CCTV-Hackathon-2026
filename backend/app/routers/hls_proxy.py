@@ -1,3 +1,4 @@
+import asyncio
 import re
 import time
 from urllib.parse import urljoin, urlparse
@@ -18,16 +19,21 @@ router = APIRouter()
 
 _M3U8_CONTENT_TYPES = ("mpegurl",)
 
-# One upstream client per (camera, viewer). Viewer-scoped rather than
-# camera-scoped on purpose: the gateway tracks a live playback position per
-# session, and two viewers sharing one session fight over it. It also gives
-# the browser a way to get a genuinely fresh session -- reconnecting with a
-# new viewer id gets a new client here, new cookies, new gateway session.
-#
-# The gateway drops a session's media playlist (serves it empty) every
-# ~15-35s in this sandbox; the Python workers already survive that by
-# reconnecting, and this is what lets the browser player do the same.
-_clients: dict[tuple[str, str], httpx.AsyncClient] = {}
+# One upstream session for the whole proxy. This used to be a client, and
+# so a sign-in, per (camera, viewer), because the gateway tracked a live
+# playback position per session. As seen 2026-10-07 it allows one session
+# per IP and answers 403 "one session per IP" to media requests on any
+# other, so every tile's sign-in evicted the other tiles'. Its playlists are
+# now complete lists (#EXT-X-ENDLIST), so there is no per-session position
+# left for viewers to fight over.
+_client: httpx.AsyncClient | None = None
+_client_lock = asyncio.Lock()
+_signed_in_at = 0.0
+_RESIGN_INTERVAL = 10.0
+_UPSTREAM_TIMEOUT = 15.0
+# Last request per (camera, viewer): what a viewer was allowed to ask for
+# (_abs_uris) is forgotten when it goes idle, and the session is closed when
+# no viewer is left.
 _last_used: dict[tuple[str, str], float] = {}
 
 # hls_url is effectively static per camera and this endpoint is hit for
@@ -105,32 +111,59 @@ def _upstream_url(hls_url: str, filename: str, abs_uris: set[str]) -> str | None
 
 
 async def _reap_idle_clients() -> None:
-    """Close clients whose viewer has gone away. Each open client is a held
-    gateway connection (GOV-ING-012), so leaking them would keep consuming
-    stream copies for players that closed long ago."""
+    """Forget viewers that have gone away, and close the upstream session
+    once none is left. An open session is a held gateway connection
+    (GOV-ING-012), so it must not outlive the players it serves."""
+    global _client
     now = time.time()
     for key in [k for k, seen in _last_used.items() if now - seen > _CLIENT_IDLE_TIMEOUT]:
-        client = _clients.pop(key, None)
         _last_used.pop(key, None)
         _abs_uris.pop(key, None)
-        if client is not None and not client.is_closed:
+    if not _last_used and _client is not None:
+        client, _client = _client, None
+        if not client.is_closed:
             await client.aclose()
 
 
-async def _client_for(camera_id: str, viewer: str) -> httpx.AsyncClient:
-    await _reap_idle_clients()
-    key = (camera_id, viewer)
-    client = _clients.get(key)
-    if client is None or client.is_closed:
-        client = httpx.AsyncClient(follow_redirects=True, timeout=15.0)
-        # A no-op when the configured sandbox doesn't gate HLS behind a
-        # login (see sandbox_login's own docstring) -- only the
-        # password-gated sandbox pays for this extra round trip, and only
-        # once per fresh client, not per segment.
-        await sandbox_login(client, get_settings())
-        _clients[key] = client
-    _last_used[key] = time.time()
-    return client
+async def _upstream_client() -> httpx.AsyncClient:
+    """The one signed-in upstream client, created on first use."""
+    global _client, _signed_in_at
+    async with _client_lock:
+        if _client is None or _client.is_closed:
+            client = httpx.AsyncClient(follow_redirects=True, timeout=_UPSTREAM_TIMEOUT)
+            # A no-op when the configured sandbox doesn't gate HLS behind a
+            # login (see sandbox_login's own docstring).
+            try:
+                await sandbox_login(client, get_settings())
+            except httpx.HTTPError as exc:
+                # Closed and never kept. A client the gateway gave no session
+                # would otherwise be reused, and every playlist it fetched
+                # would be reported below as "session expired", which is the
+                # wrong cause: the session never existed.
+                # ponytail: no backoff of our own, so each player request
+                # signs in again until the credentials are fixed. Remember
+                # the failure for a few seconds here if the sandbox ever
+                # rate-limits sign-in.
+                await client.aclose()
+                raise HTTPException(status_code=502, detail=f"Upstream sign-in failed: {exc}") from exc
+            _client, _signed_in_at = client, time.time()
+        return _client
+
+
+async def _forget_session(client: httpx.AsyncClient) -> None:
+    """Drop a session the gateway no longer honours, so the next request
+    signs in again. Something else signing in from this IP (a catalogue
+    sync, a worker) takes the one session the gateway allows."""
+    global _client
+    # ponytail: at most one fresh sign-in per _RESIGN_INTERVAL, so two
+    # consumers on one IP trade the session slowly rather than on every
+    # request. They still cannot both stream; give them one shared session
+    # if that is ever needed.
+    if _client is client and time.time() - _signed_in_at > _RESIGN_INTERVAL:
+        _client = None
+        # Closed once its timeout has passed, not now: closing it here would
+        # fail every request still in flight on it in the same instant.
+        asyncio.get_running_loop().call_later(_UPSTREAM_TIMEOUT + 5, asyncio.ensure_future, client.aclose())
 
 
 @router.get("/hls/{camera_id}/{viewer}/{filename:path}")
@@ -173,13 +206,22 @@ async def hls_proxy(
     if request.url.query:
         upstream_url = f"{upstream_url}?{request.url.query}"
 
-    client = await _client_for(camera_id, viewer)
+    await _reap_idle_clients()
+    _last_used[(camera_id, viewer)] = time.time()
+    client = await _upstream_client()
+    # The gateway answers 403 "browser required" to httpx's own User-Agent
+    # (seen 2026-10-07). This request is made for the viewer's player, so it
+    # carries that browser's User-Agent.
+    user_agent = request.headers.get("user-agent")
     try:
-        upstream = await client.get(upstream_url)
+        upstream = await client.get(upstream_url, headers={"User-Agent": user_agent} if user_agent else None)
     except httpx.HTTPError as exc:
-        raise HTTPException(status_code=502, detail=f"Upstream fetch failed: {exc}") from exc
+        # A timeout has an empty message; name the error so the detail says which.
+        raise HTTPException(status_code=502, detail=f"Upstream fetch failed: {type(exc).__name__} {exc}".rstrip()) from exc
 
     if upstream.status_code >= 400:
+        if upstream.status_code in (401, 403):
+            await _forget_session(client)
         raise HTTPException(status_code=502, detail=f"Upstream returned {upstream.status_code}")
 
     content_type = upstream.headers.get("content-type", "application/octet-stream")
@@ -189,6 +231,7 @@ async def hls_proxy(
         # playlist, so the client can tell "session expired, reconnect" apart
         # from "playlist fetched fine".
         if "#EXTINF" not in upstream.text and "#EXT-X-STREAM-INF" not in upstream.text:
+            await _forget_session(client)
             raise HTTPException(status_code=503, detail="Upstream playlist is empty (session expired)")
         _abs_uris.setdefault((camera_id, viewer), set()).update(
             uri.split("?", 1)[0] for uri in _ABSOLUTE_URI_RE.findall(upstream.text)

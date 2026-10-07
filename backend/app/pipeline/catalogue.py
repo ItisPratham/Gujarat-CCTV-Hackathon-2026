@@ -9,6 +9,7 @@ on that id; constructing them here is following that contract, not
 bypassing it.
 """
 
+import html
 import re
 from dataclasses import dataclass
 
@@ -146,20 +147,49 @@ def parse_catalogue_response(resp: httpx.Response, parser, *parser_args) -> list
         ) from exc
 
 
+# The sandbox's sign-in page, recognised by its own form (read off the live
+# page 2026-10-07: <form method="POST" action="/auth/login"> with the fields
+# `email` and `password`). A rejected sign-in answers 200 with this page
+# again, so the status code alone cannot tell it from an accepted one.
+# ponytail: recognises one rejection shape. A sandbox that says no some
+# other way (a JSON error body, a different page) still passes as signed in
+# and shows up later as the catalogue's "not the expected JSON" 502; add
+# that shape here when one is seen.
+_SIGN_IN_FORM_RE = re.compile(r"""<form\b[^>]*\baction\s*=\s*["']?[^"'\s>]*/auth/login""", re.IGNORECASE)
+
+
 async def sandbox_login(client: httpx.AsyncClient, settings) -> None:
     """Authenticates `client` against the sandbox's password-gated session
     (see Settings.sandbox_access_password's docstring) -- a no-op, not an
     error, when no password is configured, so a no-auth sandbox is
     unaffected. The resulting cookie lives on `client` itself; callers
     that need it for more than one request (fetch_catalogue, hls_proxy)
-    just keep reusing the same client rather than re-authenticating."""
+    just keep reusing the same client rather than re-authenticating.
+
+    A sign-in the sandbox did not accept is raised as an httpx error, like
+    any other upstream failure, with a message that carries neither the URL
+    nor a credential: it is relayed to the caller in a 502."""
     if not settings.sandbox_access_password:
         return
-    resp = await client.post(
-        f"{settings.sandbox_browser_base_url}/auth/login",
-        data={"password": settings.sandbox_access_password},
-    )
-    resp.raise_for_status()
+    data = {"password": settings.sandbox_access_password}
+    if settings.sandbox_access_email:
+        data["email"] = settings.sandbox_access_email
+    resp = await client.post(f"{settings.sandbox_browser_base_url}/auth/login", data=data)
+    # Unescaped first: the form was read through an HTML parser, so that is
+    # the only spelling of its action known to be right. An accepted sign-in
+    # answers with a redirect, so on a client that does not follow redirects
+    # a 3xx is a success unless it points back at the sign-in page.
+    if (
+        resp.is_error
+        or "/auth/login" in resp.headers.get("location", "")
+        or _SIGN_IN_FORM_RE.search(html.unescape(resp.text))
+    ):
+        raise httpx.HTTPStatusError(
+            f"sandbox sign-in was rejected (HTTP {resp.status_code}); "
+            "check SANDBOX_ACCESS_EMAIL / SANDBOX_ACCESS_PASSWORD",
+            request=resp.request,
+            response=resp,
+        )
 
 
 async def fetch_catalogue() -> list[CatalogueCamera]:

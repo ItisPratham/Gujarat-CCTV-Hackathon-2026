@@ -24,6 +24,11 @@ class Settings(BaseSettings):
     # None (the default) means "no login step", so legacy no-auth sandboxes
     # continue to work unchanged.
     sandbox_access_password: str | None = None
+    # Registered email the same sign-in form now also asks for (form fields
+    # `email` and `password`, read off the live page 2026-10-07). Sent with
+    # the password when set; None (the default) posts the password alone, so
+    # a sandbox whose sign-in takes no email continues to work unchanged.
+    sandbox_access_email: str | None = None
     # Direct media host for RTSP and WebRTC/WHEP endpoints. When set, the
     # backend constructs media URLs from this host and the configured ports
     # (see parse_gov_feed_catalogue in app/pipeline/catalogue.py):
