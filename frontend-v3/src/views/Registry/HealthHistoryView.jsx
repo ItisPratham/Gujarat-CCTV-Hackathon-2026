@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 
 import { api } from "../../api.js";
-import { fmtTime } from "../../format.js";
+import { fmtTime, fmtUtc } from "../../format.js";
 import { LiveBadge } from "../../components/Badge.jsx";
 import { useToast } from "../../components/Toast.jsx";
 import { isDepartmentAdmin, isSuperAdmin, useAuth } from "../../context/AuthContext.jsx";
@@ -115,7 +115,7 @@ export default function HealthHistoryView() {
           <tbody>
             {history.map((row) => (
               <tr key={row.id}>
-                <td>{fmtTime(row.observed_at)}</td>
+                <td>{fmtUtc(row.observed_at)}</td>
                 <td>{row.status}</td>
                 <td>{row.transport_ok}</td>
                 <td><LiveBadge value={row.is_live} /></td>
@@ -146,7 +146,7 @@ export default function HealthHistoryView() {
                   const terminal = ["resolved", "cancelled"].includes(order.status);
                   return (
                     <tr key={order.id}>
-                      <td>{fmtTime(order.opened_at)}</td>
+                      <td>{fmtUtc(order.opened_at)}</td>
                       <td>{order.summary}</td>
                       <td>
                         {canManage && !terminal ? (

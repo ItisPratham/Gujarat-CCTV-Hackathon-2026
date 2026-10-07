@@ -1,6 +1,8 @@
 // The one fetch wrapper: errors carry the parsed `detail` (and err.status),
 // and the response is sniffed by content-type so a plain-text/PDF response
 // doesn't get force-parsed as JSON. `json: obj` sends obj as a JSON body.
+// `raw: true` returns the Response itself, for a file export whose body may
+// be binary (PDF) and whose filename is in a header.
 export const API = "/api";
 
 // --------------------------------------------------------------------------
@@ -40,7 +42,7 @@ export function subscribeFeLogs(cb) {
   return () => _feSubs.delete(cb);
 }
 
-export async function api(path, { json, ...opts } = {}) {
+export async function api(path, { json, raw, ...opts } = {}) {
   if (json !== undefined) {
     opts.headers = { "Content-Type": "application/json" };
     opts.body = JSON.stringify(json);
@@ -79,6 +81,7 @@ export async function api(path, { json, ...opts } = {}) {
     throw err;
   }
   recordFeLog({ method, path, status: resp.status, ms });
+  if (raw) return resp;
   const ct = resp.headers.get("content-type") || "";
   if (resp.status === 204) return null;
   return ct.includes("application/json") ? resp.json() : resp.text();

@@ -54,6 +54,8 @@ export default function LogsPanel() {
   // One line array per tab so switching tabs doesn't lose the others.
   const [lines, setLines] = useState({ be: [], ai: [], fe: [] });
   const [connected, setConnected] = useState(false);
+  // The tab whose stream the server refused (see onerror below), else null.
+  const [refused, setRefused] = useState(null);
 
   const rootRef = useRef(null);
   const scrollRef = useRef(null);
@@ -104,8 +106,22 @@ export default function LogsPanel() {
     const streamTab = tab;
     let closed = false;
     const es = new EventSource(url, { withCredentials: true });
-    es.onopen = () => setConnected(true);
-    es.onerror = () => setConnected(false); // browser auto-reconnects
+    es.onopen = () => {
+      setConnected(true);
+      setRefused(null);
+    };
+    // The browser retries a dropped stream by itself. It does not retry a
+    // response that is not a 200 event stream: on a 401 or 403 (an expired
+    // session, or a role that is no longer super admin) EventSource closes
+    // for good, readyState CLOSED. So there is no reconnect loop to stop here
+    // and nothing is thrown -- but the tab would sit on "connecting…"
+    // forever, so record it. EventSource hides the status code, so the panel
+    // can only say the stream was closed; a new attempt needs a tab switch or
+    // a reopen, never a timer.
+    es.onerror = () => {
+      setConnected(false);
+      if (!closed && es.readyState === EventSource.CLOSED) setRefused(streamTab);
+    };
     es.onmessage = (evt) => {
       if (closed) return;
       try {
@@ -160,7 +176,7 @@ export default function LogsPanel() {
             ))}
             <span className="logs-spacer" />
             {tab !== "fe" && (
-              <span className={connected ? "logs-conn on" : "logs-conn"} title={connected ? "streaming" : "connecting…"}>
+              <span className={connected ? "logs-conn on" : "logs-conn"} title={connected ? "streaming" : refused === tab ? "closed by the server" : "connecting…"}>
                 ●
               </span>
             )}
@@ -171,7 +187,11 @@ export default function LogsPanel() {
 
           <div className="logs-body" ref={scrollRef} onScroll={onScroll}>
             {current.length === 0 ? (
-              <div className="logs-empty">No {tab === "fe" ? "API calls" : "log lines"} yet.</div>
+              <div className="logs-empty">
+                {refused === tab
+                  ? "The server closed this stream. Server logs are for super admins only; reopen the panel to try again."
+                  : `No ${tab === "fe" ? "API calls" : "log lines"} yet.`}
+              </div>
             ) : (
               current.map((row) =>
                 tab === "fe" ? (

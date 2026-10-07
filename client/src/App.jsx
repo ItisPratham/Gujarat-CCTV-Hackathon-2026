@@ -417,7 +417,9 @@ function AuthenticatedShell() {
             </main>
 
             <StatusStrip />
-            <LogsPanel />
+            {/* The panel carries its own toggle, so this hides both. The API
+                answers 403 on the log streams to anyone else. */}
+            {isSuperAdmin(user) && <LogsPanel />}
             <Copilot />
           </div>
         </AlertsProvider>
