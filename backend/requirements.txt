@@ -1,3 +1,19 @@
+# Backend dependencies.
+#
+# Every version here is pinned exactly on purpose -- this is the
+# reproducibility contract referenced by ADR 0002. Runs on Python 3.11 or
+# newer; the local venvs in this repository are 3.11.9.
+#
+# Install (from backend/):
+#   Linux    python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
+#   Windows  py -m venv .venv;  .venv\Scripts\pip.exe install -r requirements.txt
+#
+# weasyprint powers the HTML/PDF report exports and needs native Pango. On
+# Linux install it from your package manager (CI: libpango-1.0-0
+# libpangoft2-1.0-0). On Windows install the GTK runtime (MSYS2
+# mingw-w64-x86_64-pango); without it only the PDF exports fail, with
+# "cannot load library 'libgobject-2.0-0'", and everything else works.
+
 fastapi==0.115.6
 uvicorn[standard]==0.34.0
 sqlalchemy==2.0.36
@@ -13,3 +29,9 @@ python-multipart==0.0.20
 jinja2==3.1.5
 weasyprint==63.1
 numpy==2.4.6
+
+# Test-only. The suite runs without a database or an OpenRouter key: it
+# exercises the Copilot registry, its permission handling and its SSE
+# protocol against fakes (see tests/conftest.py).
+pytest==8.3.4
+pytest-asyncio==0.25.2

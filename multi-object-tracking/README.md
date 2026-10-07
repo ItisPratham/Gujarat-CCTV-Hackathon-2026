@@ -51,17 +51,29 @@ longer than later starts.
 
 ### Vehicle weights
 
-Weights (`*.pt`) are not in Git. With nothing else present, vehicle workers
-use stock COCO `yolo11x.pt`, which has no auto-rickshaw class. If a fine-tuned
-file named `yolo11x-veh5-<timestamp>_best.pt` sits in this directory, the
-backend picks the newest one as the vehicle default after a restart. That
-model has five classes (car, motorcycle, bus, truck, auto_rickshaw) and was
-trained at 960 px. Share the file through the team channel.
+Weights (`*.pt`) are not in Git. There are two vehicle modes, chosen per
+camera, and a camera runs one or the other:
+
+- `vehicle` always uses stock COCO `yolo11x.pt`, which has no auto-rickshaw
+  class. Ultralytics downloads it on first use.
+- `vehicle_finetuned` uses a fine-tuned file named
+  `yolo11x-veh5-<timestamp>_best.pt` from this directory. The backend picks the
+  newest one it finds at startup, so restart it after adding a file. That model
+  has five classes (car, motorcycle, bus, truck, auto_rickshaw) and was trained
+  at 960 px. Share the file through the team channel. Without it, starting this
+  mode fails with a missing-weights error; `vehicle` is unaffected.
+
+`vehicle` never switches to the fine-tuned weights on its own. The choice is
+explicit so the two can be compared on the same camera. The `client/` console
+has the per-camera switch; from the API it is `mode=vehicle_finetuned` or the
+camera's `analytics_finetuned_enabled` flag (see `docs/api.md`).
 
 The workers read class ids from whichever weights they load, so either file
 works without a code change. Person and suspicious-activity workers keep their
-own models; do not point them at the vehicle weights. No accuracy comparison
-between the two vehicle models is recorded yet.
+own models; do not point them at the vehicle weights. The training setup and a
+comparison of the two models are in [finetune/](finetune/README.md) and
+[finetune/v11x_fintune_comparison.md](finetune/v11x_fintune_comparison.md);
+those numbers come from that write-up's own datasets, not from sandbox feeds.
 
 ## Start and monitor one ANPR worker
 

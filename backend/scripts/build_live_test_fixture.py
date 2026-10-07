@@ -31,7 +31,6 @@ Usage:
 import argparse
 import json
 import os
-import re
 import subprocess
 import sys
 
@@ -39,20 +38,37 @@ from PIL import Image, ImageDraw, ImageFont
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, _HERE)
+sys.path.insert(0, os.path.dirname(_HERE))   # backend/, for app.plate_format
 from make_test_fixture import build_pan_clip  # noqa: E402
+# The backend's copy of the worker's plate grammar (kept in sync with
+# multi-object-tracking/plates.py): a plate that fails it there will never
+# be confirmed no matter how well OCR reads it.
+from app.plate_format import is_valid_indian  # noqa: E402
 
 _REPO_ROOT = os.path.abspath(os.path.join(_HERE, "..", ".."))
 _SURVEY_DIR = os.path.join(_REPO_ROOT, "backend", "survey")
 _MOT_DIR = os.path.join(_REPO_ROOT, "multi-object-tracking")
-_MOT_PYTHON = os.path.join(_MOT_DIR, ".venv", "bin", "python")
 _OUT_DIR = os.path.join(_REPO_ROOT, "fixtures", "live-test")
 
-# Duplicated from multi-object-tracking/plates.py's INDIAN_PLATE_RE
-# (single-line constant, not worth a cross-venv import of fast_alpr/torch
-# just for a regex): must be kept identical to that one, since a plate
-# that fails it there will never reach `confirmed()` no matter how well
-# OCR reads it.
-INDIAN_PLATE_RE = re.compile(r"^[A-Z]{2}[0-9]{1,2}[A-Z]{0,3}[0-9]{4}$")
+
+def _resolve_mot_python() -> str:
+    """Find the worker venv's interpreter regardless of OS or venv naming.
+
+    Mirrors app/routers/analytics.py's _resolve_worker_python(): the build
+    spec assumes a POSIX `.venv/bin/python`, but a Windows venv is
+    `Scripts/python.exe`, and some machines have it as a plain `venv/`
+    (no dot) -- trying every combination is what makes this actually find
+    the interpreter on Windows instead of failing with FileNotFoundError.
+    """
+    for venv_name in (".venv", "venv"):
+        for rel in (("Scripts", "python.exe"), ("bin", "python")):
+            candidate = os.path.join(_MOT_DIR, venv_name, *rel)
+            if os.path.exists(candidate):
+                return candidate
+    return os.path.join(_MOT_DIR, ".venv", "bin", "python")  # default, for the "not found" error message
+
+
+_MOT_PYTHON = _resolve_mot_python()
 
 # still -> which of the three "same plate, three cameras" role it plays,
 # or "decoy" for the off-watchlist negative control.
@@ -93,12 +109,13 @@ _MIN_PATCH_WIDTH_PX = 130
 
 def validate_plate(plate: str) -> str:
     plate = plate.strip().upper()
-    if not INDIAN_PLATE_RE.match(plate):
+    if not is_valid_indian(plate):
         raise ValueError(
-            f"{plate!r} does not match the Indian plate format "
-            f"{INDIAN_PLATE_RE.pattern!r} (2 letters, 1-2 digits, 0-3 letters, "
-            "4 digits) -- it would never reach PlateVote.confirmed() no matter "
-            "how well OCR reads it. Example valid plate: GJ01TT9911"
+            f"{plate!r} is not a valid Indian plate (known state code, 2-digit "
+            "district -- Delhi 1-2 digits plus a category letter -- 0-3 series "
+            "letters without I or O, 4 digits; or Bharat series 22BH1234AA) -- "
+            "it would never be confirmed no matter how well OCR reads it. "
+            "Example valid plate: GJ01TT9911"
         )
     return plate
 
@@ -117,7 +134,8 @@ def detect_bbox(image_path: str) -> dict:
 
 def _load_font(size: int) -> ImageFont.FreeTypeFont:
     for candidate in ("/System/Library/Fonts/Supplemental/Arial Bold.ttf",
-                      "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"):
+                      "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+                      "C:\\Windows\\Fonts\\arialbd.ttf"):
         if os.path.exists(candidate):
             return ImageFont.truetype(candidate, size)
     return ImageFont.load_default(size=size)
