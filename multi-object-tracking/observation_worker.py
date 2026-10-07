@@ -17,8 +17,8 @@ seen_at/frame_pts_ms/epoch_id come from camera_feeds.LiveFrameReader's
 ProgramDateTimeAnchor (see camera_feeds.py for why this is anchored PTS, not
 datetime.now()). Until a stream is anchored (no playlist fetch has succeeded
 yet), a confirmed plate is not reported at all: the loop logs "skipping
-report" and tries again on a later frame rather than inventing a timestamp. A
-stream that never anchors therefore reports nothing.
+report" once for the track and tries again on every later frame rather than
+inventing a timestamp. A stream that never anchors therefore reports nothing.
 
 Usage:
     python observation_worker.py --camera-id 21 --report-to http://127.0.0.1:8000
@@ -134,8 +134,10 @@ def post_sighting(report_to, payload):
         with urllib.request.urlopen(req, timeout=10) as resp:
             return json.loads(resp.read().decode("utf-8"))
     except urllib.error.HTTPError as e:
-        body = e.read().decode("utf-8", errors="replace")
-        print(f"  [sightings] POST rejected: {e.code} {body[:300]}")
+        # ponytail: status only. A 422 body echoes the submitted input back,
+        # which would put the plate in the worker log. Print the errors'
+        # loc/type from it if a rejection ever needs diagnosing from here.
+        print(f"  [sightings] POST rejected: {e.code} {e.reason}")
     except Exception as e:
         print(f"  [sightings] POST failed: {e}")
     return None
@@ -236,6 +238,10 @@ def main():
 
     plate_reader = plates_mod.build_reader(args, device, "Worker")
     reported_tracks = set()  # track_ids already POSTed, so a track reports once
+    # track_ids whose "skipping report" line was printed.
+    # ponytail: one int per track for the worker's life, as reported_tracks is;
+    # prune both when a track is lost if a days-long worker ever needs it.
+    unanchored_logged = set()
 
     telemetry = TelemetryWriter(
         args.camera_id, args.telemetry_mode, args.telemetry_dir,
@@ -360,9 +366,14 @@ def main():
                 if text is None:
                     continue
 
+                # Log lines carry the track id, never the plate: this stdout is
+                # the worker log file and the console's Logs panel.
                 if seen_at is None:
-                    print(f"  [track {track_id}] plate {text} confirmed but stream "
-                          f"is not yet time-anchored; skipping report")
+                    # Said once per track; the retry below still runs every frame.
+                    if track_id not in unanchored_logged:
+                        unanchored_logged.add(track_id)
+                        print(f"  [track {track_id}] plate confirmed (votes={votes}) but stream "
+                              f"is not yet time-anchored; skipping report")
                     continue
 
                 # Do not mark the track reported until the source timestamp
@@ -394,7 +405,7 @@ def main():
                     tag = "ALERT" if response.get("alert_id") else "ok"
                     if response.get("alert_id"):
                         accepted_alerts += 1
-                    print(f"  [track {track_id}] plate {text} (votes={votes}) -> "
+                    print(f"  [track {track_id}] plate confirmed (votes={votes}) -> "
                           f"sighting {response.get('sighting_id')} [{tag}]")
 
             if timing.frames % 100 == 0:

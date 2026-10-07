@@ -759,7 +759,9 @@ class IngestChunkTrack(BaseModel):
     thumb_path: StoredRelativePath = None
     plate_confirmed: str | None = None
     plate_tentative: str | None = None
-    plate_confidence: float | None = None
+    # Mean OCR confidence. Bounded here because the column is NUMERIC(5,4):
+    # an out-of-range value is a 422, not a failed INSERT.
+    plate_confidence: float | None = Field(default=None, ge=0, le=1)
     plate_votes: int | None = None
     # Person tracks only -- base64-encoded packed float32 bytes (see
     # multi-object-tracking/person_embedding.py). Absent/None for vehicle

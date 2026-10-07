@@ -378,11 +378,25 @@ class TrackAccum:
             "thumb_path": f"{thumb_rel_prefix}/{thumb_name}" if thumb_name else None,
         }
         if plate_reader is not None:
-            confirmed_text, confirmed_score, confirmed_votes = plate_reader.confirmed(self.track_ref)
-            tentative_text, tentative_score, tentative_votes = plate_reader.consensus(self.track_ref)
+            confirmed_text, confirmed_conf, confirmed_votes = plate_reader.confirmed(self.track_ref)
+            tentative_text, _vote_score, tentative_votes = plate_reader.consensus(self.track_ref)
             payload["plate_confirmed"] = confirmed_text
             payload["plate_tentative"] = tentative_text
-            payload["plate_confidence"] = float(confirmed_score or tentative_score) or None
+            # Mean OCR confidence (0..1) of the reads behind the plate reported,
+            # the same figure PlateReader.progress() shows. Never consensus()'s
+            # score: that is a weighted vote SUM (17.46 for twelve reads at
+            # 0.97), and the backend column is NUMERIC(5,4).
+            if confirmed_text:
+                confidence = confirmed_conf
+            elif tentative_text:
+                confidence = plate_reader.votes[self.track_ref].mean_confidence(tentative_text)
+            else:
+                confidence = None
+            # Outside 0..1 (or NaN) it is not a confidence, and the backend
+            # would answer 422 for the whole chunk over one track's number.
+            payload["plate_confidence"] = (
+                confidence if confidence is not None and 0.0 <= confidence <= 1.0 else None
+            )
             payload["plate_votes"] = confirmed_votes or tentative_votes or None
         # best_crop_jpeg is already this track's best crop by
         # maybe_capture_crop()'s size-and-confidence rule -- the same image
