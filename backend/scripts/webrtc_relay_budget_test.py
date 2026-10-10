@@ -221,7 +221,7 @@ async def run(tmp: str) -> None:
         raise AssertionError("every offer in this check stops at the relay")
 
     assert await offer("f") == 503
-    assert webrtc._rtsp_down_until == 0.0 and set(relay._relays) == {"d", "e"}
+    assert webrtc._rtsp_down_until == {} and set(relay._relays) == {"d", "e"}
 
     # The focused player gets a relay (d, the oldest, goes); the 502 is only
     # this check's MediaMTX never reporting the path ready.
@@ -229,11 +229,11 @@ async def run(tmp: str) -> None:
     assert started[-1] == "f" and "d" not in relay._relays
 
     # MediaMTX down: an instant 502 that does not set the switch either.
-    webrtc._rtsp_down_until = 0.0
+    webrtc._rtsp_down_until.clear()
     relay._mediamtx_proc = None
     before = len(started)
     assert await offer("g") == 502
-    assert len(started) == before and webrtc._rtsp_down_until == 0.0
+    assert len(started) == before and webrtc._rtsp_down_until == {}
 
 
 def main() -> int:

@@ -47,10 +47,11 @@ _SESSION_TTL_SECONDS = 600.0
 # relay failed to start so later offers fail at once; `?retry=1` (the player's
 # badge) tries again. MediaMTX not running fails at once without this, and a
 # full relay budget is not a failure, so neither sets it.
-# ponytail: one flag for the whole gateway, so one dead camera turns WebRTC off
-# for every RTSP camera for the window. Key it by camera if that ever hurts.
+# Keyed by the source's host and port: a gateway cooldown refuses every camera
+# on it, but one dead source elsewhere (a local publisher that is not running)
+# must not turn WebRTC off for the gateway's cameras.
 _RTSP_DOWN_WINDOW_SECONDS = 120.0
-_rtsp_down_until = 0.0
+_rtsp_down_until: dict[tuple[str | None, int | None], float] = {}
 
 
 def _purge_stale_sessions() -> None:
@@ -80,18 +81,19 @@ async def webrtc_whep_offer(
     auth: AuthContext = Depends(get_current_auth),
     session: AsyncSession = Depends(get_session),
 ):
-    global _rtsp_down_until
     camera = await get_authorised_camera(session, auth, camera_id, "viewer")
     source_url, source_transport = _preview_source(camera)
     is_rtsp = source_transport == "rtsp"
+    source_key = (urlparse(source_url).hostname, urlparse(source_url).port)
     # The relay start and the negotiation below wait for seconds. The pooled
     # DB connection goes back first, as in hls_proxy.py.
     await session.close()
 
-    if is_rtsp and not retry and time.monotonic() < _rtsp_down_until:
+    if is_rtsp and not retry and time.monotonic() < _rtsp_down_until.get(source_key, 0.0):
         raise HTTPException(
             status_code=502,
-            detail="WebRTC relay failed to start: an RTSP relay failed in the last two minutes (retry=1 tries again)",
+            detail="WebRTC relay failed to start: an RTSP relay from this source failed in the last two minutes "
+            "(retry=1 tries again)",
         )
 
     settings = get_settings()
@@ -105,10 +107,10 @@ async def webrtc_whep_offer(
         raise HTTPException(status_code=503, detail=f"WebRTC relay budget is full: {exc}") from exc
     except RuntimeError as exc:
         if is_rtsp and not isinstance(exc, MediaMtxDown):
-            _rtsp_down_until = time.monotonic() + _RTSP_DOWN_WINDOW_SECONDS
+            _rtsp_down_until[source_key] = time.monotonic() + _RTSP_DOWN_WINDOW_SECONDS
         raise HTTPException(status_code=502, detail=f"WebRTC relay failed to start: {exc}") from exc
     if is_rtsp:
-        _rtsp_down_until = 0.0
+        _rtsp_down_until.pop(source_key, None)
 
     offer_sdp = await request.body()
     whep_url = f"http://127.0.0.1:{settings.mediamtx_webrtc_port}/{camera_id}/whep"
