@@ -62,6 +62,7 @@ from app.config import get_settings
 from app.db import async_session, get_session
 from app.models.analytics_count import AnalyticsCount
 from app.models.camera import Camera
+from app.pipeline.catalogue import sandbox_rtsp_url
 from app.schemas import AnalyticsCountCreate, AnalyticsCountOut
 
 logger = logging.getLogger("sentinel.analytics")
@@ -285,7 +286,7 @@ def _analytics_source(camera: Camera) -> tuple[str, str]:
         scheme = urlparse(camera.rtsp_url).scheme.lower()
         if scheme not in {"rtsp", "rtsps"}:
             raise RuntimeError("Camera RTSP endpoint has an unsupported URL scheme")
-        return camera.rtsp_url, "rtsp"
+        return sandbox_rtsp_url(camera.rtsp_url), "rtsp"
     if camera.hls_url:
         return camera.hls_url, "hls"
     raise RuntimeError("Camera has no HLS or RTSP stream configured for analytics")

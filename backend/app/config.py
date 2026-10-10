@@ -34,8 +34,10 @@ class Settings(BaseSettings):
     # (see parse_gov_feed_catalogue in app/pipeline/catalogue.py):
     #   RTSP: rtsp://{sandbox_stream_host}:{sandbox_rtsp_port}/stream/{camera_id}
     #   WHEP: http://{sandbox_stream_host}:{sandbox_webrtc_port}/stream/{camera_id}/whep
-    # Media is served unauthenticated directly off this IP/host, never through
-    # the CDN/browser host above. None (the default) disables this path, so
+    # Media is served directly off this IP/host, never through the
+    # CDN/browser host above. RTSP there took no credentials on 2026-09-01;
+    # since 2026-10-08 it wants the sign-in pair above as URL userinfo, which
+    # sandbox_rtsp_url() adds when a URL is used. None (the default) disables this path, so
     # only catalogues that provide full URLs in the feed are used instead.
     sandbox_stream_host: str | None = None
     sandbox_rtsp_port: int = 8554

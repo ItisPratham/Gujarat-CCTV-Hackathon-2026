@@ -18,6 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
 from app.models.camera import Camera, CameraHealthObservation
+from app.pipeline.catalogue import sandbox_rtsp_url
 from app.schemas import ProbeResult, ProbeRunResult
 
 logger = logging.getLogger("sentinel.pipeline.probe")
@@ -82,7 +83,7 @@ async def probe_camera(camera: Camera) -> ProbeResult:
     error = None
 
     if camera.rtsp_url:
-        stream = await _ffprobe(camera.rtsp_url, rtsp=True, timeout_seconds=timeout)
+        stream = await _ffprobe(sandbox_rtsp_url(camera.rtsp_url), rtsp=True, timeout_seconds=timeout)
         if stream is not None:
             transport_ok = "rtsp"
 

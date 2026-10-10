@@ -3,9 +3,10 @@ import re
 import time
 from urllib.parse import urljoin, urlparse
 
+import anyio
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request
-from fastapi.responses import Response
+from fastapi.responses import Response, StreamingResponse
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -30,7 +31,10 @@ _client: httpx.AsyncClient | None = None
 _client_lock = asyncio.Lock()
 _signed_in_at = 0.0
 _RESIGN_INTERVAL = 10.0
-_UPSTREAM_TIMEOUT = 15.0
+# Per phase, so this is also the longest gap allowed between two chunks. On
+# 2026-10-08 the gateway took up to 20s to start answering a segment that it
+# then delivered; at 15s those requests were cut off and asked for again.
+_UPSTREAM_TIMEOUT = 45.0
 # Last request per (camera, viewer): what a viewer was allowed to ask for
 # (_abs_uris) is forgotten when it goes idle, and the session is closed when
 # no viewer is left.
@@ -41,7 +45,24 @@ _last_used: dict[tuple[str, str], float] = {}
 # can't spare.
 _hls_url_cache: dict[str, str] = {}
 
-_CLIENT_IDLE_TIMEOUT = 120.0
+# Longer than one request may run: the player lets a segment take 120s
+# (maxLoadTimeMs in useHlsPlayer.js), and a viewer is only stamped when a
+# request starts.
+_CLIENT_IDLE_TIMEOUT = 150.0
+
+# Complete playlists (#EXT-X-ENDLIST) and keys, per upstream URL, for as long
+# as the gateway itself allows a playlist to be reused (it sends
+# `Cache-Control: public, max-age=60`). A tile fetches both again on every
+# mount and rebuild, and on a slow day the 7,200-line playlist alone took
+# 20-50s. Segments are never kept: the feed stays streamed.
+# Each entry is dropped by a timer when its time is up, so nothing outlives
+# the last viewer and a caller cannot grow the store with query strings.
+_STATIC_TTL = 60.0
+_AES_128_KEY_BYTES = 16
+# On every reply, segments and keys included: the feed stays streamed, so the
+# browser must not write any of it to its disk cache either.
+_NO_STORE = {"Cache-Control": "no-store"}
+_static: dict[str, tuple[float, bytes, str, bool]] = {}
 
 # Matches an HLS tag attribute like URI="/enc.key" whose value is an
 # *absolute* path. A relative reference (e.g. "seg00000.ts") already
@@ -163,7 +184,7 @@ async def _forget_session(client: httpx.AsyncClient) -> None:
         _client = None
         # Closed once its timeout has passed, not now: closing it here would
         # fail every request still in flight on it in the same instant.
-        asyncio.get_running_loop().call_later(_UPSTREAM_TIMEOUT + 5, asyncio.ensure_future, client.aclose())
+        asyncio.get_running_loop().call_later(_UPSTREAM_TIMEOUT + 5, lambda: asyncio.ensure_future(client.aclose()))
 
 
 @router.get("/hls/{camera_id}/{viewer}/{filename:path}")
@@ -206,40 +227,94 @@ async def hls_proxy(
     if request.url.query:
         upstream_url = f"{upstream_url}?{request.url.query}"
 
+    # Everything below waits on the gateway, for seconds on a slow day. The
+    # pooled DB connection goes back first so those waits cannot starve the
+    # rest of the API.
+    await session.close()
     await _reap_idle_clients()
     _last_used[(camera_id, viewer)] = time.time()
+
+    kept = _static.get(upstream_url)
+    if kept and kept[0] > time.time():
+        return _static_reply(kept[1], kept[2], camera_id, viewer, playlist=kept[3])
+
     client = await _upstream_client()
     # The gateway answers 403 "browser required" to httpx's own User-Agent
     # (seen 2026-10-07). This request is made for the viewer's player, so it
     # carries that browser's User-Agent.
     user_agent = request.headers.get("user-agent")
     try:
-        upstream = await client.get(upstream_url, headers={"User-Agent": user_agent} if user_agent else None)
+        upstream = await client.send(
+            client.build_request("GET", upstream_url, headers={"User-Agent": user_agent} if user_agent else None),
+            stream=True,
+        )
     except httpx.HTTPError as exc:
         # A timeout has an empty message; name the error so the detail says which.
         raise HTTPException(status_code=502, detail=f"Upstream fetch failed: {type(exc).__name__} {exc}".rstrip()) from exc
 
     if upstream.status_code >= 400:
+        await upstream.aclose()
         if upstream.status_code in (401, 403):
             await _forget_session(client)
         raise HTTPException(status_code=502, detail=f"Upstream returned {upstream.status_code}")
 
     content_type = upstream.headers.get("content-type", "application/octet-stream")
-    if filename.endswith(".m3u8") or any(t in content_type for t in _M3U8_CONTENT_TYPES):
+    is_playlist = filename.endswith(".m3u8") or any(t in content_type for t in _M3U8_CONTENT_TYPES)
+    is_key = filename.startswith(f"{_ABS_MARKER}/")
+    if not (is_playlist or is_key):
+        return StreamingResponse(_relay_body(upstream), media_type=content_type, headers=_NO_STORE)
+
+    try:
+        body = await upstream.aread()
+    except httpx.HTTPError as exc:
+        raise HTTPException(status_code=502, detail=f"Upstream fetch failed: {type(exc).__name__} {exc}".rstrip()) from exc
+    finally:
+        await upstream.aclose()
+    text = body.decode("utf-8", "replace") if is_playlist else ""
+    if is_playlist:
         # An empty media playlist is how this gateway signals a dead session.
         # Reported as 503 rather than passed through as a valid-but-empty
         # playlist, so the client can tell "session expired, reconnect" apart
         # from "playlist fetched fine".
-        if "#EXTINF" not in upstream.text and "#EXT-X-STREAM-INF" not in upstream.text:
+        if "#EXTINF" not in text and "#EXT-X-STREAM-INF" not in text:
             await _forget_session(client)
             raise HTTPException(status_code=503, detail="Upstream playlist is empty (session expired)")
-        _abs_uris.setdefault((camera_id, viewer), set()).update(
-            uri.split("?", 1)[0] for uri in _ABSOLUTE_URI_RE.findall(upstream.text)
-        )
-        rewritten = _rewrite_absolute_uris(upstream.text, camera_id, viewer)
-        return Response(
-            content=rewritten,
-            media_type="application/vnd.apple.mpegurl",
-            headers={"Cache-Control": "no-store"},
-        )
-    return Response(content=upstream.content, media_type=content_type)
+    # A live playlist changes every few seconds and is never kept.
+    # A key is kept only when it is the size of one: this gateway has answered
+    # 200 with a sign-in page before, and that must not be handed out as a key.
+    if "#EXT-X-ENDLIST" in text if is_playlist else len(body) == _AES_128_KEY_BYTES:
+        _static[upstream_url] = (time.time() + _STATIC_TTL, body, content_type, is_playlist)
+        asyncio.get_running_loop().call_later(_STATIC_TTL, _static.pop, upstream_url, None)
+    return _static_reply(body, content_type, camera_id, viewer, playlist=is_playlist)
+
+
+def _static_reply(body: bytes, content_type: str, camera_id: str, viewer: str, *, playlist: bool) -> Response:
+    """A playlist rewritten for this viewer, or a key as fetched."""
+    if not playlist:
+        return Response(content=body, media_type=content_type, headers=_NO_STORE)
+    text = body.decode("utf-8", "replace")
+    _abs_uris.setdefault((camera_id, viewer), set()).update(
+        uri.split("?", 1)[0] for uri in _ABSOLUTE_URI_RE.findall(text)
+    )
+    return Response(
+        content=_rewrite_absolute_uris(text, camera_id, viewer),
+        media_type="application/vnd.apple.mpegurl",
+        headers=_NO_STORE,
+    )
+
+
+async def _relay_body(upstream: httpx.Response):
+    """Pass a segment through chunk by chunk. The player sees the first byte
+    when the gateway sends it, and a player that goes away stops the gateway
+    download with it instead of leaving it to finish for nobody."""
+    # A gateway failure part-way is left to raise: the connection is then cut
+    # short, which the player reads as a failed load and asks again. Ending
+    # the reply cleanly would hand it half a segment as if it were whole.
+    try:
+        async for chunk in upstream.aiter_bytes():
+            yield chunk
+    finally:
+        # Shielded: a player that disconnects cancels this task, and an
+        # unshielded close would be cancelled before it released the socket.
+        with anyio.CancelScope(shield=True):
+            await upstream.aclose()

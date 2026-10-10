@@ -13,10 +13,14 @@ selects an RTSP/TCP-to-WHEP relay without exposing the raw endpoint.
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
+from types import SimpleNamespace
+from urllib.parse import urlparse
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from app.models.camera import Camera  # noqa: E402
+from app.pipeline import catalogue  # noqa: E402
+from app.pipeline.catalogue import sandbox_rtsp_url  # noqa: E402
 from app.pipeline.webrtc_relay import _relay_input_args  # noqa: E402
 from app.routers.analytics import (  # noqa: E402
     _analytics_source,
@@ -76,7 +80,35 @@ def main() -> int:
         "-rtsp_transport", "tcp", "-i", rtsp.rtsp_url,
     ]
     assert _relay_input_args(both.hls_url, "hls") == ["-re", "-i", both.hls_url]
-    print("PASS: RTSP-first inference/WHEP selection, HLS fallback, and TCP enforcement")
+    # Sandbox RTSP takes the sign-in pair as userinfo, added at use time only.
+    signed_in = SimpleNamespace(
+        sandbox_stream_host="stream.example.invalid",
+        sandbox_access_email="officer@example.invalid",
+        sandbox_access_password="p@ss/word:1",
+    )
+    bare = "rtsp://stream.example.invalid:8554/stream/cam01"
+    authed = sandbox_rtsp_url(bare, signed_in)
+    assert authed == "rtsp://officer%40example.invalid:p%40ss%2Fword%3A1@stream.example.invalid:8554/stream/cam01"
+    assert urlparse(authed).hostname == "stream.example.invalid" and urlparse(authed).port == 8554
+    assert sandbox_rtsp_url(authed, signed_in) == authed, "a URL that already names a user is left alone"
+    assert sandbox_rtsp_url(rtsp.rtsp_url, signed_in) == rtsp.rtsp_url, "another camera's host never gets the pair"
+    for missing in ("sandbox_access_email", "sandbox_access_password", "sandbox_stream_host"):
+        partial = SimpleNamespace(**{**vars(signed_in), missing: None})
+        assert sandbox_rtsp_url(bare, partial) == bare, f"no {missing}: the URL is unchanged"
+
+    # The call sites use it: a worker, the WHEP relay and the probe get the
+    # signed URL, while the registry row keeps the bare one.
+    sandbox = camera("sandbox", rtsp_url=bare)
+    real_settings, catalogue.get_settings = catalogue.get_settings, lambda: signed_in
+    try:
+        assert _analytics_source(sandbox) == (authed, "rtsp")
+        assert _analytics_worker_source_args(sandbox)[0] == ["--url", authed]
+        assert _preview_source(sandbox) == (authed, "rtsp")
+        assert sandbox.rtsp_url == bare
+    finally:
+        catalogue.get_settings = real_settings
+
+    print("PASS: RTSP-first inference/WHEP selection, HLS fallback, TCP enforcement, and sandbox RTSP sign-in")
     return 0
 
 

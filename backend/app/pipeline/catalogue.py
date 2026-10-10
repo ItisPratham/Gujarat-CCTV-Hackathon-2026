@@ -12,6 +12,7 @@ bypassing it.
 import html
 import re
 from dataclasses import dataclass
+from urllib.parse import quote, urlparse
 
 import httpx
 
@@ -90,9 +91,10 @@ def parse_gov_feed_catalogue(data: list[dict], settings) -> list[CatalogueCamera
     therefore taken from the id's own numeric suffix, which the guide
     documents as stable (`cam01`..`cam30`) and every observed row matched.
 
-    RTSP and WHEP are served unauthenticated directly off
-    `sandbox_stream_host` (confirmed by a real, unauthenticated `ffprobe`
-    against two separate cameras); HLS stays on the CDN/browser host and
+    RTSP and WHEP are served directly off `sandbox_stream_host`. They took
+    no credentials on 2026-09-01; since 2026-10-08 RTSP answers 401 without
+    the sign-in pair, which sandbox_rtsp_url() below adds when a URL is
+    used. The URL stored here stays bare. HLS stays on the CDN/browser host and
     needs the session cookie `fetch_catalogue` already obtained to fetch
     even the catalogue itself -- so unlike RTSP, playback of this hls_url
     outside an already-authenticated client (i.e. hls_proxy.py) will fail.
@@ -128,6 +130,26 @@ def parse_gov_feed_catalogue(data: list[dict], settings) -> list[CatalogueCamera
             )
         )
     return cameras
+
+
+def sandbox_rtsp_url(url: str, settings=None) -> str:
+    """`url` with the sandbox sign-in pair as RTSP userinfo, when it points at
+    the sandbox stream host. The gateway answers 401 without it (seen
+    2026-10-08; it took no credentials on 2026-09-01).
+
+    Called where a URL is handed to ffmpeg, ffprobe or a worker, and never
+    stored: the registry, exports and API responses keep the bare URL. Any
+    other camera's URL, and one that already names a user, comes back
+    unchanged.
+    """
+    settings = settings or get_settings()
+    parts = urlparse(url)
+    email, password = settings.sandbox_access_email, settings.sandbox_access_password
+    if not (email and password and settings.sandbox_stream_host):
+        return url
+    if parts.hostname != settings.sandbox_stream_host.lower() or parts.username:
+        return url
+    return parts._replace(netloc=f"{quote(email, safe='')}:{quote(password, safe='')}@{parts.netloc}").geturl()
 
 
 def parse_catalogue_response(resp: httpx.Response, parser, *parser_args) -> list[CatalogueCamera]:

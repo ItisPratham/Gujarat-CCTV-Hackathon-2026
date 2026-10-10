@@ -225,7 +225,10 @@ async def ensure_relay_running(camera_id: str, source_url: str, source_transport
     log_file = open(log_path, "ab")  # noqa: SIM115 - lives for the subprocess's lifetime
     proc = subprocess.Popen(
         [
-            "ffmpeg", "-nostdin", "-loglevel", "warning",
+            # fatal, not warning: below fatal ffmpeg names its input URL when
+            # the open fails, and a sandbox URL carries the sign-in pair
+            # (catalogue.sandbox_rtsp_url). This log is a plain file on disk.
+            "ffmpeg", "-nostdin", "-loglevel", "fatal",
             *_relay_input_args(source_url, source_transport),
             "-c", "copy",
             "-f", "rtsp", "-rtsp_transport", "tcp",
