@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useNavigate, useParams } from "react-router-dom";
 
 import { api } from "../../api.js";
 import { MetadataBadge } from "../../components/Badge.jsx";
+import Modal from "../../components/Modal.jsx";
 import { useCameras } from "../../context/CamerasContext.jsx";
 import { useDepartments } from "../../context/DepartmentsContext.jsx";
 import { usePageTitle } from "../../hooks/usePageTitle.js";
@@ -22,38 +23,90 @@ const DEFAULT_STREAM_LIMIT = 3;
 // opened this page held the old default of 9 as if an operator had chosen it.
 const STREAM_LIMIT_STORAGE_KEY = "sentinel-live-stream-limit-v2";
 
+// The cameras an operator chose to show on the wall, as a JSON array of
+// camera ids. Absent means "show all".
+const WALL_SELECTION_STORAGE_KEY = "sentinel-live-wall-cameras";
+
 function initialStreamLimit() {
   const stored = Number(window.localStorage.getItem(STREAM_LIMIT_STORAGE_KEY));
   return STREAM_LIMITS.includes(stored) ? stored : DEFAULT_STREAM_LIMIT;
 }
 
+function storedWallSelection() {
+  try {
+    const stored = JSON.parse(window.localStorage.getItem(WALL_SELECTION_STORAGE_KEY));
+    return Array.isArray(stored) ? stored.filter((id) => typeof id === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
 export default function LiveView() {
   usePageTitle("Live");
-  const { cameras, refresh } = useCameras();
+  const { cameras, loading: camerasLoading, refresh } = useCameras();
   const { names: departments } = useDepartments();
   const [dept, setDept] = useState("");
   const [anpr, setAnpr] = useState("");
   const [analyticsFilter, setAnalyticsFilter] = useState("");
-  const [focusedId, setFocusedId] = useState(null);
+  // Focus is a route, not component state (same as client/): /live/<id> can be
+  // shared and reloaded, and the browser's Back button leaves the camera
+  // rather than the console.
+  const { cameraId: focusedId = null } = useParams();
+  const navigate = useNavigate();
+  const changeFocus = useCallback(
+    (nextId) => navigate(nextId ? `/live/${encodeURIComponent(nextId)}` : "/live"),
+    [navigate],
+  );
+  const [pickedIds, setPickedIds] = useState(storedWallSelection);
+  const [pickerOpen, setPickerOpen] = useState(false);
   const [visibleIds, setVisibleIds] = useState(() => new Set());
   const [recentSightings, setRecentSightings] = useState([]);
   const [detectorMode, setDetectorMode] = useState("vehicle");
   const [detectorRestartKey, setDetectorRestartKey] = useState(0);
   const [streamLimit, setStreamLimit] = useState(initialStreamLimit);
 
+  // The picked ids that still exist for this user. An id that left the
+  // registry (or the user's grants) is ignored here and dropped from storage
+  // below; if none are left the wall goes back to showing every camera.
+  const wallSelection = useMemo(() => {
+    const picked = new Set(pickedIds);
+    return new Set(cameras.filter((c) => picked.has(c.camera_id)).map((c) => c.camera_id));
+  }, [cameras, pickedIds]);
+
+  useEffect(() => {
+    // Not before the list has arrived: an empty or failed fetch would
+    // otherwise read as "every picked camera is gone" and wipe the choice.
+    if (camerasLoading || cameras.length === 0) return;
+    if (wallSelection.size > 0) {
+      window.localStorage.setItem(WALL_SELECTION_STORAGE_KEY, JSON.stringify([...wallSelection]));
+    } else {
+      window.localStorage.removeItem(WALL_SELECTION_STORAGE_KEY);
+    }
+  }, [wallSelection, camerasLoading, cameras.length]);
+
+  // Only filters what the wall lists. Which of those tiles play is still the
+  // Preview limit and viewport gating below, and the focused camera is looked
+  // up in `cameras`, so a camera opened by URL shows whether picked or not.
   const filtered = useMemo(
     () =>
       cameras.filter((c) => {
+        if (wallSelection.size > 0 && !wallSelection.has(c.camera_id)) return false;
         if (dept && c.department !== dept) return false;
         if (anpr === "true" && c.anpr_viable !== true) return false;
         if (anpr === "false" && c.anpr_viable !== false) return false;
         if (analyticsFilter === "true" && !c.analytics_enabled) return false;
         return true;
       }),
-    [cameras, dept, anpr, analyticsFilter]
+    [cameras, wallSelection, dept, anpr, analyticsFilter]
   );
 
   const focusedCamera = cameras.find((c) => c.camera_id === focusedId) ?? null;
+
+  // /live/<id> for a camera that does not exist, or that this user's grants
+  // hide (GET /api/cameras never returns it), is just the wall.
+  useEffect(() => {
+    if (focusedId && !focusedCamera && !camerasLoading) navigate("/live", { replace: true });
+  }, [focusedId, focusedCamera, camerasLoading, navigate]);
   const focusedHasStream = Boolean(
     focusedCamera?.webrtc_preview_available || focusedCamera?.stream_available
   );
@@ -64,7 +117,7 @@ export default function LiveView() {
   // Several cameras may run ANPR at once now (up to
   // max_concurrent_vehicle_workers -- demo default 3, production-safe
   // default 1; see backend/app/config.py), so changing focus is purely a
-  // viewing choice (plain setFocusedId) and must not touch
+  // viewing choice (plain navigation) and must not touch
   // analytics_enabled on the camera being left. The toggle control still only lives on the focused
   // camera's side panel (see AnalyticsToggle below) -- an operator builds
   // up the enabled set by focusing each camera in turn and switching it
@@ -237,6 +290,14 @@ export default function LiveView() {
             ))}
           </select>
         </label>
+        <button type="button" className="secondary" onClick={() => setPickerOpen(true)}>
+          {wallSelection.size > 0 ? `Cameras: ${wallSelection.size} of ${cameras.length}` : "Cameras: all"}
+        </button>
+        {wallSelection.size > 0 && (
+          <button type="button" className="link-btn" onClick={() => setPickedIds([])}>
+            Show all
+          </button>
+        )}
         <div className="spacer" />
         {/* Says what this number actually is. As "N of M streaming" it read
             like a health metric -- as though only N cameras worked -- when
@@ -276,6 +337,9 @@ export default function LiveView() {
               <FocusedPlayer camera={focusedCamera} />
             </div>
           )}
+          {!focusedCamera && filtered.length === 0 && wallSelection.size > 0 && (
+            <p className="hint">None of the selected cameras match these filters. Change a filter or choose Show all.</p>
+          )}
           <div ref={gridRef} className={focusedCamera ? "live-strip" : "live-grid"}>
             {stripCameras.map((c) => (
               <CameraTile
@@ -284,7 +348,7 @@ export default function LiveView() {
                 active={activeIds.has(c.camera_id)}
                 paused={!!focusedId && focusedHasStream && streamLimit === 1}
                 analyticsState={vehicleStatusByCameraId.get(c.camera_id)?.state}
-                onFocus={setFocusedId}
+                onFocus={changeFocus}
                 onVisibilityChange={handleVisibilityChange}
               />
             ))}
@@ -344,12 +408,43 @@ export default function LiveView() {
                 ))}
               </ul>
             )}
-            <button className="secondary live-back" onClick={() => setFocusedId(null)}>
+            <button className="secondary live-back" onClick={() => changeFocus(null)}>
               Back to grid
             </button>
           </div>
         )}
       </div>
+
+      <Modal open={pickerOpen} onClose={() => setPickerOpen(false)}>
+        <h2>Cameras on the wall</h2>
+        <p className="hint">
+          Tick the cameras to show. With none ticked the wall shows every camera. This does not change the Preview
+          limit.
+        </p>
+        <div role="group" aria-label="Cameras on the wall">
+          {cameras.map((c) => (
+            <label key={c.camera_id}>
+              <input
+                type="checkbox"
+                checked={wallSelection.has(c.camera_id)}
+                onChange={(e) =>
+                  setPickedIds(
+                    e.target.checked
+                      ? [...wallSelection, c.camera_id]
+                      : [...wallSelection].filter((id) => id !== c.camera_id),
+                  )
+                }
+              />{" "}
+              {c.name}
+            </label>
+          ))}
+        </div>
+        <div className="actions">
+          <button type="button" className="primary" onClick={() => setPickerOpen(false)}>
+            Done
+          </button>
+        </div>
+      </Modal>
     </>
   );
 }

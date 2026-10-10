@@ -44,8 +44,12 @@ function waitForIceGathering(pc) {
  *
  * Returns { failed } -- once true, the caller should mount useHlsPlayer
  * instead for this camera.
+ *
+ * `attempt` re-runs the negotiation for the same camera when the caller
+ * bumps it. Any attempt after the first sends ?retry=1, which tells the
+ * backend to try the relay again even though it remembers RTSP as refused.
  */
-export function useWebRtcPlayer(camera, videoRef) {
+export function useWebRtcPlayer(camera, videoRef, attempt = 0) {
   const [failed, setFailed] = useState(false);
 
   useEffect(() => {
@@ -92,7 +96,7 @@ export function useWebRtcPlayer(camera, videoRef) {
       await waitForIceGathering(pc);
       if (cancelled) return;
 
-      const resp = await fetch(webrtcWhepUrl(camera), {
+      const resp = await fetch(webrtcWhepUrl(camera) + (attempt ? "?retry=1" : ""), {
         method: "POST",
         credentials: "same-origin",
         headers: { "Content-Type": "application/sdp" },
@@ -120,7 +124,7 @@ export function useWebRtcPlayer(camera, videoRef) {
       video.srcObject = null;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [camera?.camera_id, camera?.webrtc_preview_available]);
+  }, [camera?.camera_id, camera?.webrtc_preview_available, attempt]);
 
   return { failed };
 }

@@ -76,6 +76,7 @@ function AuthenticatedApp() {
               <Routes>
                 <Route path="/" element={<Navigate to="/live" replace />} />
                 <Route path="/live" element={<LiveView />} />
+                <Route path="/live/:cameraId" element={<LiveView />} />
                 <Route path="/alerts/*" element={<AlertsView />} />
                 <Route path="/journey" element={<JourneyView />} />
                 <Route path="/journey/:plate" element={<JourneyView />} />

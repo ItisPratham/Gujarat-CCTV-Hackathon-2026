@@ -18,20 +18,27 @@ import { useWebRtcPlayer } from "../../hooks/useWebRtcPlayer.js";
  * rejected) falls back to the existing HLS path below. The two are never
  * run at once -- that would open a second gateway connection per
  * GOV-ING-012 for no benefit once one transport is already working.
+ *
+ * The backend remembers a refused RTSP relay for two minutes and fails
+ * later offers at once, so the fallback badge is a button: it asks for one
+ * real attempt (?retry=1) and lands back on HLS if that fails too.
  */
 export default function FocusedPlayer({ camera }) {
   const videoRef = useRef(null);
   const hlsRef = useRef(null);
   const [latency, setLatency] = useState(null);
   const [transport, setTransport] = useState("webrtc");
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     setTransport(camera?.webrtc_preview_available ? "webrtc" : "hls");
+    setAttempt(0);
   }, [camera?.camera_id, camera?.webrtc_preview_available]);
 
   const { failed: webrtcFailed } = useWebRtcPlayer(
     transport === "webrtc" ? camera : null,
     videoRef,
+    attempt,
   );
 
   useEffect(() => {
@@ -78,9 +85,24 @@ export default function FocusedPlayer({ camera }) {
     <div className="focused-player">
       {/* eslint-disable-next-line jsx-a11y/media-has-caption */}
       <video ref={videoRef} muted playsInline autoPlay />
-      <div className={transport === "webrtc" ? "transport-indicator" : "transport-indicator fallback"}>
-        {transport === "webrtc" ? "webrtc" : "hls (fallback)"}
-      </div>
+      {transport === "hls" && camera.webrtc_preview_available ? (
+        <button
+          type="button"
+          className="transport-indicator fallback"
+          style={{ border: 0, cursor: "pointer" }}
+          title="Try WebRTC again"
+          onClick={() => {
+            setAttempt((n) => n + 1);
+            setTransport("webrtc");
+          }}
+        >
+          hls (fallback)
+        </button>
+      ) : (
+        <div className={transport === "webrtc" ? "transport-indicator" : "transport-indicator fallback"}>
+          {transport === "webrtc" ? "webrtc" : "hls (fallback)"}
+        </div>
+      )}
       {transport === "hls" && latency != null && !stalled && (
         <div className="live-lag-indicator">live −{latency.toFixed(0)}s</div>
       )}
