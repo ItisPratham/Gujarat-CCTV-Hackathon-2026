@@ -1,7 +1,8 @@
 """Start/stop/status control for the analytics workers (ANPR "vehicle" mode,
-"vehicle_finetuned" for the fine-tuned veh5 checkpoint under evaluation, and
+"vehicle_finetuned" for the fine-tuned veh5 checkpoint, and
 "person"/"suspicious" for their own bonus analytics), plus the auto-start
-supervisor.
+supervisor. "vehicle" loads the fine-tuned checkpoint too when its file is on
+this machine and stock yolo11x.pt when it is not (see _vehicle_model).
 
 Workers live in multi-object-tracking/ (torch/ultralytics/fast-alpr -- heavy
 ML deps this backend deliberately does not carry) and are launched as
@@ -147,13 +148,24 @@ def _finetuned_vehicle_model() -> str:
     return tuned[-1].name if tuned else _FINETUNED_VEHICLE_MODEL
 
 
+# Stock COCO yolo11x, which Ultralytics downloads on first use. Offline
+# Investigate ingest stays on it (see investigate.py's _INGEST_MODEL).
+_STOCK_VEHICLE_MODEL = "yolo11x.pt"
+
+
+def _vehicle_model() -> str:
+    """What live "vehicle" (ANPR) loads: the fine-tuned weights when the file
+    is on this machine, stock yolo11x when it is not (CI, a fresh clone)."""
+    tuned = _finetuned_vehicle_model()
+    return tuned if (_WORKER_DIR / tuned).exists() else _STOCK_VEHICLE_MODEL
+
+
 _DEFAULT_MODEL = {
-    # Always stock COCO yolo11x, which Ultralytics downloads on first use. The
-    # fine-tuned weights are a separate, operator-chosen mode rather than a
-    # silent upgrade of this one: a camera runs one or the other (see
-    # analytics_enabled / analytics_finetuned_enabled), which is what makes a
-    # side-by-side evaluation of the two meaningful.
-    "vehicle": "yolo11x.pt",
+    # The console's ANPR switch turns this mode on, so it gets the fine-tuned
+    # weights whenever they are present. "vehicle_finetuned" then loads the
+    # same file; without the file it still fails with missing weights, while
+    # this mode falls back to stock.
+    "vehicle": _vehicle_model(),
     "vehicle_finetuned": _finetuned_vehicle_model(),
     "person": "yolo11n.pt",
     # The purpose-trained two-class detector (normal vs potentially dangerous
@@ -1085,6 +1097,13 @@ async def supervisor_tick() -> None:
 
 
 async def supervisor_loop() -> None:
+    if _DEFAULT_MODEL["vehicle"] == _STOCK_VEHICLE_MODEL:
+        logger.warning(
+            "No fine-tuned vehicle weights (yolo11x-veh5-*_best.pt) in %s: ANPR (vehicle mode) runs stock %s",
+            _WORKER_DIR.name, _STOCK_VEHICLE_MODEL,
+        )
+    else:
+        logger.info("ANPR (vehicle mode) runs the fine-tuned weights %s", _DEFAULT_MODEL["vehicle"])
     while True:
         try:
             await supervisor_tick()

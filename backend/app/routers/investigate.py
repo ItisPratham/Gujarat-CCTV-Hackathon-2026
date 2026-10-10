@@ -56,7 +56,13 @@ from app.models.recording import IngestRun, Recording
 from app.models.subject import Subject
 from app.models.track import Track
 from app.pipeline.media import MediaError, normalise_video, parse_frame_rate_fraction, probe_local_file, sha256_file
-from app.routers.analytics import _DEFAULT_MODEL, _TRACKER_CONFIG, _WORKER_DIR, _resolve_worker_python
+from app.routers.analytics import (
+    _DEFAULT_MODEL,
+    _STOCK_VEHICLE_MODEL,
+    _TRACKER_CONFIG,
+    _WORKER_DIR,
+    _resolve_worker_python,
+)
 from app.schemas import (
     IngestChunkPayload,
     IngestCompletePayload,
@@ -82,6 +88,9 @@ router = APIRouter()
 
 _WORKER_PYTHON = _resolve_worker_python()
 _INGEST_SCRIPT = _WORKER_DIR / "recording_ingest_worker.py"
+# An ingest run without ?model keeps stock yolo11x for vehicles. Only live ANPR
+# moved to the fine-tuned weights; runs here stay comparable with earlier ones.
+_INGEST_MODEL = {**_DEFAULT_MODEL, "vehicle": _STOCK_VEHICLE_MODEL}
 _PERSON_SEARCH_SCRIPT = _WORKER_DIR / "person_search.py"
 _LOG_DIR = _WORKER_DIR / "worker_logs"
 # Deliberately separate from analytics._MANIFEST_PATH -- see module docstring.
@@ -508,7 +517,7 @@ async def create_ingest_run(
     run = IngestRun(
         recording_id=recording.id,
         kind=payload.kind,
-        model=payload.model or _DEFAULT_MODEL[payload.kind],
+        model=payload.model or _INGEST_MODEL[payload.kind],
         tracker_config=_TRACKER_CONFIG[payload.kind],
         imgsz=payload.imgsz or 960,
         # Stride 1 by default -- deliberately. TRACKTRACK hard-gates

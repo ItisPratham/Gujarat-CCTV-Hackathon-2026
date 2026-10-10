@@ -7,10 +7,13 @@ Run from the repository root:
 No database, source endpoint, model, or worker subprocess is required. The
 test keeps the custom-stream regression covered: inference prefers RTSP/TCP,
 retains HLS as a bounded fallback/time anchor, and focused browser preview
-selects an RTSP/TCP-to-WHEP relay without exposing the raw endpoint.
+selects an RTSP/TCP-to-WHEP relay without exposing the raw endpoint. It also
+pins down which weights live "vehicle" mode loads with and without the
+fine-tuned file, and that Investigate ingest stays on stock yolo11x.
 """
 
 import sys
+import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
@@ -22,7 +25,7 @@ from app.models.camera import Camera  # noqa: E402
 from app.pipeline import catalogue  # noqa: E402
 from app.pipeline.catalogue import sandbox_rtsp_url  # noqa: E402
 from app.pipeline.webrtc_relay import _relay_input_args  # noqa: E402
-from app.routers import analytics  # noqa: E402
+from app.routers import analytics, investigate  # noqa: E402
 from app.routers.analytics import (  # noqa: E402
     _analytics_source,
     _analytics_worker_source_args,
@@ -130,8 +133,26 @@ def main() -> int:
     finally:
         catalogue.get_settings, analytics.get_settings = real
 
+    # Live "vehicle" (ANPR) loads the newest fine-tuned file when one is next
+    # to the workers and stock yolo11x when none is. "vehicle_finetuned" names
+    # the fine-tuned file either way, and Investigate ingest stays on stock.
+    real_dir = analytics._WORKER_DIR
+    with tempfile.TemporaryDirectory() as tmp:
+        analytics._WORKER_DIR = Path(tmp)
+        try:
+            assert analytics._vehicle_model() == "yolo11x.pt", "no fine-tuned file: stock weights"
+            assert analytics._finetuned_vehicle_model() == analytics._FINETUNED_VEHICLE_MODEL
+            for stamp in ("20260913-232921", "20260101-000000"):
+                (Path(tmp) / f"yolo11x-veh5-960-{stamp}_best.pt").touch()
+            newest = "yolo11x-veh5-960-20260913-232921_best.pt"
+            assert analytics._vehicle_model() == analytics._finetuned_vehicle_model() == newest
+        finally:
+            analytics._WORKER_DIR = real_dir
+    assert analytics._DEFAULT_MODEL["vehicle"] == analytics._vehicle_model()
+    assert investigate._INGEST_MODEL == {**analytics._DEFAULT_MODEL, "vehicle": "yolo11x.pt"}
+
     print("PASS: RTSP-first inference/WHEP selection, HLS fallback, TCP enforcement, sandbox RTSP sign-in, "
-          "and no worker HLS on the gated sandbox host")
+          "no worker HLS on the gated sandbox host, and fine-tuned weights for vehicle mode when present")
     return 0
 
 
