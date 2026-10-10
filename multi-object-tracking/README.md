@@ -51,34 +51,56 @@ longer than later starts.
 
 ### Vehicle weights
 
-Weights (`*.pt`) are not in Git. There are two vehicle modes, chosen per
-camera, and a camera runs one or the other:
+Weights (`*.pt`) are not in Git. The fine-tuned vehicle model is a file named
+`yolo11x-veh5-<timestamp>_best.pt` in this directory. It has five classes
+(car, motorcycle, bus, truck, auto_rickshaw) and was trained at 960 px. Share
+the file through the team channel. The backend picks the newest one it finds
+at startup, so restart it after adding a file.
 
-- `vehicle` always uses stock COCO `yolo11x.pt`, which has no auto-rickshaw
-  class. Ultralytics downloads it on first use.
-- `vehicle_finetuned` uses a fine-tuned file named
-  `yolo11x-veh5-<timestamp>_best.pt` from this directory. The backend picks the
-  newest one it finds at startup, so restart it after adding a file. That model
-  has five classes (car, motorcycle, bus, truck, auto_rickshaw) and was trained
-  at 960 px. Share the file through the team channel. Without it, starting this
-  mode fails with a missing-weights error; `vehicle` is unaffected.
+There are two vehicle modes, chosen per camera, and a camera runs one or the
+other:
 
-`vehicle` never switches to the fine-tuned weights on its own. The choice is
-explicit so the two can be compared on the same camera. The `client/` console
-has the per-camera switch; from the API it is `mode=vehicle_finetuned` or the
-camera's `analytics_finetuned_enabled` flag (see `docs/api.md`).
+- `vehicle` is what the console's ANPR switch turns on. Since 2026-10-11 it
+  loads the fine-tuned file when one is present. Without the file it loads
+  stock COCO `yolo11x.pt`, which has no auto-rickshaw class and which
+  Ultralytics downloads on first use, and the backend logs one warning at
+  startup saying so.
+- `vehicle_finetuned` loads the fine-tuned file and fails with a
+  missing-weights error without it. The `client/` console has its per-camera
+  switch; from the API it is `mode=vehicle_finetuned` or the camera's
+  `analytics_finetuned_enabled` flag (see `docs/api.md`).
 
-The workers read class ids from whichever weights they load, so either file
-works without a code change. Person and suspicious-activity workers keep their
-own models; do not point them at the vehicle weights. The training setup and a
-comparison of the two models are in [finetune/](finetune/README.md) and
-[finetune/v11x_fintune_comparison.md](finetune/v11x_fintune_comparison.md);
-those numbers come from that write-up's own datasets, not from sandbox feeds.
+On a machine that has the file, both modes load the same weights, so the two
+can no longer be compared side by side by switching modes. To run stock
+weights there, move the fine-tuned file out of this directory and restart the
+backend, or start a worker with `?model=yolo11x.pt`. Offline Investigate
+ingest was not changed and still defaults to stock `yolo11x.pt`.
+
+Two things to know before relying on the fine-tuned weights:
+
+- Night and infrared footage. The comparison write-up measured recall on real
+  night CCTV at 0.334 for the fine-tuned model against 0.641 for stock, and
+  recommends stock for night and IR feeds
+  ([finetune/v11x_fintune_comparison.md](finetune/v11x_fintune_comparison.md),
+  sections 5 and 6). Those numbers come from that write-up's own datasets,
+  not from sandbox feeds.
+- Speed. It is `yolo11x` at 960, the same cost as stock. On the owner's M1
+  stock `yolo11x` at 960 measured 4.2 frames a second for the whole GPU, so
+  three workers get about 1.4 each. One fine-tuned worker alone ran at 3.6
+  frames a second end to end on a synthetic 720p stream on 2026-10-10.
+
+The workers read class ids and names from whichever weights they load, so
+either file works without a code change: the class filter, the `vehicle_type`
+on a sighting, and the detector view's labels all come from the model's own
+names. Telemetry files are named after the mode (`camera-<id>-vehicle.*`), not
+the weights. Person and suspicious-activity workers keep their own models; do
+not point them at the vehicle weights. The training setup is in
+[finetune/](finetune/README.md).
 
 ## Start and monitor one ANPR worker
 
-Use a camera ID already present in the registry. Every worker opens its own
-copy of the live stream, so the backend enforces a bounded concurrency limit.
+Use a camera ID already present in the registry. A worker reads a live stream
+for as long as it runs, so the backend enforces a bounded concurrency limit.
 The default is **3 concurrent ANPR workers**; configure `MAX_CONCURRENT_VEHICLE_WORKERS`
 in `backend/.env` to set a different bounded limit that your infrastructure can handle.
 When enabled ANPR cameras exceed this limit, additional ones queue and start
@@ -110,6 +132,14 @@ active watchlist entry can then create an alert.
   through OpenCV's FFmpeg backend. This applies to catalogue and manually
   registered streams. A worker does no camera discovery of its own: `--url`
   is required, and the backend always passes it.
+- When the backend's local MediaMTX is running, `--url` is the camera's relay
+  path on this machine (`rtsp://127.0.0.1:<port>/<camera_id>`), not the
+  source. The relay's ffmpeg is then the only connection to the source, and a
+  viewer of the same camera reads the same path, so a camera that is watched
+  and analysed costs one gateway stream. The loopback URL carries no
+  credentials. Without MediaMTX, or when the relay cannot start, the worker
+  reads the source itself as before. The slot rule and what happens when a
+  relay dies are in [docs/webrtc-relay-testing.md](../docs/webrtc-relay-testing.md).
 - When the same camera also has HLS, a failed RTSP open falls back to HLS, and
   the HLS media playlist's `EXT-X-PROGRAM-DATE-TIME` tag is the time anchor
   even while frames are decoded from RTSP.
@@ -122,6 +152,13 @@ active watchlist entry can then create an alert.
 - Every time a worker reports is a frame's PTS mapped to UTC through one
   anchor per stream epoch. A new epoch starts on a reconnect and whenever PTS
   goes backwards (the sandbox's loop restarting).
+- Through the relay a backwards step arrives as a reconnect. ffmpeg cannot
+  copy a timestamp that goes backwards and would flatten it into a clock that
+  stops, so the relay ends itself when its source steps back a second or
+  more, the supervisor starts it again, and the worker reconnects into a new
+  epoch. Measured on a synthetic source: new epoch 16.5 seconds after the
+  step. A step back of under a second is flattened and costs at most that
+  much time.
 - If the playlist carries a date tag, that is the anchor, refreshed every 30
   seconds: `time_source` is `program_date_time`.
 - If it does not (an RTSP source, a playlist the worker cannot fetch, a
@@ -161,6 +198,7 @@ active watchlist entry can then create an alert.
 - A browser cannot play raw RTSP. The focused Live player asks the authenticated
   backend for WHEP/WebRTC; FFmpeg pulls RTSP over TCP (or HLS if RTSP is absent),
   republishes it into local MediaMTX, and MediaMTX serves WebRTC to the browser.
+  A worker on the same camera reads that same MediaMTX path.
 - Grid tiles and the focused player's fallback remain HLS-based. An RTSP-only
   camera is therefore focusable but has no grid playback or HLS fallback if
   WebRTC negotiation fails.

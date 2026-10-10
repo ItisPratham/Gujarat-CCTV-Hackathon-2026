@@ -950,8 +950,9 @@ async def analytics_snapshot(
     uncorroborated ones suffixed "?").
 
     This is a detector view, not evidence and not a synced overlay on the
-    live player -- the worker and the browser hold independent connections
-    to the same stream, so their frames are seconds apart by construction.
+    live player -- the worker and the browser read the stream independently,
+    even when both read the camera's relay path, and the worker drops frames
+    to keep up, so their frames are seconds apart by construction.
     Labelled as such in the UI.
     """
     if mode not in _MODES:

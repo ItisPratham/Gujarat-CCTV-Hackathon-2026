@@ -16,7 +16,9 @@ focused; a one-shot negotiation failure falls back to the existing HLS
 player, unchanged. Since 2026-10-10 each playing wall tile in `frontend-v3`
 does the same (see "Wall tiles and the relay budget" below). Analytics has a
 separate worker concurrency budget and does not start or stop when focus
-changes. `client/` is left alone: its focused player dropped WebRTC on
+changes. Since 2026-10-11 a camera's analytics workers read the same relay
+path as its viewers (see "Workers on the relay" below). `client/` is left
+alone: its focused player dropped WebRTC on
 purpose and its tiles have their own poster logic.
 
 ## Setup
@@ -108,6 +110,97 @@ Offline check, no network, in CI:
 ```bash
 backend/.venv/bin/python backend/scripts/webrtc_relay_budget_test.py
 ```
+
+### Workers on the relay
+
+Until 2026-10-11 a camera that was watched and analysed opened the gateway
+twice: the relay's ffmpeg for the viewer, and the worker's own RTSP
+connection. Now a worker for a camera with an RTSP source reads that camera's
+relay path, `rtsp://127.0.0.1:<MEDIAMTX_RTSP_PORT>/<camera_id>`, and a
+viewer's WHEP session attaches to the same path. This covers every worker
+mode. The gateway URL with the sign-in pair goes to the relay's ffmpeg only;
+the worker's URL is loopback and has no credentials in it.
+
+The slot rule, with `MAX_CONCURRENT_WEBRTC_RELAYS` (default 4) as the number
+of gateway RTSP streams this backend holds:
+
+- A relay that a worker reads takes one slot, the same slot its viewers use.
+- Workers come first. A relay a worker reads is never stopped for anyone
+  else: not when idle, not for a tile, not for the focused player. At the cap
+  a worker's new relay takes the least recently offered relay that no worker
+  reads, an unwatched one if there is one, and the tile or player on it falls
+  back to HLS.
+- Viewers of cameras without a worker share what the workers leave. With
+  three ANPR cameras and the default cap that is one slot. Past it a tile and
+  the focused player both get `503` and play HLS. Viewing an analysed camera
+  never needs a slot of its own. Raise the cap with care if the wall needs
+  more: on 2026-10-10 the gateway carried three RTSP streams cleanly and lost
+  one of six.
+- A worker reads the source directly, as every worker did before, when
+  MediaMTX is not running, when its relay is not ready within the start
+  timeout, or when every slot already feeds another worker. That direct
+  stream takes a slot too, so viewers get one relay fewer. The total passes
+  the cap only when more cameras are analysed at once than the cap, which the
+  worker caps bound. A worker that starts direct stays direct until it is
+  restarted. HLS-only cameras are not relayed for workers.
+
+Starting and stopping:
+
+- The backend starts the relay, waits for its path to be ready, and then
+  starts the worker. Worker starts run one at a time, and relay starts share
+  the two-at-a-time limit with viewers' offers, so a supervisor tick with
+  three cameras to start does not open three gateway streams at once.
+- Every 10 seconds the analytics supervisor checks the relays its workers
+  read and starts a missing one again. The first restart is immediate. A relay
+  that keeps going away within a minute is restarted 20, 40, 80 and up to 300
+  seconds after the previous attempt. The worker's reader retries the path
+  after 2, 4, 8, 16, then 30 seconds and finds it when it is back. If the path
+  stays away for 180 seconds the worker exits; the supervisor starts vehicle
+  workers again, and that start reads the source directly if the relay still
+  cannot start. Person and suspicious workers are started by hand and stay
+  stopped.
+- Stopping the worker releases the relay. If nobody is watching, the relay
+  supervisor stops it on its next 15-second pass once the idle timeout since
+  the last viewer offer or relay start has passed.
+- A backend restart stops MediaMTX and the relays on the way down and kills
+  leftover workers on the way up, as before. Between the two a leftover worker
+  finds no path and holds no gateway stream.
+
+Timestamps and loop restarts. ffmpeg cannot copy a timestamp that goes
+backwards. Measured on 2026-10-10 with a source whose PTS stepped back 7.9
+seconds: a reader on the source saw the step and started a new epoch, while a
+reader behind a plain `-c copy` relay saw frames 0.011 ms apart, a frozen
+`seen_at`, and no new epoch. So the relay's ffmpeg now logs warnings to a pipe
+the backend reads, and when the source steps back one second or more the
+backend stops that relay. Every reader sees a drop. The worker reconnects into
+a new epoch and resets its tracker, and a WebRTC tile on that camera falls
+back to HLS. A step back of under a second is still flattened by ffmpeg and
+costs at most that much time. Only ffmpeg's `[fatal]` lines are written to
+`webrtc-relay-<id>.log`, with URLs redacted, because lower levels name the
+input URL.
+
+Not known: whether the sandbox gateway steps its RTSP timestamps back at a
+loop restart, closes the stream, or carries on. The first two both end in a
+new epoch; the third shows nothing to a relayed or a direct reader.
+
+Offline check, no network, in CI:
+
+```bash
+backend/.venv/bin/python backend/scripts/analytics_shared_relay_test.py
+```
+
+`GET /api/analytics/status` shows `"feed": "relay"` or `"feed": "direct"` for
+each running worker, and the backend log has one line when a worker falls
+back to the source or a relay is restarted.
+
+### The synthetic shared-relay check (2026-10-10 and 2026-10-11)
+
+Run by hand with no sandbox connection and no backend on port 8000. A scratch
+mediamtx stood in for the gateway. The relay's own mediamtx ran on spare ports
+with the config from `_mediamtx_config()`. Workers were real
+`observation_worker.py` processes started by `analytics._start_worker` with
+settings and the camera lookup stubbed, and the supervisor's relay step ran on
+its 10-second tick. The numbers are in `docs/handoffs/camera-scale-50.md`.
 
 ### Checking the wall in a browser
 

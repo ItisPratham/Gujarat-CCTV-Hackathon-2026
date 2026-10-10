@@ -2,7 +2,7 @@
 
 - Branch: `main`, uncommitted
 - Base commit: `7b93cca`
-- Last updated: 2026-10-10
+- Last updated: 2026-10-11
 - Previous owner/agent: Claude Code session with the project owner
 - Next owner/agent: unassigned
 
@@ -108,7 +108,7 @@ For live video, cheapest first:
 
 1. Spend the HLS budget on fewer tiles. Done: the default is 3 and the forward buffer is 10 seconds. Still to do: start tiles one at a time, and give `frontend-v3` the strip cap and `usePolling` that `client/` already has. A still in tiles that are not playing would need frames written to disk, which the owner's constraint rules out unless they say otherwise.
 2. Stop wasting the budget. Done, as listed under "Fixed on 2026-10-08". No segment is cached.
-3. Take the wall off the HLS host. A local MediaMTX relay can read each camera once over RTSP and serve both the browser and the worker. RTSP showed no 2 Mbps ceiling. It needs MediaMTX installed. Built for the browser on 2026-10-10 with a budget of four streams (see "Solution 3, built on 2026-10-10"); workers still open their own connections.
+3. Take the wall off the HLS host. A local MediaMTX relay can read each camera once over RTSP and serve both the browser and the worker. RTSP showed no 2 Mbps ceiling. It needs MediaMTX installed. Built for the browser on 2026-10-10 with a budget of four streams (see "Solution 3, built on 2026-10-10"), and for workers on 2026-10-11 (see "Built on 2026-10-11").
 4. Ask the organisers whether the 2 Mbps is a limit per client and whether the venue gateway is the same one.
 
 For ANPR:
@@ -165,6 +165,91 @@ Not verified:
 
 Known limits, left as they are: the RTSP-down switch is still one flag for the whole backend, so a camera whose RTSP will not open (`cam25` on 2026-10-08) sends new tiles to HLS for two minutes; a relay nobody watches keeps reading the gateway for up to about 135 seconds and spends watch time; the backend cannot tell two operators' focused players apart.
 
+## Built on 2026-10-11: fine-tuned weights for ANPR, and one gateway stream per camera
+
+Two changes, committed on `main` after `d59af3d`. No connection to the sandbox was opened for either, and the backend on port 8000 was not started.
+
+### ANPR loads the fine-tuned weights
+
+- Live `vehicle` mode, which the console's ANPR switch turns on, loads the newest `multi-object-tracking/yolo11x-veh5-*_best.pt` when one is present and stock `yolo11x.pt` when none is. It reuses the resolver `vehicle_finetuned` already had. The backend logs which one at startup: an info line with the file name, or a warning that it fell back to stock.
+- `vehicle_finetuned`, its column and the `client/` switch are unchanged. With the file present both modes load the same weights. Without it `vehicle_finetuned` still fails with missing weights and `vehicle` runs stock.
+- Investigate ingest keeps stock `yolo11x.pt` as its default. It shared the live default table, so it now has its own (`investigate._INGEST_MODEL`). "ANPR" in the owner's request is the live switch, and changing ingest would make new runs differ from earlier ones.
+- What a client may pass as `model` is as it was, on `/api/analytics/start` and on an ingest run.
+- `client/` labelled `vehicle` as stock yolo11x with COCO classes. Its legend now lists auto-rickshaw for both modes and says the mode loads the fine-tuned file when present.
+
+Checked by reading the code and by one run:
+
+| Check | Result |
+|---|---|
+| `observation_worker.py` with the fine-tuned file on a synthetic 720p H.264 stream through a scratch MediaMTX, 40 seconds | Loaded. `Classes: {0: 'car', 1: 'motorcycle', 2: 'bus', 3: 'truck', 4: 'auto_rickshaw'}`. 145 frames at 3.6 frames a second end to end on MPS with FP16 at 960, one worker with the GPU to itself. Telemetry published as `camera-<id>-vehicle.status.json` and `.jpg`. |
+| Class filter | `build_vehicle_maps` takes ids and names from the loaded weights. On Ultralytics' stock `bus.jpg` the fine-tuned model was filtered on ids 0 to 4 and stock on 2, 3, 5, 7, and both called the bus a bus. |
+| `vehicle_type` on a sighting | The worker sends the model's own class name, so `auto_rickshaw` can now appear. The column and schema are free text. Not seen end to end: the synthetic stream has no vehicles. |
+| Telemetry names and evidence crops | Both come from the mode and the track, not the weights, and are passed for `vehicle` as before. |
+| `model_version` on a sighting, `model` in worker status | Now the fine-tuned file's name for `vehicle` on this machine. Nothing in the backend or consoles compares it to a fixed name. |
+| `analytics_source_selection_test.py` | Covers `vehicle` with and without the file, and Investigate's default. |
+
+Two cautions:
+
+- On that one `bus.jpg` the fine-tuned model scored the bus 0.27 and stock 0.93. The worker's threshold is 0.30. It is one European image and proves nothing by itself, but the repository's own comparison found the fine-tuned model's recall on real night CCTV at 0.334 against 0.641 for stock and advises against it for night and IR feeds ([v11x_fintune_comparison.md](../../multi-object-tracking/finetune/v11x_fintune_comparison.md)). Nobody has compared the two on sandbox cameras, by day or by night. To go back, move the file out of `multi-object-tracking/` and restart the backend.
+- The cost is the same as stock: `yolo11x` at 960, 4.2 frames a second for the whole GPU on this M1, so about 1.4 each for three workers. `imgsz`, stride and the worker cap were not changed.
+
+`smoke_test.py` passes `model=yolo11n.pt` on its start call, which still overrides the default. `analytics_concurrency_smoke_test.py` passes no model and asserts none; its workers now load the fine-tuned file on this machine. Neither was run: both need a backend on port 8000, and the first opens the sandbox. `smoke_test.py` waits for `Connected:` in the worker log, and the worker has printed `Connected over rtsp:` since the reader work, so that check was already stale.
+
+### A camera and its workers read one stream
+
+- When MediaMTX is running, a worker for a camera with an RTSP source reads `rtsp://127.0.0.1:<port>/<camera_id>`, the relay path its viewers use. The backend starts the relay, waits for the path, then starts the worker. All four worker modes go through it.
+- Without MediaMTX, or when the relay is not ready within the start timeout, or when every slot feeds another worker, the worker reads the source directly as before.
+- Slot rule: a worker's relay takes one of the `MAX_CONCURRENT_WEBRTC_RELAYS` slots and is never stopped for a viewer, focused or not, or for being idle. A worker's new relay at the cap takes a viewer's. A direct worker stream takes a slot. Viewers of cameras without a worker share what is left: one slot with three ANPR cameras and the default cap of 4.
+- The analytics supervisor restarts a relay that goes away under a worker: at once the first time, then 20, 40, 80 and up to 300 seconds after the last attempt if it keeps going within a minute.
+- Worker starts run one at a time and share the two-at-a-time relay limit with viewers.
+- `GET /api/analytics/status` shows `feed`: `relay` or `direct`.
+
+What the time check found. A plain `-c copy` relay hides a source whose timestamps go backwards, and does worse than hide it. With a source whose PTS stepped back 7.9 seconds every 8 seconds:
+
+| Reader | What it saw |
+|---|---|
+| The workers' reader on the source directly | A step of -7867 ms and a new epoch at each restart, no reconnect. Five epochs in 26 seconds. |
+| The same reader behind `ffmpeg -c copy` into MediaMTX | Every frame after the step 0.011 ms after the one before, `seen_at` stuck at one value, no new epoch. ffmpeg logged "Non-monotonic DTS ... changing to" 418 times. |
+
+So a relayed worker would have stamped every sighting after a loop restart with the time of the restart and never reset its tracker. The relay now stops itself when its source steps back one second or more: its ffmpeg logs warnings to a pipe, the backend reads them, and only `[fatal]` lines are written to disk. The readers see a drop, the supervisor starts the relay again, and the worker reconnects into a new epoch. A smaller step back is still flattened and costs at most that much time. `-xerror` would do the same with one flag, but it ends ffmpeg on a step of one tick, and nothing here could show that sandbox streams never do that.
+
+Verified with synthetic sources, a scratch MediaMTX as the gateway, the relay's MediaMTX on spare ports, real worker processes started by `analytics._start_worker`, and the supervisor's relay step on its 10-second tick:
+
+| Check | Result |
+|---|---|
+| Start a vehicle worker | Relay ready and worker started in 2.3 s, `feed` `relay`. The worker's arguments held the loopback path and not the gateway's address. Connected 4.1 s later. |
+| Upstream connections with the worker and an ffmpeg RTSP reader on the relay path | Gateway path: 1 reader. Relay path: 2 readers. |
+| A person worker added on the same camera | `feed` `relay`. Gateway path still 1 reader, relay path 3. |
+| Idle timeout set to 20 s, second reader gone, 40 s wait | Relay still running with the worker as its only reader. |
+| Relay's ffmpeg killed | Restarted 4.8 s later (5.7 s on an earlier run). Worker reading again 16.0 s after the kill (16.9 s), after waits of 2, 4 and 8 s, in epoch 1 with tracker and plate votes reset. Gateway path back to 1 reader. |
+| Worker stopped | Relay stopped 18.7 s later with the 20 s idle timeout, and the gateway path had no readers. |
+| Source PTS stepped back once, 45 s in, through the relay | Relay ended at 44.6 s and logged one line. Restarted 5.5 s later. Worker in a new epoch 16.5 s after the relay ended, tracker reset. Relay still up 75 s later with its restart count cleared. |
+| HEVC with B-frames, 640x360 at 25 | Relayed unchanged (`H265` track). Worker decoded it at 26 frames a second with `yolo11n`. |
+| B-frame H.264 and HEVC through the relay for 17 s | No timestamp warning from ffmpeg. |
+| Logs from all of the above | No stream URL in any worker, relay or MediaMTX log. |
+| `analytics_shared_relay_test.py` (stubs, no network, in CI) | Passes. Eleven mutations of the rules each fail it. |
+| The eight other offline scripts in `backend/README.md`, backend `pytest`, the three worker tests, `client/` lint and build | All pass, exit 0. |
+
+Seen on the way: the B-frame HEVC stream stepped back 120 ms on the second frame after a join in one run of three, read directly with no relay. The reader started epoch 1 at once. It is harmless and it is not new.
+
+Not verified:
+
+- Anything against the sandbox. In particular whether its RTSP timestamps step back at a loop restart, whether real cameras trip the one-second rule when they should not, and how long a relay takes to be ready there. If a relay misses the 8-second start timeout the worker reads the gateway directly for that run.
+- A browser on the shared path. The second reader was an ffmpeg RTSP client. A WHEP viewer and a worker on one path were not run together.
+- The supervisor's reconcile and the HTTP start route with a database. The relay step and `_start_worker` were driven directly.
+- `local_feed_test.py` was not rerun; the worker code did not change.
+
+Known limits, left as they are:
+
+- Recovery after a relay dies takes about 16 seconds, because the reader's second attempt lands just before the restarted path is ready.
+- A WebRTC tile on a camera whose relay stops falls back to HLS and stays there until it is mounted again, as before. That now includes a relay stopped for a backwards timestamp.
+- With three ANPR cameras only one camera without a worker can play over WebRTC. Raise `MAX_CONCURRENT_WEBRTC_RELAYS` if that pinches.
+- A worker that started direct stays direct until it is restarted. HLS-only cameras are not shared.
+- Pressing stop while a start is still waiting on its relay answers 404, and the worker then appears. The supervisor corrects it for vehicle modes; for person and suspicious, press stop again.
+- A person or suspicious worker whose relay stays away for 180 seconds exits and is not started again, as with any other exit.
+
+After restarting the backend, look at: the startup line naming the ANPR weights; `feed` in `/api/analytics/status` after switching ANPR on (`relay` expected); the worker log's `Model:` and `Classes:` lines; one `201` on `/api/webrtc/<id>/whep` for a camera that already has ANPR, answered quickly because its relay is up; and `webrtc-relay-<id>.log` for a "timestamps went backwards" line.
+
 ## Pre-submission checklist
 
 The sandbox portal lists eight items to verify. A read of the code on 2026-10-10 found two met and six partly met; the six were fixed the same day. Nothing below was run against the sandbox, to save the account's watch time.
@@ -184,7 +269,7 @@ The sandbox portal lists eight items to verify. A read of the code on 2026-10-10
 
 What an operator will notice: sandbox workers report sightings and alerts again, tagged `epoch_wall_clock`; there is a pause of at least 2 seconds after any drop; a reconnect resets tracks, so a vehicle can be reported once per epoch; workers now require `--url`.
 
-Still open: whether the sandbox's loop restart makes PTS go backwards; an HLS source that drops mid-stream still writes `tcp://host:port` to the worker log file (the Logs panel redacts it); cameras with no stored properties need one `POST /api/probe?missing=true` pass.
+Still open: whether the sandbox's loop restart makes PTS go backwards (through the relay that now ends the relay and the worker reconnects, see "Built on 2026-10-11"); an HLS source that drops mid-stream still writes `tcp://host:port` to the worker log file (the Logs panel redacts it); cameras with no stored properties need one `POST /api/probe?missing=true` pass.
 
 ## Verification performed
 
