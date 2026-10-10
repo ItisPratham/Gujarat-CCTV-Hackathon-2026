@@ -32,6 +32,11 @@ class _Request:
         return b"any body: the relay fails before the SDP is read"
 
 
+class _Session:
+    async def close(self) -> None:
+        pass
+
+
 class _MediaMtx:
     """Stands in for httpx.AsyncClient: MediaMTX turns the offer down."""
 
@@ -56,7 +61,7 @@ async def run() -> None:
     async def authorised_camera(_session, _auth, camera_id, _role):
         return cameras[camera_id]
 
-    async def ensure_relay_running(camera_id, _url, _transport):
+    async def ensure_relay_running(camera_id, _url, _transport, priority=False):
         starts.append(camera_id)
 
     async def wait_path_ready(camera_id, _timeout):
@@ -71,7 +76,7 @@ async def run() -> None:
 
     async def offer(camera_id: str, retry: bool = False) -> str:
         try:
-            await webrtc.webrtc_whep_offer(camera_id, _Request(), retry=retry, auth=None, session=None)
+            await webrtc.webrtc_whep_offer(camera_id, _Request(), retry=retry, auth=None, session=_Session())
         except HTTPException as exc:
             assert exc.status_code == 502, exc.status_code
             return exc.detail

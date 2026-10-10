@@ -78,7 +78,7 @@ def main() -> int:
     assert "timeout;60000000" in options and "rtsp_transport;tcp" in options
     assert _rtsp_capture_options(options).count("rtsp_transport;tcp") == 1
     assert _relay_input_args(rtsp.rtsp_url, "rtsp") == [
-        "-rtsp_transport", "tcp", "-i", rtsp.rtsp_url,
+        "-rtsp_transport", "tcp", "-timeout", "15000000", "-i", rtsp.rtsp_url,
     ]
     assert _relay_input_args(both.hls_url, "hls") == ["-re", "-i", both.hls_url]
     # Sandbox RTSP takes the sign-in pair as userinfo, added at use time only.

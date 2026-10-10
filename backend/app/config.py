@@ -173,10 +173,11 @@ class Settings(BaseSettings):
     mediamtx_api_port: int = 9997
     webrtc_relay_idle_timeout_seconds: float = 120.0
     webrtc_relay_start_timeout_seconds: float = 8.0
-    # Only the focused camera gets a relay (see FocusedPlayer.jsx) -- 2, not
-    # 1, gives headroom for the old relay to still be tearing down during a
-    # focus-switch handoff without hitting the cap and evicting itself.
-    max_concurrent_webrtc_relays: int = 2
+    # The focused camera and the wall tiles share these relays, one per
+    # camera. Each is one RTSP stream from the gateway, which carried three
+    # cleanly and lost one of six on 2026-10-10 (docs/sandbox-access.md), so
+    # four is the ceiling for one client. Past it a tile plays HLS.
+    max_concurrent_webrtc_relays: int = 4
 
 
 @lru_cache

@@ -13,6 +13,7 @@ has none), so this stays consistent with that existing precedent rather
 than introducing a new inconsistency between the two preview transports.
 """
 
+import asyncio
 import logging
 import secrets
 import time
@@ -29,6 +30,7 @@ from app.db import get_session
 from app.models.camera import Camera
 from app.pipeline import webrtc_relay
 from app.pipeline.catalogue import sandbox_rtsp_url
+from app.pipeline.webrtc_relay import MediaMtxDown, RelayBudgetFull
 
 logger = logging.getLogger("sentinel.webrtc")
 
@@ -43,12 +45,17 @@ _SESSION_TTL_SECONDS = 600.0
 
 # While the gateway refuses RTSP, every offer costs the 2-4 s ffmpeg needs to
 # be turned away before the player falls back to HLS. Remember that an RTSP
-# relay failed to start (a refusal, or MediaMTX not running) so later offers
-# fail at once; `?retry=1` (the player's badge) tries again.
+# relay failed to start so later offers fail at once; `?retry=1` (the player's
+# badge) tries again. MediaMTX not running fails at once without this, and a
+# full relay budget is not a failure, so neither sets it.
 # ponytail: one flag for the whole gateway, so one dead camera turns WebRTC off
 # for every RTSP camera for the window. Key it by camera if that ever hurts.
 _RTSP_DOWN_WINDOW_SECONDS = 120.0
 _rtsp_down_until = 0.0
+
+# A wall of tiles asks for its relays together. Two start at a time, so the
+# gateway is not opened by every tile in the same instant.
+_relay_starts = asyncio.Semaphore(2)
 
 
 def _purge_stale_sessions() -> None:
@@ -74,6 +81,7 @@ async def webrtc_whep_offer(
     camera_id: str,
     request: Request,
     retry: bool = False,
+    focus: bool = False,
     auth: AuthContext = Depends(get_current_auth),
     session: AsyncSession = Depends(get_session),
 ):
@@ -81,6 +89,9 @@ async def webrtc_whep_offer(
     camera = await get_authorised_camera(session, auth, camera_id, "viewer")
     source_url, source_transport = _preview_source(camera)
     is_rtsp = source_transport == "rtsp"
+    # The relay start and the negotiation below wait for seconds. The pooled
+    # DB connection goes back first, as in hls_proxy.py.
+    await session.close()
 
     if is_rtsp and not retry and time.monotonic() < _rtsp_down_until:
         raise HTTPException(
@@ -90,10 +101,15 @@ async def webrtc_whep_offer(
 
     settings = get_settings()
     try:
-        await webrtc_relay.ensure_relay_running(camera_id, source_url, source_transport)
-        await webrtc_relay.wait_path_ready(camera_id, settings.webrtc_relay_start_timeout_seconds)
+        async with _relay_starts:
+            # `focus` is the focused player: at the cap it may take a relay
+            # from a wall tile. A tile never does; it gets the 503 and HLS.
+            await webrtc_relay.ensure_relay_running(camera_id, source_url, source_transport, priority=focus)
+            await webrtc_relay.wait_path_ready(camera_id, settings.webrtc_relay_start_timeout_seconds)
+    except RelayBudgetFull as exc:
+        raise HTTPException(status_code=503, detail=f"WebRTC relay budget is full: {exc}") from exc
     except RuntimeError as exc:
-        if is_rtsp:
+        if is_rtsp and not isinstance(exc, MediaMtxDown):
             _rtsp_down_until = time.monotonic() + _RTSP_DOWN_WINDOW_SECONDS
         raise HTTPException(status_code=502, detail=f"WebRTC relay failed to start: {exc}") from exc
     if is_rtsp:
@@ -137,6 +153,7 @@ async def webrtc_whep_terminate(
     session: AsyncSession = Depends(get_session),
 ):
     await get_authorised_camera(session, auth, camera_id, "viewer")
+    await session.close()
     entry = _sessions.pop(session_id, None)
     if entry is None:
         return Response(status_code=204)  # already gone / unknown -- WHEP DELETE is idempotent
