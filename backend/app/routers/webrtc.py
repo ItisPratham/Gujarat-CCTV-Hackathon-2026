@@ -41,6 +41,15 @@ router = APIRouter()
 _sessions: dict[str, tuple[str, float]] = {}
 _SESSION_TTL_SECONDS = 600.0
 
+# While the gateway refuses RTSP, every offer costs the 2-4 s ffmpeg needs to
+# be turned away before the player falls back to HLS. Remember that an RTSP
+# relay failed to start (a refusal, or MediaMTX not running) so later offers
+# fail at once; `?retry=1` (the player's badge) tries again.
+# ponytail: one flag for the whole gateway, so one dead camera turns WebRTC off
+# for every RTSP camera for the window. Key it by camera if that ever hurts.
+_RTSP_DOWN_WINDOW_SECONDS = 120.0
+_rtsp_down_until = 0.0
+
 
 def _purge_stale_sessions() -> None:
     now = time.time()
@@ -64,18 +73,31 @@ def _preview_source(camera: Camera) -> tuple[str, str]:
 async def webrtc_whep_offer(
     camera_id: str,
     request: Request,
+    retry: bool = False,
     auth: AuthContext = Depends(get_current_auth),
     session: AsyncSession = Depends(get_session),
 ):
+    global _rtsp_down_until
     camera = await get_authorised_camera(session, auth, camera_id, "viewer")
     source_url, source_transport = _preview_source(camera)
+    is_rtsp = source_transport == "rtsp"
+
+    if is_rtsp and not retry and time.monotonic() < _rtsp_down_until:
+        raise HTTPException(
+            status_code=502,
+            detail="WebRTC relay failed to start: an RTSP relay failed in the last two minutes (retry=1 tries again)",
+        )
 
     settings = get_settings()
     try:
         await webrtc_relay.ensure_relay_running(camera_id, source_url, source_transport)
         await webrtc_relay.wait_path_ready(camera_id, settings.webrtc_relay_start_timeout_seconds)
     except RuntimeError as exc:
+        if is_rtsp:
+            _rtsp_down_until = time.monotonic() + _RTSP_DOWN_WINDOW_SECONDS
         raise HTTPException(status_code=502, detail=f"WebRTC relay failed to start: {exc}") from exc
+    if is_rtsp:
+        _rtsp_down_until = 0.0
 
     offer_sdp = await request.body()
     whep_url = f"http://127.0.0.1:{settings.mediamtx_webrtc_port}/{camera_id}/whep"

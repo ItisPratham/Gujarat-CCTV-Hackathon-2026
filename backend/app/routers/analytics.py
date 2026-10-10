@@ -292,16 +292,31 @@ def _analytics_source(camera: Camera) -> tuple[str, str]:
     raise RuntimeError("Camera has no HLS or RTSP stream configured for analytics")
 
 
+def _hls_needs_sandbox_session(hls_url: str) -> bool:
+    """True for a sandbox HLS URL a worker cannot use: the sandbox's browser
+    host serves playlists only to the signed-in session, and that session
+    lives in this backend, not in the worker."""
+    settings = get_settings()
+    if not settings.sandbox_access_password:
+        return False
+    return urlparse(hls_url).hostname == urlparse(settings.sandbox_browser_base_url).hostname
+
+
 def _analytics_worker_source_args(camera: Camera) -> tuple[list[str], str]:
     """Build redaction-sensitive worker arguments for source selection.
 
     When both endpoints exist the worker decodes RTSP/TCP, falls back to HLS
     after a bounded failed open, and continues using the HLS playlist's
     program-date-time as the best available absolute timestamp anchor.
+
+    Not for a sandbox camera whose HLS host needs the session: the worker
+    could neither play that fallback nor read a date tag from it, and would
+    only poll the gated host. It anchors each stream epoch to its own clock
+    instead (docs/decisions/0005-epoch-wall-clock-time-anchor.md).
     """
     source_url, source_transport = _analytics_source(camera)
     args = ["--url", source_url]
-    if source_transport == "rtsp" and camera.hls_url:
+    if source_transport == "rtsp" and camera.hls_url and not _hls_needs_sandbox_session(camera.hls_url):
         args += ["--fallback-url", camera.hls_url, "--timestamp-url", camera.hls_url]
     return args, source_transport
 

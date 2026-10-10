@@ -89,6 +89,8 @@ curl -X POST http://127.0.0.1:8000/api/geocode             # Stage 4: geocode un
 
 Append `?camera_id=<id>` to re-run any stage against a single camera. `/api/geocode` also accepts `?force=true` to re-geocode cameras that already have a result.
 
+Stage 1 stores codec, resolution, frame rate and bitrate when the catalogue entry carries them, and reports `properties_missing` for the cameras where it does not. It opens no stream. `curl -X POST 'http://127.0.0.1:8000/api/probe?missing=true&limit=5'` then probes only cameras that still lack properties, five at a time; repeat until the next sync reports `properties_missing: 0`. `properties_source` on a camera says whether its properties came from the `catalogue` or the `probe`. A failed probe keeps the stored values.
+
 Stages 1-3 access the configured sandbox; Stages 2/3 open live streams per camera (RTSP with a TCP-forced timeout, falling back to HLS). They can take 20-30s per camera when RTSP is blocked on the current network, so a full catalogue run can take several minutes. Do not run these stages without authorised endpoint configuration and an explicit need for live evidence.
 
 Stage 3 (`anpr_viable` / `anpr_notes`) and department/ownership/type/connectivity/storage/retention are then set per camera through the UI edit form, the `PUT /api/cameras/:id` endpoint, or a CSV bulk import (`POST /api/cameras/bulk`). In CSV, a known nonblank `camera_id` updates a record; a blank ID creates a metadata-first `manual-N` record and requires `name` plus `location_text`; a supplied unknown ID is rejected. There is no automated ANPR-viability judgement, per the build spec.
@@ -121,7 +123,7 @@ The default run is not a complete offline or deterministic test suite: its catal
 
 The optional `--live` test probes for a currently reachable camera rather than assuming a fixed ID. It reports worker lifecycle separately from whether a plate happened to be confirmed during the run. Do not use `--live` for routine verification, and never retain observed identifiers or footage in Git or shared logs.
 
-Four scripts run offline, with no database, sandbox, or running backend: `scripts/hls_proxy_path_test.py` (the proxy stays inside a camera's stream, keeps only complete playlists and keys, and streams segments), `scripts/sandbox_login_test.py`, `scripts/analytics_source_selection_test.py` (transport choice and the sandbox RTSP sign-in), and `scripts/logs_access_test.py`.
+Six scripts run offline, with no database, sandbox, or running backend: `scripts/camera_properties_test.py` (catalogue properties are stored and win over probed ones, missing ones are left to the probe, and neither a failed probe nor a later sync erases a stored value), `scripts/hls_proxy_path_test.py` (the proxy stays inside a camera's stream, keeps only complete playlists and keys, and streams segments), `scripts/sandbox_login_test.py`, `scripts/analytics_source_selection_test.py` (transport choice and the sandbox RTSP sign-in), `scripts/logs_access_test.py`, and `scripts/webrtc_rtsp_down_test.py` (the WHEP route remembers a failed RTSP relay for 120 seconds, and `retry=1` overrides it).
 
 `scripts/gateway_timing.py` is a diagnostic, not a test. It times the sandbox gateway with this application out of the path (`web`, `hls 1 3 6`, `rtsp 1 3 6`), prints timings only, and keeps nothing. Run it before changing code for a slow video wall; [../docs/handoffs/camera-scale-50.md](../docs/handoffs/camera-scale-50.md) says how to read it.
 

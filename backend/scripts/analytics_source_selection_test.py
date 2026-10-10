@@ -22,6 +22,7 @@ from app.models.camera import Camera  # noqa: E402
 from app.pipeline import catalogue  # noqa: E402
 from app.pipeline.catalogue import sandbox_rtsp_url  # noqa: E402
 from app.pipeline.webrtc_relay import _relay_input_args  # noqa: E402
+from app.routers import analytics  # noqa: E402
 from app.routers.analytics import (  # noqa: E402
     _analytics_source,
     _analytics_worker_source_args,
@@ -85,6 +86,7 @@ def main() -> int:
         sandbox_stream_host="stream.example.invalid",
         sandbox_access_email="officer@example.invalid",
         sandbox_access_password="p@ss/word:1",
+        sandbox_browser_base_url="https://grid.example.invalid",
     )
     bare = "rtsp://stream.example.invalid:8554/stream/cam01"
     authed = sandbox_rtsp_url(bare, signed_in)
@@ -108,7 +110,28 @@ def main() -> int:
     finally:
         catalogue.get_settings = real_settings
 
-    print("PASS: RTSP-first inference/WHEP selection, HLS fallback, TCP enforcement, and sandbox RTSP sign-in")
+    # The sandbox's HLS host serves playlists only to the backend's signed-in
+    # session, so a worker gets neither a fallback nor a timestamp URL there
+    # and never polls it. HLS on any other host is still passed, and so is the
+    # sandbox's own when no sign-in is configured.
+    gated = camera("gated", rtsp_url=bare, hls_url="https://grid.example.invalid/cam01/index.m3u8")
+    elsewhere = camera("elsewhere", rtsp_url=bare, hls_url=both.hls_url)
+    hls_args = ["--fallback-url", gated.hls_url, "--timestamp-url", gated.hls_url]
+    real = catalogue.get_settings, analytics.get_settings
+    try:
+        catalogue.get_settings = analytics.get_settings = lambda: signed_in
+        assert _analytics_worker_source_args(gated)[0] == ["--url", authed]
+        assert _analytics_worker_source_args(elsewhere)[0] == [
+            "--url", authed, "--fallback-url", both.hls_url, "--timestamp-url", both.hls_url,
+        ]
+        no_sign_in = SimpleNamespace(**{**vars(signed_in), "sandbox_access_password": None})
+        catalogue.get_settings = analytics.get_settings = lambda: no_sign_in
+        assert _analytics_worker_source_args(gated)[0] == ["--url", bare, *hls_args]
+    finally:
+        catalogue.get_settings, analytics.get_settings = real
+
+    print("PASS: RTSP-first inference/WHEP selection, HLS fallback, TCP enforcement, sandbox RTSP sign-in, "
+          "and no worker HLS on the gated sandbox host")
     return 0
 
 

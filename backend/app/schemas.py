@@ -53,6 +53,9 @@ class CameraOut(BaseModel):
     height: int | None
     fps: float | None
     bitrate_kbps: int | None
+    # Where the five properties above came from: "catalogue", "probe", or
+    # None when none is known yet.
+    properties_source: str | None
     transport_ok: str | None
 
     anpr_viable: bool | None
@@ -264,6 +267,9 @@ class SyncResult(BaseModel):
     inserted: int
     updated: int
     disappeared: list[str]
+    # Cameras in this catalogue whose codec, resolution or frame rate the
+    # catalogue did not give and no probe has measured yet.
+    properties_missing: int = 0
 
 
 class CatalogueSourceCreate(BaseModel):
@@ -366,6 +372,12 @@ class SightingCreate(BaseModel):
     seen_at: datetime
     frame_pts_ms: int | None = None
     epoch_id: int = 0
+    # What seen_at is anchored to: "program_date_time" (the feed's own date
+    # tag) or "epoch_wall_clock" (one worker-clock reading per stream epoch,
+    # see docs/decisions/0005-epoch-wall-clock-time-anchor.md). Accepted but
+    # not stored: there is no column for it. The worker's telemetry and log
+    # carry it.
+    time_source: str | None = None
 
     # Evidence fields (Section 5 live-test Phase 3), all optional -- a
     # track whose crop never cleared the
@@ -579,11 +591,10 @@ class SuspiciousAlertCreate(BaseModel):
     there is no plate/identity, so it never enters the journey or watchlist
     paths -- it is a standalone alert with its own label and severity.
 
-    `event_time` is the PTS-anchored detection time when the stream is
-    anchored; the worker omits it (and the backend stamps arrival time)
-    only when the stream never anchored, since -- unlike a plate sighting
-    that feeds a journey -- an un-anchored suspicious alert is still
-    actionable for immediate review.
+    `event_time` is the PTS-anchored detection time and is required: the
+    backend never stamps an alert with its own clock. `time_source` says
+    what that time is anchored to (see SightingCreate.time_source); it is
+    accepted but not stored.
     """
 
     camera_id: str
@@ -591,7 +602,8 @@ class SuspiciousAlertCreate(BaseModel):
     confidence: float | None = None
     label: str = "Potentially dangerous person"
     severity: str = Field(default="high", description=f"One of {SEVERITIES}")
-    event_time: datetime | None = None
+    event_time: datetime
+    time_source: str | None = None
 
 
 class AnalyticsCountCreate(BaseModel):
@@ -604,6 +616,8 @@ class AnalyticsCountCreate(BaseModel):
     window_end: datetime
     unique_tracks: int
     peak_concurrent: int
+    # See SightingCreate.time_source. Accepted, not stored.
+    time_source: str | None = None
 
 
 class AnalyticsCountOut(BaseModel):

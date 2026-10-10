@@ -105,7 +105,7 @@ async def create_suspicious_alert(
     if camera is None:
         raise HTTPException(status_code=404, detail=f"Camera {payload.camera_id!r} not found")
 
-    event_time = payload.event_time or datetime.now(timezone.utc)
+    event_time = payload.event_time
     dedup_key = f"suspicious:{payload.camera_id}:{payload.track_id}"
     recent_cutoff = event_time - SUSPICIOUS_DEDUP_WINDOW
     existing_open = await find_open_alert(session, dedup_key, recent_cutoff)

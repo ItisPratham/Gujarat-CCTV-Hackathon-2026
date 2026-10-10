@@ -1,7 +1,7 @@
 import os
 
 import httpx
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import FileResponse
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -40,6 +40,11 @@ async def sync_catalogue(
 @router.post("/probe", response_model=ProbeRunResult)
 async def probe_streams(
     camera_id: str | None = None,
+    # Only the cameras the catalogue gave no properties for and no probe has
+    # measured, at most `limit` of them: each probe opens a stream for a few
+    # seconds, and the sandbox account's watch time is limited.
+    missing: bool = False,
+    limit: int | None = Query(default=None, ge=1),
     auth: AuthContext = Depends(get_current_auth),
     session: AsyncSession = Depends(get_session),
 ):
@@ -48,7 +53,7 @@ async def probe_streams(
     else:
         await get_authorised_camera(session, auth, camera_id, "operator")
     try:
-        result = await run_stream_probe(session, camera_id=camera_id)
+        result = await run_stream_probe(session, camera_id=camera_id, missing=missing, limit=limit)
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc))
     add_audit_event(
