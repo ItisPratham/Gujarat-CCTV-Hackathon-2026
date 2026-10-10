@@ -13,7 +13,6 @@ has none), so this stays consistent with that existing precedent rather
 than introducing a new inconsistency between the two preview transports.
 """
 
-import asyncio
 import logging
 import secrets
 import time
@@ -52,10 +51,6 @@ _SESSION_TTL_SECONDS = 600.0
 # for every RTSP camera for the window. Key it by camera if that ever hurts.
 _RTSP_DOWN_WINDOW_SECONDS = 120.0
 _rtsp_down_until = 0.0
-
-# A wall of tiles asks for its relays together. Two start at a time, so the
-# gateway is not opened by every tile in the same instant.
-_relay_starts = asyncio.Semaphore(2)
 
 
 def _purge_stale_sessions() -> None:
@@ -101,7 +96,7 @@ async def webrtc_whep_offer(
 
     settings = get_settings()
     try:
-        async with _relay_starts:
+        async with webrtc_relay.relay_starts:
             # `focus` is the focused player: at the cap it may take a relay
             # from a wall tile. A tile never does; it gets the 503 and HLS.
             await webrtc_relay.ensure_relay_running(camera_id, source_url, source_transport, priority=focus)

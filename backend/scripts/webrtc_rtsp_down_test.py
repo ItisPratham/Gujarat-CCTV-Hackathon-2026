@@ -70,6 +70,7 @@ async def run() -> None:
 
     webrtc.get_authorised_camera = authorised_camera
     webrtc.webrtc_relay = SimpleNamespace(
+        relay_starts=asyncio.Semaphore(2),
         ensure_relay_running=ensure_relay_running, wait_path_ready=wait_path_ready
     )
     webrtc.httpx = SimpleNamespace(AsyncClient=_MediaMtx, HTTPError=Exception)

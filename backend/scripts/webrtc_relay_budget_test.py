@@ -84,7 +84,8 @@ async def run(tmp: str) -> None:
     async def has_readers(_client, camera_id):
         return camera_id in readers
 
-    relay.subprocess = SimpleNamespace(Popen=popen, STDOUT=None)
+    relay.subprocess = SimpleNamespace(Popen=popen, DEVNULL=None, PIPE=None)
+    relay._watch_relay_log = lambda *_args: None  # no ffmpeg, so no log to read
     relay._has_readers = has_readers
     relay._save_manifest = lambda: None
     relay._LOG_DIR = Path(tmp)

@@ -22,7 +22,7 @@ from urllib.parse import urlparse
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from app.models.camera import Camera  # noqa: E402
-from app.pipeline import catalogue  # noqa: E402
+from app.pipeline import catalogue, webrtc_relay  # noqa: E402
 from app.pipeline.catalogue import sandbox_rtsp_url  # noqa: E402
 from app.pipeline.webrtc_relay import _relay_input_args  # noqa: E402
 from app.routers import analytics, investigate  # noqa: E402
@@ -127,6 +127,16 @@ def main() -> int:
         assert _analytics_worker_source_args(elsewhere)[0] == [
             "--url", authed, "--fallback-url", both.hls_url, "--timestamp-url", both.hls_url,
         ]
+        # With the camera's relay up the worker reads its loopback path, which
+        # carries no sign-in pair. The HLS rule is the same either way.
+        relay_settings, webrtc_relay.get_settings = webrtc_relay.get_settings, lambda: SimpleNamespace(mediamtx_rtsp_port=8554)
+        try:
+            assert _analytics_worker_source_args(gated, relayed=True) == (["--url", "rtsp://127.0.0.1:8554/gated"], "rtsp")
+            assert _analytics_worker_source_args(elsewhere, relayed=True)[0] == [
+                "--url", "rtsp://127.0.0.1:8554/elsewhere", "--fallback-url", both.hls_url, "--timestamp-url", both.hls_url,
+            ]
+        finally:
+            webrtc_relay.get_settings = relay_settings
         no_sign_in = SimpleNamespace(**{**vars(signed_in), "sandbox_access_password": None})
         catalogue.get_settings = analytics.get_settings = lambda: no_sign_in
         assert _analytics_worker_source_args(gated)[0] == ["--url", bare, *hls_args]
