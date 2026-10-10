@@ -7,6 +7,9 @@
 // neighbours. It reads nothing from the registry or the backend.
 
 import { distanceM, measure, offsetM, pointAlong } from "./geo.js";
+// The route as recorded for the demo. It is in the repository so that a fresh
+// clone plays the same route as soon as its footage is there.
+import recordedRoute from "./recorded-route.json";
 import { prepareRoute } from "./route.js";
 
 const STORAGE_KEY = "wow-draft-v2";
@@ -20,9 +23,9 @@ export const DRAW_CENTRE = [72.5385, 22.999];
 export const DEFAULT_PACE_KMH = 60;
 const STAND_INS = 28;
 
-// What the page plays when nothing has been recorded: six cameras along one
-// road and a seventh off on its own, so the lost-track sequence is there to
-// see from the start.
+// What the page plays when the footage has a different number of stops from
+// the recorded route: six cameras along one road and a seventh off on its
+// own, so the lost-track sequence is still there to see.
 function placeholderDraft(stopCount) {
   const cameras = [
     [72.5338, 22.996],
@@ -85,7 +88,7 @@ function readStorage() {
  * that travels with the folder.
  */
 export async function loadDraft(stopCount) {
-  for (const candidate of [await readFile(), readStorage()]) {
+  for (const candidate of [await readFile(), readStorage(), recordedRoute]) {
     if (candidate && Array.isArray(candidate.cameras) && candidate.cameras.length === stopCount && Array.isArray(candidate.pieces)) {
       return { ...emptyDraft(stopCount), ...candidate };
     }
@@ -93,9 +96,15 @@ export async function loadDraft(stopCount) {
   return emptyDraft(stopCount);
 }
 
-/** The draft the show plays: the recorded one once it is complete, the placeholder until then. */
+/**
+ * The draft the show plays. A route recorded to disk on this machine wins;
+ * without one it is the route in the repository, so every clone plays the
+ * same thing. The browser's own copy is left out on purpose: it can be an
+ * old or half-finished drawing, and the show must not depend on which
+ * browser opened it.
+ */
 export async function loadShowDraft(stopCount) {
-  for (const candidate of [await readFile(), readStorage()]) {
+  for (const candidate of [await readFile(), recordedRoute]) {
     if (isCompleteDraft(candidate, stopCount)) return candidate;
   }
   return placeholderDraft(stopCount);

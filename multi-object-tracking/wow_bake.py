@@ -36,6 +36,7 @@ Usage (from multi-object-tracking/, with its venv):
 import argparse
 import json
 import math
+import shutil
 import subprocess
 from collections import Counter
 from datetime import datetime, timezone
@@ -400,9 +401,24 @@ def bake_stop(number, spec, args, model, reader, device, quantize, out_dir):
     }
 
 
+def check_inputs(args):
+    """Stop before any model loads if a clip or ffmpeg is missing, and say which."""
+    clips = Path(args.clips)
+    missing = [f"{spec['source']}.mp4" for spec in STOPS if not (clips / f"{spec['source']}.mp4").exists()]
+    if missing:
+        raise SystemExit(f"These clips are not in {clips}:\n  " + "\n  ".join(missing)
+                         + "\nPut them there, or point --clips at the folder that has them.")
+    if shutil.which("ffmpeg") is None:
+        raise SystemExit("ffmpeg is not on PATH. Install it (winget install Gyan.FFmpeg), open a new terminal and run this again.")
+    spare = sorted({f"{source}.mp4" for source, _at in DECOYS if not (clips / f"{source}.mp4").exists()})
+    if spare:
+        print("Not in the clips folder, so some neighbouring cameras will show no still: " + ", ".join(spare))
+
+
 def main():
     args = parse_args()
     args.plate = plates_mod.normalise(args.plate)
+    check_inputs(args)
     out_dir = Path(args.out)
     out_dir.mkdir(parents=True, exist_ok=True)
 

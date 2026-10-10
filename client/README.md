@@ -90,18 +90,25 @@ Between two cameras nobody is watching the vehicle, and the page shows that rath
 
 ### Footage and data
 
-The clips and the baked detections are **not in Git**: the footage shows bystanders and the data carries a real registration number. They live in `client/public/wow/` (ignored). To produce them from locally recorded clips:
+The clips and the baked detections are **not in Git**: the footage shows bystanders and the data carries a real registration number. They live in `client/public/wow/` (ignored). Without that folder the page explains what is missing instead of playing. There are two ways to get it on another machine:
 
-```bash
-cd multi-object-tracking
-python wow_bake.py --plate <the watched plate>
-```
+1. **Copy the folder.** Take `client/public/wow/` from a machine where the demo runs and put it in the same place. This gives exactly the same page, and needs no Python and no source clips.
+2. **Bake it** from the source clips in `recorded-streams/newly_purpose_extra/`:
 
-Which clips are used, and which seconds of each, is the `STOPS` table at the top of that script. Without the baked folder the page explains what to run instead of playing.
+   ```bash
+   cd multi-object-tracking
+   python wow_bake.py --plate <the watched plate>
+   ```
+
+   This needs the workers' virtual environment (`requirements.txt` in that folder) and `ffmpeg` on `PATH`; the detector checkpoint is downloaded on first use. Budget a few minutes with a GPU and much longer without. The script names any clip that is missing before it starts. Which clips are used, and which seconds of each, is the `STOPS` table at the top of the script. A bake on different hardware can lock a frame or two earlier or later than another machine's.
+
+Either way the maps also need `VITE_MAPBOX_TOKEN` in `client/.env`.
 
 ### Cameras and route: `/live/wow/draw`
 
-The positions the page ships with are placeholders. The real ones are drawn on a second page, `http://localhost:5175/live/wow/draw`, a full-screen satellite map that opens on Vasna, Ahmedabad:
+The route the demo plays is in the repository: `src/views/Wow/recorded-route.json`, the seven camera positions and the road between them. Every clone plays that route, so there is nothing to draw to run the demo.
+
+To change it, there is a second page, `http://localhost:5175/live/wow/draw`, a full-screen satellite map that opens on the recorded route:
 
 1. **Cameras.** Click the map where camera 1 stands, then 2, and so on. Any pin can be dragged afterwards.
 2. **Road.** Click along the road in the direction of travel, from before the first camera to past the last. *Undo point* (or Backspace) takes the last one back; points can be dragged.
@@ -112,7 +119,7 @@ The positions the page ships with are placeholders. The real ones are drawn on a
 
    The widened radius is staged too: it is sized from the straight-line distance to the camera that finds the vehicle, so that camera is always inside it.
 
-Everything is saved as it is drawn: to `client/public/wow/network.json` when the dev server is running (a small dev-only endpoint in `client/wow-recorder.js` writes that one file), and in the browser's `localStorage` either way. The demo page plays whatever was saved last, once every camera is placed and some road is drawn. The page also lists what the demo will make of the drawing, leg by leg, warns when a camera is not on the road, and sets the speed the vehicle is drawn at.
+Everything is saved as it is drawn: to `client/public/wow/network.json` when the dev server is running (a small dev-only endpoint in `client/wow-recorder.js` writes that one file), and in the browser's `localStorage` so the drawing page can pick it up again. The demo page plays `network.json` when that file is there and every camera in it is placed, and the route in the repository otherwise; delete the file to go back to the repository's route. To make a new drawing the one everybody gets, copy it over `src/views/Wow/recorded-route.json`. The page also lists what the demo will make of the drawing, leg by leg, warns when a camera is not on the road, and sets the speed the vehicle is drawn at.
 
 The stand-in cameras and the links between cameras are not drawn: they are generated from the drawing, the same way on every load (`buildNetwork` in `src/views/Wow/network.js`).
 

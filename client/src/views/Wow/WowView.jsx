@@ -289,15 +289,20 @@ function Missing() {
     <div className="wow wow-missing">
       <div>
         <p className="wow-kicker">Nothing to play yet</p>
-        <h1>The footage for this demo has not been baked on this machine</h1>
+        <h1>The footage for this demo is not on this machine</h1>
         <p>
-          The clips and their detections are kept out of Git. From <code>multi-object-tracking/</code>, with its
-          virtual environment active, run:
+          The clips and their detections are kept out of Git, in <code>client/public/wow/</code>. There are two ways
+          to get them. Reload this page after either.
+        </p>
+        <p>
+          <strong>Copy the folder.</strong> Ask whoever has the demo running for their{" "}
+          <code>client/public/wow/</code> folder and put it in the same place here. Nothing else is needed.
+        </p>
+        <p>
+          <strong>Or bake it</strong> from the source clips in <code>recorded-streams/newly_purpose_extra/</code>. From{" "}
+          <code>multi-object-tracking/</code>, with its virtual environment active:
         </p>
         <pre>python wow_bake.py --plate &lt;the watched plate&gt;</pre>
-        <p>
-          It writes to <code>client/public/wow/</code>. Reload this page when it finishes.
-        </p>
       </div>
     </div>
   );

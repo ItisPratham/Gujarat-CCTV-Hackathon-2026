@@ -253,8 +253,10 @@ export default function TripMap({ schedule, network, snapshot, subscribe, satell
         set(detailRef, "detail", "Waiting for a camera to read the plate");
       } else if (mode === "seen") {
         const near = route.stops.findIndex((stop) => stop.piece === now.piece && now.d >= stop.seenFrom && now.d <= stop.seenTo);
-        set(statusRef, "status", `In view of ${cameraLabel(stops[now.ghost ?? Math.max(0, near)])}`);
-        set(detailRef, "detail", last >= 0 ? `Plate confirmed at ${clockText(state.stamps[last])}` : "Reading the plate");
+        // Confirmed only once this camera has locked, not the one before it.
+        const inView = now.ghost ?? Math.max(0, near);
+        set(statusRef, "status", `In view of ${cameraLabel(stops[inView])}`);
+        set(detailRef, "detail", last >= inView ? `Plate confirmed at ${clockText(state.stamps[inView])}` : "Reading the plate");
       } else if (mode === "inferred") {
         set(statusRef, "status", "No camera on this stretch");
         set(detailRef, "detail", `Position estimated. Last seen at ${cameraLabel(stops[last])}, ${agoText(since)}`);
