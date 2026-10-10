@@ -8,11 +8,12 @@ file can produce tens of thousands of box samples; POSTing that as one
 document would block the backend's single-process event loop for seconds
 while pydantic constructs it).
 
-Deliberately does NOT use `camera_feeds.LiveFrameReader`. Ultralytics' own
-`model.track(source=path, stream=True)` already handles local-file decoding
-(including `vid_stride` via `cap.grab()`, cheaper than decode-then-discard)
-and yields one already-tracked `Results` per frame in order -- there is
-nothing left for a custom reader to do here.
+Deliberately does NOT use `camera_feeds.LiveFrameReader`: a file is read in
+order, with no reconnects and nothing to drop. tracked_frames() decodes it
+with one cv2.VideoCapture (skipping strided frames with `cap.grab()`, cheaper
+than decode-then-discard) so that each frame's time is its own PTS, which
+Ultralytics' file loader does not hand back. Times never come from
+CAP_PROP_FPS; that rate only sizes the tracker's buffer below.
 
 Stride and tracker-buffer correctness
 --------------------------------------
@@ -108,8 +109,9 @@ def _post_json(url: str, payload: dict, timeout: float = 15.0) -> dict | None:
 
 
 def get_video_fps(path: str) -> float:
-    """The video was already CFR-normalised on upload, so this is reliable --
-    but guarded anyway: CAP_PROP_FPS can return 0 or NaN on a still-odd file,
+    """Used to size the tracker's buffer and the progress bar, never for a
+    track's times (see tracked_frames). The video was already CFR-normalised
+    on upload, so this is reliable -- but guarded anyway: CAP_PROP_FPS can return 0 or NaN on a still-odd file,
     and `0 or 30.0`/`nan or 30.0` behave differently (the latter stays NaN,
     which would poison every timestamp and then fail JSONB insertion at the
     very end of a long ingest)."""
@@ -123,6 +125,29 @@ def get_video_fps(path: str) -> float:
         fps = 25.0
     frames_expected = int(frame_count) if math.isfinite(frame_count) and frame_count > 0 else None
     return fps, frames_expected
+
+
+def tracked_frames(model, path: str, stride: int, **track_kwargs):
+    """Yield (source_frame_idx, pts_ms, result) for every `stride`-th frame of
+    `path`, tracked in order. pts_ms is the frame's own presentation time
+    from the container (CAP_PROP_POS_MSEC), not frame index over a reported
+    frame rate, so it stays right on a file whose frames are not evenly
+    spaced."""
+    cap = cv2.VideoCapture(path)
+    try:
+        idx = -1
+        while True:
+            for _ in range(stride):
+                if not cap.grab():
+                    return
+                idx += 1
+            ok, frame = cap.retrieve()
+            if not ok:
+                return
+            pts_ms = int(round(cap.get(cv2.CAP_PROP_POS_MSEC)))
+            yield idx, pts_ms, model.track(frame, persist=True, **track_kwargs)[0]
+    finally:
+        cap.release()
 
 
 def derive_tracker_yaml(base_tracker_path: str, fps: float, stride: int) -> tuple[str, dict]:
@@ -471,18 +496,15 @@ def main():
     buffer_ms = effective_settings["track_buffer_effective"] * args.frame_stride / fps * 1000.0
 
     try:
-        results_iter = model.track(
-            source=args.video_path, stream=True, persist=True,
+        results_iter = tracked_frames(
+            model, args.video_path, args.frame_stride,
             tracker=tracker_path, conf=args.conf, classes=classes,
-            device=device, quantize=quantize, imgsz=args.imgsz,
-            vid_stride=args.frame_stride, verbose=False,
+            device=device, quantize=quantize, imgsz=args.imgsz, verbose=False,
         )
-        for result in results_iter:
+        for source_frame_idx, ms, result in results_iter:
             if frame_w is None:
                 frame_h, frame_w = result.orig_shape[:2]
 
-            source_frame_idx = processed * args.frame_stride
-            ms = int(round(source_frame_idx / fps * 1000))
             boxes, track_ids, class_ids, confs = tc.unpack_tracks(result)
 
             seen_now = set()

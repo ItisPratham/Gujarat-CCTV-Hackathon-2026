@@ -108,14 +108,53 @@ active watchlist entry can then create an alert.
 
 - The analytics supervisor prefers a registered RTSP endpoint and forces TCP
   through OpenCV's FFmpeg backend. This applies to catalogue and manually
-  registered streams; workers never fall back to hard-coded camera discovery.
-- When the same camera also has HLS, a failed RTSP open falls back to HLS. The
-  HLS media playlist remains the authoritative
-  `EXT-X-PROGRAM-DATE-TIME` anchor even while frames are decoded from RTSP.
-- A manually registered RTSP-only stream can still publish detector telemetry,
-  but cannot create timestamped sightings or alerts until an authoritative
-  source-time mapping is available. The worker preserves packet timing and
-  does not substitute frame-arrival time.
+  registered streams. A worker does no camera discovery of its own: `--url`
+  is required, and the backend always passes it.
+- When the same camera also has HLS, a failed RTSP open falls back to HLS, and
+  the HLS media playlist's `EXT-X-PROGRAM-DATE-TIME` tag is the time anchor
+  even while frames are decoded from RTSP.
+- The backend does not pass that HLS URL for a sandbox camera whose HLS host
+  needs the signed-in session. The session lives in the backend, so a worker
+  could neither play that fallback nor read a date tag from it.
+
+**Where a frame's time comes from:**
+
+- Every time a worker reports is a frame's PTS mapped to UTC through one
+  anchor per stream epoch. A new epoch starts on a reconnect and whenever PTS
+  goes backwards (the sandbox's loop restarting).
+- If the playlist carries a date tag, that is the anchor, refreshed every 30
+  seconds: `time_source` is `program_date_time`.
+- If it does not (an RTSP source, a playlist the worker cannot fetch, a
+  playlist without the tag), the first frame of the epoch is anchored to this
+  machine's UTC clock, once, and every later time in the epoch is that reading
+  plus the PTS delta: `time_source` is `epoch_wall_clock`. The clock is read
+  once per epoch. Frame arrival time and `CAP_PROP_FPS` are never used. The
+  cost is that times from two cameras line up only as well as the machine
+  clock and the time each stream took to connect, a second or two. See
+  [ADR 0005](../docs/decisions/0005-epoch-wall-clock-time-anchor.md).
+- `time_source` is in the worker's telemetry, in its log (one
+  `[feed] epoch N: time anchored from ...` line per epoch) and in every
+  sighting, count and suspicious-alert payload. The backend accepts it but
+  does not store it.
+- Person and suspicious count windows are cut on stream time: a window closes
+  once its frames span `--window-seconds` of PTS, or when the epoch changes.
+
+**Drops, restarts and the log:**
+
+- After a failed open or a dropped stream the reader waits 2, 4, 8, 16, then
+  30 seconds between attempts. The wait starts from 2 seconds again only after
+  a connection has held for 10 seconds.
+- On a new epoch the workers reset the tracker, the plate votes and their
+  per-track state (reported plates, alerted tracks, danger streaks). Track ids
+  keep counting up, so an id is never reused within one worker.
+- libav's decoder errors, such as the missing-reference lines an HEVC stream
+  produces when it is joined in the middle of a GOP, go to the worker log and
+  are not fatal. OpenCV's own log is kept at warnings. While a stream is being
+  opened, anything written to stderr is held and printed with its URLs
+  replaced by `<scheme>://<redacted>`, because a failed open is where libav
+  names the endpoint. One gap remains: an HLS stream that loses its connection
+  between segments can still print `tcp://host:port` to the log file. The
+  Logs panel redacts it; the file on disk does not.
 
 **Browser playback:**
 
@@ -148,6 +187,26 @@ Select Person mode in the authenticated Live view. The same role boundary
 applies: a viewer may inspect status and detector output, while an operator
 grant is required to start or stop the worker.
 
+## Tests
+
+Run these from the repository root. The first three use no stream, model or
+backend.
+
+```zsh
+multi-object-tracking/.venv/bin/python multi-object-tracking/camera_feeds_timing_test.py
+multi-object-tracking/.venv/bin/python multi-object-tracking/camera_feeds_transport_test.py
+multi-object-tracking/.venv/bin/python multi-object-tracking/worker_payload_test.py
+multi-object-tracking/.venv/bin/python multi-object-tracking/local_feed_test.py
+```
+
+`local_feed_test.py` needs `mediamtx` and `ffmpeg` on `PATH` and takes about a
+minute, so it is not a CI check. It publishes test patterns into a scratch
+MediaMTX on `127.0.0.1` and reads them back with the workers' reader: H.264
+and HEVC at three resolutions, an unevenly spaced stream, a join in the middle
+of a GOP, a killed and restarted publisher, and a recording whose frame times
+must follow PTS. Add `--worker` to also run the vehicle worker for twelve
+seconds on one of the streams. It contacts no camera.
+
 ## Common failures
 
 - **Worker not found:** create this directory's `.venv`; the backend resolves
@@ -157,8 +216,8 @@ grant is required to start or stop the worker.
 - **`MPS available: False`:** the worker will run on CPU and may not keep up
   with a live feed. Do not compensate by opening multiple workers.
 - **No sightings or alerts:** the worker may be healthy but have no confirmed
-  readable plate yet, or the stream may lack an authoritative time anchor.
-  Check its log and telemetry before treating this as a failure.
+  readable plate yet. Check its log and telemetry before treating this as a
+  failure. `time_source` in the telemetry says what its times are anchored to.
 - **Live tile says reconnecting:** the catalogue's `live` flag and a stored
   HLS URL are not proof of current browser playback. The Live view labels an
   active tile `connected` only after it buffers a media fragment; reconnecting

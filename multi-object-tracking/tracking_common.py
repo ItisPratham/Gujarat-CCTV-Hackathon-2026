@@ -279,6 +279,22 @@ def unpack_tracks(result):
     )
 
 
+def reset_trackers(model):
+    """Forget every track `model.track(..., persist=True)` is holding.
+
+    For a stream epoch change: the scene after a cut is not the scene before
+    it, so a box there must not continue a track from here. The id counter
+    keeps running, so a track id is never reused within one worker. The
+    backend dedups suspicious alerts per camera and track id, and a new
+    person must not inherit the id of one who has already raised an alert.
+    """
+    from ultralytics.trackers.basetrack import BaseTrack
+    next_id = BaseTrack._count
+    for tracker in getattr(getattr(model, "predictor", None), "trackers", None) or []:
+        tracker.reset()
+    BaseTrack._count = next_id
+
+
 def display_scale_for(width):
     """Scale factor to fit `width` inside the display window."""
     return min(1.0, DISPLAY_MAX_WIDTH / width) if width else 1.0
