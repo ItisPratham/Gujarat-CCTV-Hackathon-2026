@@ -1,12 +1,13 @@
 import csv
 import io
 import json
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from decimal import Decimal
 
 from fastapi import APIRouter, Depends, HTTPException, UploadFile
 from fastapi.responses import Response
 from geoalchemy2.elements import WKTElement
+from pydantic import ValidationError
 from sqlalchemy import func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -93,6 +94,7 @@ _OPERATOR_CSV_COLUMNS = (
     "storage_location",
     "retention_days",
     "metadata_confidence",
+    "installed_on",
     "latitude",
     "longitude",
     "geocode_confidence",
@@ -115,6 +117,7 @@ _CAMERA_EXPORT_COLUMNS = (
     "storage_location",
     "retention_days",
     "metadata_confidence",
+    "installed_on",
     "latitude",
     "longitude",
     "geocode_confidence",
@@ -183,6 +186,8 @@ def _export_value(value):
     """JSON-safe scalar matching the CSV export's public allowlist."""
     if isinstance(value, datetime):
         return value.astimezone(timezone.utc).isoformat()
+    if isinstance(value, date):
+        return value.isoformat()
     if isinstance(value, Decimal):
         return float(value)
     return value
@@ -313,12 +318,7 @@ async def get_camera(
     auth: AuthContext = Depends(get_current_auth),
     session: AsyncSession = Depends(get_session),
 ):
-    camera = await session.get(Camera, camera_id)
-    if camera is None:
-        raise HTTPException(status_code=404, detail=f"Camera {camera_id!r} not found")
-    if not auth.has_department(camera.department):
-        raise HTTPException(status_code=403, detail="Department access denied")
-    return camera
+    return await get_authorised_camera(session, auth, camera_id)
 
 
 @router.get("/cameras/{camera_id}/health-history", response_model=list[CameraHealthObservationOut])
@@ -570,22 +570,9 @@ async def create_camera(
     # 'exact' default) logic as PUT, only passing fields the caller actually
     # provided so we don't accidentally default geocode_confidence to
     # 'exact' when no coordinates were given at all.
-    provided = {
-        k: v
-        for k, v in {
-            "department": payload.department,
-            "ownership": payload.ownership,
-            "camera_type": payload.camera_type,
-            "connectivity": payload.connectivity,
-            "storage_location": payload.storage_location,
-            "retention_days": payload.retention_days,
-            "metadata_confidence": payload.metadata_confidence,
-            "latitude": payload.latitude,
-            "longitude": payload.longitude,
-            "geocode_confidence": payload.geocode_confidence,
-        }.items()
-        if v is not None
-    }
+    provided = payload.model_dump(
+        exclude_none=True, exclude={"name", "location_text", "rtsp_url", "hls_url", "webrtc_url"}
+    )
     _apply_operator_update(camera, CameraOperatorUpdate(**provided))
 
     session.add(camera)
@@ -740,8 +727,8 @@ def _apply_operator_row(camera: Camera, row: dict) -> list[str]:
 
     try:
         update = CameraOperatorUpdate(**update_kwargs)
-    except Exception as exc:  # pydantic validation error
-        errors.append(str(exc))
+    except ValidationError as exc:
+        errors.extend(f"{error['loc'][0]}: {error['msg']}" for error in exc.errors())
         return errors
 
     errors.extend(update.validate_choices())
@@ -781,6 +768,7 @@ async def bulk_import(
             failed += 1
             row_results.append(
                 BulkImportRowResult(
+                    row=reader.line_num,
                     camera_id=camera_id,
                     status="error",
                     errors=["department must reference an existing department"],
@@ -798,19 +786,19 @@ async def bulk_import(
                 creation_errors.append("location_text is required when camera_id is blank")
             if creation_errors:
                 failed += 1
-                row_results.append(BulkImportRowResult(camera_id="", status="error", errors=creation_errors))
+                row_results.append(BulkImportRowResult(row=reader.line_num, camera_id="", status="error", errors=creation_errors))
                 continue
 
             camera = await _new_manual_camera(session, name=name, location_text=location_text)
             errors = _apply_operator_row(camera, row)
             if errors:
                 failed += 1
-                row_results.append(BulkImportRowResult(camera_id="", status="error", errors=errors))
+                row_results.append(BulkImportRowResult(row=reader.line_num, camera_id="", status="error", errors=errors))
                 continue
 
             session.add(camera)
             created += 1
-            row_results.append(BulkImportRowResult(camera_id=camera.camera_id, status="created"))
+            row_results.append(BulkImportRowResult(row=reader.line_num, camera_id=camera.camera_id, status="created"))
             continue
 
         camera = await session.get(Camera, camera_id)
@@ -818,6 +806,7 @@ async def bulk_import(
             failed += 1
             row_results.append(
                 BulkImportRowResult(
+                    row=reader.line_num,
                     camera_id=camera_id,
                     status="error",
                     errors=["camera_id not found in registry; leave camera_id blank to create a manual camera"],
@@ -828,10 +817,10 @@ async def bulk_import(
         errors = _apply_operator_row(camera, row)
         if errors:
             failed += 1
-            row_results.append(BulkImportRowResult(camera_id=camera_id, status="error", errors=errors))
+            row_results.append(BulkImportRowResult(row=reader.line_num, camera_id=camera_id, status="error", errors=errors))
         else:
             updated += 1
-            row_results.append(BulkImportRowResult(camera_id=camera_id, status="updated"))
+            row_results.append(BulkImportRowResult(row=reader.line_num, camera_id=camera_id, status="updated"))
 
     add_audit_event(
         session,
@@ -839,7 +828,14 @@ async def bulk_import(
         action="camera.bulk_updated",
         target_type="camera_registry",
         result="success" if failed == 0 else "partial",
-        details={"total_rows": total, "created": created, "updated": updated, "failed": failed},
+        details={
+            "total_rows": total,
+            "created": created,
+            "updated": updated,
+            "failed": failed,
+            "created_ids": [row.camera_id for row in row_results if row.status == "created"],
+            "updated_ids": [row.camera_id for row in row_results if row.status == "updated"],
+        },
     )
     await session.commit()
 

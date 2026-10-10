@@ -7,6 +7,7 @@ import { usePageTitle } from "../../hooks/usePageTitle.js";
 import { canAccessDepartment, useAuth } from "../../context/AuthContext.jsx";
 import { CertaintyMark } from "../../components/Badge.jsx";
 import ImageLightbox from "../../components/ImageLightbox.jsx";
+import { fmtMs, occurrenceLabel } from "../../format.js";
 import { useToast } from "../../components/Toast.jsx";
 import TrackOverlayPlayer from "./TrackOverlayPlayer.jsx";
 
@@ -21,21 +22,6 @@ const RUN_STATUS_LABEL = {
 };
 
 const ACTIVE_RUN_STATUSES = new Set(["queued", "running"]);
-
-function fmtMs(ms) {
-  const totalSec = Math.floor(ms / 1000);
-  const mm = String(Math.floor(totalSec / 60)).padStart(2, "0");
-  const ss = String(totalSec % 60).padStart(2, "0");
-  return `${mm}:${ss}`;
-}
-
-function occurrenceLabel(recording, track) {
-  if (recording?.recorded_at) {
-    const t = new Date(new Date(recording.recorded_at).getTime() + track.first_ms);
-    return t.toLocaleString();
-  }
-  return `${fmtMs(track.first_ms)} into recording`;
-}
 
 export default function RecordingDetailView() {
   const { id } = useParams();
@@ -117,8 +103,7 @@ export default function RecordingDetailView() {
     try {
       const run = await api(`/investigate/recordings/${id}/runs`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ kind, imgsz: imgsz ? Number(imgsz) : null }),
+        json: { kind, imgsz: imgsz ? Number(imgsz) : null },
       });
       showToast(`Ingest run #${run.id} queued`);
       appliedUrlSelection.current = true; // a fresh run shouldn't be clobbered by the URL's ?run=

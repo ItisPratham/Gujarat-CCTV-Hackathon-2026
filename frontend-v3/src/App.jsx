@@ -25,10 +25,6 @@ const LiveView = lazy(() => import("./views/Live/LiveView.jsx"));
 const RegistryView = lazy(() => import("./views/Registry/RegistryView.jsx"));
 const WatchlistView = lazy(() => import("./views/Watchlist/WatchlistView.jsx"));
 
-function navClass({ isActive }) {
-  return isActive ? "nav-btn active" : "nav-btn";
-}
-
 function AuthenticatedApp() {
   const { user, loading, logout } = useAuth();
   const location = useLocation();
@@ -55,15 +51,15 @@ function AuthenticatedApp() {
                 </span>
               </h1>
               <nav>
-                <NavLink to="/live" className={navClass}>Live</NavLink>
-                <NavLink to="/alerts" className={navClass}>
+                <NavLink to="/live" className="nav-btn">Live</NavLink>
+                <NavLink to="/alerts" className="nav-btn">
                   Alerts <AlertsNavBadge />
                 </NavLink>
-                <NavLink to="/journey" className={navClass}>Journey</NavLink>
-                <NavLink to="/investigate" className={navClass}>Investigate</NavLink>
-                <NavLink to="/watchlist" className={navClass}>Watchlist</NavLink>
-                <NavLink to="/registry" className={navClass}>Registry</NavLink>
-                {canAdminister && <NavLink to="/admin" className={navClass}>Access admin</NavLink>}
+                <NavLink to="/journey" className="nav-btn">Journey</NavLink>
+                <NavLink to="/investigate" className="nav-btn">Investigate</NavLink>
+                <NavLink to="/watchlist" className="nav-btn">Watchlist</NavLink>
+                <NavLink to="/registry" className="nav-btn">Registry</NavLink>
+                {canAdminister && <NavLink to="/admin" className="nav-btn">Access admin</NavLink>}
               </nav>
               <div className="session-summary">
                 <span>
@@ -80,6 +76,7 @@ function AuthenticatedApp() {
               <Routes>
                 <Route path="/" element={<Navigate to="/live" replace />} />
                 <Route path="/live" element={<LiveView />} />
+                <Route path="/live/:cameraId" element={<LiveView />} />
                 <Route path="/alerts/*" element={<AlertsView />} />
                 <Route path="/journey" element={<JourneyView />} />
                 <Route path="/journey/:plate" element={<JourneyView />} />
@@ -94,7 +91,9 @@ function AuthenticatedApp() {
             </main>
 
             <StatusStrip />
-            <LogsPanel />
+            {/* The panel carries its own toggle, so this hides both. The API
+                answers 403 on the log streams to anyone else. */}
+            {isSuperAdmin(user) && <LogsPanel />}
           </div>
         </AlertsProvider>
       </CamerasProvider>

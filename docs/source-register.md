@@ -1,6 +1,6 @@
 # Source Register
 
-Last verified: 2026-08-28
+Last verified: 2026-08-28. Public pages re-read on 2026-10-08 (see "2026-10-08 re-read" below).
 
 ## Authority order
 
@@ -21,7 +21,7 @@ When a secondary source conflicts with an official source, open an issue, quote 
 | `FAQ` | https://sentinel.gujarat.gov.in/faqs | Fifty clarifications covering requirements, dataset, eligibility, phases, and prizes | All answers reviewed 2026-08-28 |
 | `ABOUT` | https://sentinel.gujarat.gov.in/about | Objectives, participants, open-source expectation | Reviewed 2026-08-28 |
 | `PHASES` | https://sentinel.gujarat.gov.in/phases | Phase format and prize structure | Reviewed 2026-08-28 |
-| `SCHEDULE` | https://sentinel.gujarat.gov.in/schedule | Schedule and venue | Not re-verified for this baseline |
+| `SCHEDULE` | https://sentinel.gujarat.gov.in/schedule | Schedule and venue | Read 2026-10-08 |
 | `PORTAL` | Authenticated Sentinel participant portal | Current catalogue, feed URLs, submissions, announcements | Access must be confirmed by the team |
 
 ## Supplied official-source snapshots
@@ -33,6 +33,37 @@ The team supplied a plain-text dump of the public `RES` page on 2026-08-28. It i
 | `sentinel-sandbox-integrator-guide-2026-08-28.txt` | Public `RES` page | 89 lines / 6,188 bytes | `d74f7bcd461d53d9cbb1aef220a885484503665d0df3aa109d75d0c11fb4afd8` | Matches the previously reviewed public guide; requirement deltas recorded under `GOV-ING-*` |
 
 This snapshot is evidence of what was reviewed, not a replacement for a pre-submission check of the live page.
+
+## 2026-10-08 re-read
+
+The home, `PS`, `RES`, `FAQ`, `ABOUT`, `PHASES`, and `SCHEDULE` pages were read on 2026-10-08 through a fetch tool that returns a summary of each page, so wording was not checked line by line. Nothing behind sign-in was read.
+
+What the pages say now:
+
+- Submission deadline 28 September 2026, described as extended. Shortlisting is dated the same day.
+- Event on 12 and 13 October 2026 at i-Hub Gujarat, results on the 13th.
+- `PHASES`: Phase 1 is the sandbox round. The top three in each category become six finalists for Phase 2, the Grand Finale, which runs on real CCTV feeds.
+
+The project owner reports that the team was selected for the on-site round. An organiser email, pasted by the owner on 2026-10-08 and marked tentative, gives reporting and registration from 9:00 AM on 12 October and a per-team slot on 13 October. It names no venue and no format.
+
+On 2026-10-10 the owner supplied the organisers' one-page event schedule (`Gujarat_Police_Final_MOM.pdf`, headed "Gujarat Police Hackathon Innovation Challenge 2026, Event Schedule, 12th - 13th October 2026", with the i-Hub logo; not committed). It says:
+
+- Day 1, Monday 12 October: report by 9:00 AM with a valid ID for registration, orientation, and briefing in the Main Hall. Project presentation and jury evaluation run 10:00 AM to 1:30 PM and 3:00 PM to 5:00 PM. Jury reconciliation 5:30 PM to 6:30 PM.
+- Day 2, Tuesday 13 October: presentations continue 9:00 AM to 12:30 PM for the remaining teams. Jury reconciliation 2:00 PM to 4:00 PM. Closing ceremony with the winners announced from 5:00 PM.
+- Each team gets 20 minutes to present and 10 minutes of questions, in an allotted sequence, with the time limit strictly kept. Teams not pitching have mentoring or expert sessions in parallel.
+
+The schedule has no build session and no separate live test. It does not say whether the designated-vehicle test from the problem statement happens inside a team's 30 minutes, what equipment or network a team presents on, or what order the teams pitch in.
+
+Open ambiguities on the official pages:
+
+| Topic | Conflict |
+|---|---|
+| On-site format | No page says "offline", and none says whether 12 and 13 October are the Phase 1 live test, the Grand Finale, or both. The 2026-10-10 schedule shows presentations to a jury on both days and winners announced on the 13th, with no live test listed. |
+| Camera count | About 50 feeds in `PS` and one FAQ answer, 30+ cameras in another FAQ answer and on the home page. The catalogue has 30. |
+| Finalists | Top three per category on `PHASES`, six highest-ranked across both categories in the FAQ. |
+| Reference models | `PS` mentions five reference models and defines four. |
+| Government-feed demo | The section is titled "Live Demonstration" and asks for a screen recording. |
+| Submission status | "Submissions are now closed" appears beside live Register buttons and a countdown. |
 
 ## Local access observation
 

@@ -5,6 +5,7 @@ import DarkTileLayer from "../../components/DarkTileLayer.jsx";
 import { useCameras } from "../../context/CamerasContext.jsx";
 import { useDepartments } from "../../context/DepartmentsContext.jsx";
 import { usePageTitle } from "../../hooks/usePageTitle.js";
+import { matchesCameraFilters } from "./constants.js";
 
 const GUJARAT_CENTER = [22.6, 71.6];
 
@@ -30,15 +31,7 @@ export default function MapView() {
   const [showCoverage, setShowCoverage] = useState(false);
   const [coverageRadius, setCoverageRadius] = useState(250);
 
-  const filtered = cameras.filter((c) => {
-    if (dept && c.department !== dept) return false;
-    if (cameraType && c.camera_type !== cameraType) return false;
-    if (anpr === "true" && c.anpr_viable !== true) return false;
-    if (anpr === "false" && c.anpr_viable !== false) return false;
-    if (live === "true" && c.is_live !== true) return false;
-    if (live === "false" && c.is_live !== false) return false;
-    return true;
-  });
+  const filtered = cameras.filter((c) => matchesCameraFilters(c, { dept, cameraType, anpr, live }));
 
   const placed = filtered.filter((c) => c.latitude != null && c.longitude != null);
   const unplaced = filtered.filter((c) => c.latitude == null || c.longitude == null);
@@ -73,6 +66,7 @@ export default function MapView() {
           <option value="">Any live status</option>
           <option value="true">Live</option>
           <option value="false">Offline</option>
+          <option value="null">Unknown</option>
         </select>
         <label className="coverage-toggle">
           <input
@@ -133,6 +127,8 @@ export default function MapView() {
                 Health: {c.is_live === true ? "live" : c.is_live === false ? "offline" : "unknown"}
                 <br />
                 Geocode: {c.geocode_confidence ?? "pending"}
+                <br />
+                Installed: {c.installed_on ?? "—"}
               </Popup>
             </CircleMarker>
           ))}

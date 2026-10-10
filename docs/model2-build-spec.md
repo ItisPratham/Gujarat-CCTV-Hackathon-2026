@@ -22,7 +22,7 @@ multi-object-tracking/ (heavy venv)                    backend/ (light venv)
 │ observation_worker.py --camera-id 21         │         │ POST /api/analytics/start      │
 │   camera_feeds.LiveFrameReader               │ Popen   │   camera_id=21                 │
 │     + ProgramDateTimeAnchor                  │◀────────│   spawns worker, tracks PID    │
-│   YOLO + ByteTrack (car_tracking.py)         │         │ GET  /api/analytics/status     │
+│   YOLO + TrackTrack (observation_worker.py)  │         │ GET  /api/analytics/status     │
 │   plates.PlateReader (existing voting)       │         │ POST /api/analytics/stop       │
 │   on first confirmed() per track:            │         │                                │
 │     POST /api/sightings ────────────────────┼────────▶│ POST /api/sightings            │
@@ -45,6 +45,27 @@ Reporting every intermediate read would let unvalidated OCR output reach the
 registry as if it were settled fact — the same honesty principle already
 applied to `anpr_viable`, `geocode_confidence`, and `metadata_confidence` in
 Model 1.
+
+The backend launches the vehicle worker with `--tracker trackers/fast.yaml`,
+a tuned TrackTrack config with the appearance model off
+(`backend/app/routers/analytics.py`). Run by hand without `--tracker`, the
+worker falls back to `bytetrack.yaml`.
+
+**What is stored.** Live source streams are not continuously recorded. The
+backend host does keep these files and rows beside the `sightings` and
+`alerts` metadata:
+
+- a JPEG vehicle crop per confirmed sighting, written by the worker under
+  `EVIDENCE_DIR`, served at `GET /api/sightings/:id/evidence`, and deleted
+  after `EVIDENCE_RETENTION_HOURS` (72 by default) while the sighting row
+  stays;
+- one survey still per camera (`backend/app/pipeline/capture.py`), replaced by
+  the next capture and never expired;
+- operator-uploaded recordings for Investigate, kept and played back until an
+  admin deletes them, with a thumbnail per track and a person-appearance
+  embedding per person track;
+- each running worker's latest annotated frame beside its log, overwritten as
+  it goes.
 
 ## 2. Timestamp anchoring (`seen_at` must never be `datetime.now()`)
 

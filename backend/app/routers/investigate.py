@@ -29,7 +29,6 @@ import logging
 import os
 import subprocess
 import tempfile
-import time
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -48,7 +47,6 @@ from app.auth_service import (
     authorised_departments,
     get_current_auth,
     require_department_access,
-    require_super_admin,
     require_worker_token,
 )
 from app.config import get_settings
@@ -58,7 +56,13 @@ from app.models.recording import IngestRun, Recording
 from app.models.subject import Subject
 from app.models.track import Track
 from app.pipeline.media import MediaError, normalise_video, parse_frame_rate_fraction, probe_local_file, sha256_file
-from app.routers.analytics import _DEFAULT_MODEL, _TRACKER_CONFIG, _WORKER_DIR, _resolve_worker_python
+from app.routers.analytics import (
+    _DEFAULT_MODEL,
+    _STOCK_VEHICLE_MODEL,
+    _TRACKER_CONFIG,
+    _WORKER_DIR,
+    _resolve_worker_python,
+)
 from app.schemas import (
     IngestChunkPayload,
     IngestCompletePayload,
@@ -76,6 +80,7 @@ from app.schemas import (
     TrackLinkRequest,
     TrackOut,
 )
+from app.security import file_inside
 
 logger = logging.getLogger("sentinel.investigate")
 
@@ -83,6 +88,9 @@ router = APIRouter()
 
 _WORKER_PYTHON = _resolve_worker_python()
 _INGEST_SCRIPT = _WORKER_DIR / "recording_ingest_worker.py"
+# An ingest run without ?model keeps stock yolo11x for vehicles. Only live ANPR
+# moved to the fine-tuned weights; runs here stay comparable with earlier ones.
+_INGEST_MODEL = {**_DEFAULT_MODEL, "vehicle": _STOCK_VEHICLE_MODEL}
 _PERSON_SEARCH_SCRIPT = _WORKER_DIR / "person_search.py"
 _LOG_DIR = _WORKER_DIR / "worker_logs"
 # Deliberately separate from analytics._MANIFEST_PATH -- see module docstring.
@@ -109,7 +117,6 @@ _MAX_CHUNK_TRACKS = 500
 class _IngestProc:
     run_id: int
     proc: subprocess.Popen
-    log_path: Path
 
 
 _ingest_procs: dict[int, _IngestProc] = {}
@@ -510,7 +517,7 @@ async def create_ingest_run(
     run = IngestRun(
         recording_id=recording.id,
         kind=payload.kind,
-        model=payload.model or _DEFAULT_MODEL[payload.kind],
+        model=payload.model or _INGEST_MODEL[payload.kind],
         tracker_config=_TRACKER_CONFIG[payload.kind],
         imgsz=payload.imgsz or 960,
         # Stride 1 by default -- deliberately. TRACKTRACK hard-gates
@@ -523,18 +530,14 @@ async def create_ingest_run(
         created_by=auth.user.id,
     )
     session.add(run)
+    await session.flush()  # assigns run.id so the audit row can name it
     add_audit_event(
         session, actor=auth.user, action="ingest.enqueued", target_type="ingest_run",
-        target_id=None, department=recording.department, result="success",
+        target_id=run.id, department=recording.department, result="success",
         details={"recording_id": recording.id, "kind": payload.kind},
     )
     await session.commit()
     await session.refresh(run)
-    add_audit_event(
-        session, actor=auth.user, action="ingest.enqueued", target_type="ingest_run",
-        target_id=run.id, department=recording.department, result="success",
-    )
-    await session.commit()
     return await _run_out(session, run)
 
 
@@ -827,8 +830,8 @@ async def get_track_thumb(
     track = await _get_track(session, auth, run_id, track_ref)
     if not track.thumb_path:
         raise HTTPException(status_code=404, detail="No thumbnail for this track")
-    path = Path(get_settings().recordings_dir) / track.thumb_path
-    if not path.exists():
+    path = file_inside(get_settings().recordings_dir, track.thumb_path)
+    if path is None:
         raise HTTPException(status_code=404, detail="Thumbnail missing on disk")
     # A track's crop never changes. `private` keeps it out of shared caches;
     # the short max-age spares a results page re-authenticating dozens of
@@ -949,9 +952,7 @@ async def search_by_plate(
             (track.plate_confirmed or track.plate_tentative)
         )
         hits.append(PlateSearchHit(
-            track=TrackOut.model_validate(
-                {c.name: getattr(track, c.name) for c in Track.__table__.columns if c.name not in ("boxes", "embedding")}
-            ),
+            track=TrackOut.model_validate(track, from_attributes=True),
             recording=RecordingOut.model_validate(recording, from_attributes=True),
             matched_plate=matched or "",
             match_kind="exact" if matched == query_plate else "fuzzy",
@@ -1044,9 +1045,7 @@ async def search_by_person(
 
     return [
         PersonSearchHit(
-            track=TrackOut.model_validate(
-                {c.name: getattr(track, c.name) for c in Track.__table__.columns if c.name not in ("boxes", "embedding")}
-            ),
+            track=TrackOut.model_validate(track, from_attributes=True),
             recording=RecordingOut.model_validate(recording, from_attributes=True),
             similarity=similarity,
         )
@@ -1107,7 +1106,7 @@ async def _spawn_ingest_worker(run: IngestRun, recording: Recording) -> None:
     run.status = "running"
     run.started_at = run.worker_started_at
 
-    _ingest_procs[run.id] = _IngestProc(run_id=run.id, proc=proc, log_path=log_path)
+    _ingest_procs[run.id] = _IngestProc(run_id=run.id, proc=proc)
     _save_ingest_manifest()
 
 

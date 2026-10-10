@@ -2,12 +2,11 @@ import { Fragment, useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 
 import { api } from "../../api.js";
+import { fmtTime } from "../../format.js";
 import RouteMap from "../../components/RouteMap.jsx";
+import { useToast } from "../../components/Toast.jsx";
+import { useCameras } from "../../context/CamerasContext.jsx";
 import { usePageTitle } from "../../hooks/usePageTitle.js";
-
-function fmtTime(iso) {
-  return new Date(iso).toLocaleString();
-}
 
 // The interval between two consecutive sightings is the most
 // investigatively interesting number on this screen -- it's what says
@@ -25,29 +24,9 @@ function fmtGap(fromIso, toIso) {
   return `${hours}h ${minutes % 60}m later`;
 }
 
-function toCsv(journey) {
-  const header = [
-    "seq", "seen_at", "camera_id", "camera_name", "location_text", "department",
-    "confidence", "vehicle_type", "latitude", "longitude", "geocode_confidence",
-  ];
-  const rows = journey.stops.map((s, i) => [
-    i + 1, s.seen_at, s.camera_id, s.camera_name, s.location_text, s.department ?? "",
-    s.confidence ?? "", s.vehicle_type ?? "", s.latitude ?? "", s.longitude ?? "", s.geocode_confidence ?? "",
-  ]);
-  return [header, ...rows]
-    .map((row) => row.map((v) => `"${String(v).replace(/"/g, '""')}"`).join(","))
-    .join("\n");
-}
-
-function downloadCsv(journey) {
-  const blob = new Blob([toCsv(journey)], { type: "text/csv" });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = `journey-${journey.plate}.csv`;
-  a.click();
-  URL.revokeObjectURL(url);
-}
+// The backend builds all four from one report (vehicle_journey_export in
+// sightings.py), so they cannot disagree with each other or with the API.
+const EXPORT_FORMATS = ["csv", "json", "html", "pdf"];
 
 export default function JourneyView() {
   const { plate: routePlate } = useParams();
@@ -60,19 +39,16 @@ export default function JourneyView() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
   const [hoveredIndex, setHoveredIndex] = useState(null);
-  const [coverage, setCoverage] = useState(null);
+  const [exporting, setExporting] = useState(false);
+  const showToast = useToast();
+  const { cameras } = useCameras();
 
   // Honesty requirement (§6): state how many registered cameras can read
   // plates at all, so a short route reads as a coverage finding, not a
-  // broken feature.
-  useEffect(() => {
-    api("/cameras")
-      .then((cams) => setCoverage({
-        viable: cams.filter((c) => c.anpr_viable === true).length,
-        total: cams.length,
-      }))
-      .catch(() => {});
-  }, []);
+  // broken feature. Omitted until the shared camera list has loaded.
+  const coverage = cameras.length > 0
+    ? { viable: cameras.filter((c) => c.anpr_viable === true).length, total: cameras.length }
+    : null;
 
   useEffect(() => {
     setSearchValue(routePlate ?? "");
@@ -104,6 +80,33 @@ export default function JourneyView() {
     if (value) navigate(`/journey/${encodeURIComponent(value)}`);
   }
 
+  // Fetched through api() rather than opened as a link, so a refused or
+  // failed export raises a toast instead of replacing the console with the
+  // error body, and an expired session still reaches the sign-in form.
+  async function exportJourney(format) {
+    setExporting(true);
+    try {
+      const resp = await api(`/vehicles/${encodeURIComponent(journey.plate)}/journey/export?format=${format}`, { raw: true });
+      const url = URL.createObjectURL(await resp.blob());
+      const a = document.createElement("a");
+      a.href = url;
+      // The backend names the csv, json and pdf files. html comes back inline
+      // with no filename, so it gets the same shape here.
+      // ponytail: html is saved like the others, not opened in a tab -- a tab
+      // opened after the await is popup-blocked in some browsers. To read it
+      // in place, open the tab before the request and point it at the blob.
+      a.download =
+        resp.headers.get("content-disposition")?.match(/filename="([^"]+)"/)?.[1] ??
+        `journey-${journey.plate}-${new Date().toISOString().slice(0, 10)}.${format}`;
+      a.click();
+      URL.revokeObjectURL(url);
+    } catch (e) {
+      showToast("Export failed: " + e.message);
+    } finally {
+      setExporting(false);
+    }
+  }
+
   return (
     <section className="view active">
       <form className="toolbar" onSubmit={onSearch}>
@@ -116,11 +119,12 @@ export default function JourneyView() {
         <button type="submit" className="primary">
           Search
         </button>
-        {journey && journey.stops.length > 0 && (
-          <button type="button" className="secondary" onClick={() => downloadCsv(journey)}>
-            Export CSV
-          </button>
-        )}
+        {journey && journey.stops.length > 0 &&
+          EXPORT_FORMATS.map((format) => (
+            <button key={format} type="button" className="secondary" disabled={exporting} onClick={() => exportJourney(format)}>
+              Export {format.toUpperCase()}
+            </button>
+          ))}
       </form>
 
       {!routePlate && <p className="hint">Search a plate to see its route across cameras.</p>}
@@ -140,7 +144,7 @@ export default function JourneyView() {
           </p>
 
           {journey.restricted_stops > 0 && (
-            <p className="hint restricted-notice">
+            <p className="hint">
               {journey.restricted_stops} additional stop(s) are hidden because their departments are outside your grants.
             </p>
           )}
@@ -182,7 +186,6 @@ export default function JourneyView() {
                           {s.confidence != null ? (
                             <>
                               <meter
-                                className="confidence-meter"
                                 min="0"
                                 max="1"
                                 value={s.confidence}

@@ -1,16 +1,9 @@
 // The certainty grammar (DESIGN.md §3.1/§7): texture carries how a fact is
-// known, colour carries urgency, and the two never mix. Four states --
-// confirmed, inferred, unknown, withheld -- rendered identically wherever
-// they appear, each paired with a plain word except confirmed, which is the
-// default and stays silent. This replaces the four ad-hoc badge-* pills this
-// file used to export. `LiveBadge` is deliberately labelled as a catalogue
-// claim: only an active browser player can say it has actually connected.
-//
-// `withheld` has no call site yet: nothing in the current API marks a field
-// as hidden-by-grant rather than merely absent (the journey endpoint's
-// restricted_stops is a row-level count, not a per-field signal). The
-// variant is built and ready for whenever a real one exists -- not wired to
-// a fake one now.
+// known, colour carries urgency, and the two never mix. Three states --
+// confirmed, inferred, unknown -- rendered identically wherever they appear,
+// each paired with a plain word except confirmed, which is the default and
+// stays silent. `LiveBadge` is deliberately labelled as a catalogue claim:
+// only an active browser player can say it has actually connected.
 
 export function CertaintyMark({ state, value, label, title }) {
   if (state === "confirmed") {
@@ -20,14 +13,6 @@ export function CertaintyMark({ state, value, label, title }) {
     return (
       <span className="certainty certainty-inferred" title={title}>
         {value && <span className="certainty-value">{value}</span>}
-        <span className="certainty-label">{label}</span>
-      </span>
-    );
-  }
-  if (state === "withheld") {
-    return (
-      <span className="certainty certainty-withheld" title={title}>
-        <span className="certainty-hatch" aria-hidden="true" />
         <span className="certainty-label">{label}</span>
       </span>
     );

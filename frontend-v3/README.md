@@ -34,7 +34,7 @@ npm run build
 
 The production build is written to `frontend-v3/dist/`. Start the FastAPI backend afterward and open `http://127.0.0.1:8000/`; the backend serves that authenticated application at `/`.
 
-The backend serves `index.html` for any client route, so a refreshed `/alerts` or a shared `/journey/<plate>` link loads the console; `/api/*` and asset paths keep real 404s.
+The backend serves `index.html` for any client route, so a refreshed `/alerts` or a shared `/journey/<plate>` or `/live/<camera_id>` link loads the console; `/api/*` and asset paths keep real 404s.
 
 Lint and build only prove that the console compiles. They do not prove live-feed availability, browser compatibility, accessibility, or any complete Module 1 checkpoint. The API-level role workflow is covered by `backend/scripts/rbac_smoke_test.py`; record separate redacted browser evidence for UI claims.
 

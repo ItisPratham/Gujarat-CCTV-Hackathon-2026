@@ -25,11 +25,11 @@ depends on real inference time.
 """
 
 import argparse
-import re
 import secrets
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -40,41 +40,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from app.config import get_settings  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _harness import RESULTS, check, pg_dsn, print_summary, require  # noqa: E402
 from make_test_fixture import build_fixtures  # noqa: E402
 
 MARKER = "INVESTIGATE_SMOKETEST"
-RESULTS = []
-
-
-def _pg_dsn(sqlalchemy_url: str) -> str:
-    return re.sub(r"^postgresql\+\w+://", "postgresql://", sqlalchemy_url)
-
-
-def check(name):
-    """Unlike smoke_test.py's version, checks here often need more than
-    just `ctx` (a fixture path, a recording id from an earlier check, a
-    run id...), so this forwards arbitrary args/kwargs rather than
-    assuming a single `ctx` parameter."""
-    def wrap(fn):
-        def runner(*args, **kwargs):
-            try:
-                ok, detail = fn(*args, **kwargs)
-            except Exception as exc:  # noqa: BLE001 - a test crashing is a failure, not a crash
-                ok, detail = False, f"raised {type(exc).__name__}: {exc}"
-            RESULTS.append((name, ok, detail))
-            status = "SKIP" if ok is None else ("PASS" if ok else "FAIL")
-            print(f"  [{status}] {name} - {detail}")
-            return ok
-        runner.__name__ = fn.__name__
-        return runner
-    return wrap
-
-
-def require(response: httpx.Response, expected, label: str):
-    expected_codes = expected if isinstance(expected, (list, tuple)) else (expected,)
-    if response.status_code not in expected_codes:
-        raise AssertionError(f"{label}: expected {expected_codes}, got {response.status_code}: {response.text[:300]}")
-    return response.json() if response.content else None
 
 
 class Ctx:
@@ -94,7 +63,7 @@ class Ctx:
             200, "super admin login",
         )
 
-        self.db = psycopg2.connect(_pg_dsn(settings.sync_database_url))
+        self.db = psycopg2.connect(pg_dsn(settings.sync_database_url))
         self.db.autocommit = True
 
         self.emails: list[str] = []
@@ -302,7 +271,7 @@ def test_tracks_and_boxes(ctx: Ctx, run_id: int, duration_s: float):
     return dt_ok and coords_ok and len(boxes["b"]) > 0, f"{len(tracks)} tracks, sample has {len(boxes['b'])} box samples, dt_ms={boxes['dt_ms']}"
 
 
-@check("thumbnail is a real JPEG")
+@check("thumbnail is a real JPEG, and never served from outside the recordings folder")
 def test_track_thumbnail(ctx: Ctx, run_id: int):
     tracks = require(ctx.operator.get(f"/api/investigate/runs/{run_id}/tracks"), 200, "list tracks")
     with_thumb = [t for t in tracks if t["thumb_path"]]
@@ -310,9 +279,22 @@ def test_track_thumbnail(ctx: Ctx, run_id: int):
         return False, "no track has a thumb_path"
     ref = with_thumb[0]["track_ref"]
     resp = ctx.operator.get(f"/api/investigate/runs/{run_id}/tracks/{ref}/thumb")
-    jpeg_magic = resp.content[:2] == b"\xff\xd8"
-    ok = resp.status_code == 200 and jpeg_magic
-    return ok, f"HTTP {resp.status_code}, {len(resp.content)} bytes, JPEG magic={jpeg_magic}"
+    is_jpeg = resp.content[:2] == b"\xff\xd8"
+
+    # A thumb_path already in the table that points at a real file outside
+    # recordings_dir must 404 -- same containment as sighting evidence.
+    set_thumb = "UPDATE tracks SET thumb_path = %s WHERE run_id = %s AND track_ref = %s"
+    with tempfile.TemporaryDirectory() as tmp:
+        outside = Path(tmp).resolve() / "outside.jpg"
+        outside.write_bytes(b"\xff\xd8")
+        ctx.sql(set_thumb, (str(outside), run_id, ref))
+        try:
+            escaped = ctx.operator.get(f"/api/investigate/runs/{run_id}/tracks/{ref}/thumb").status_code
+        finally:
+            ctx.sql(set_thumb, (with_thumb[0]["thumb_path"], run_id, ref))
+
+    ok = resp.status_code == 200 and is_jpeg and escaped == 404
+    return ok, f"HTTP {resp.status_code}, {len(resp.content)} bytes, JPEG magic={is_jpeg}; outside path -> HTTP {escaped}"
 
 
 # --------------------------------------------------------------------------
@@ -616,17 +598,7 @@ def main() -> int:
             test_cancel_run(ctx, first_id)
             test_stall_reaper(ctx, first_id)
 
-        print(f"\n{'=' * 60}")
-        passed = sum(1 for _, ok, _ in RESULTS if ok)
-        skipped = [n for n, ok, _ in RESULTS if ok is None]
-        failed = [n for n, ok, _ in RESULTS if ok is not None and not ok]
-        print(f"{passed}/{len(RESULTS) - len(skipped)} passed" + (f" ({len(skipped)} skipped)" if skipped else ""))
-        if skipped:
-            print("SKIPPED: " + ", ".join(skipped))
-        if failed:
-            print("FAILED: " + ", ".join(failed))
-        print(f"{'=' * 60}")
-        return 0 if not failed else 1
+        return print_summary(RESULTS)
     finally:
         ctx.cleanup()
 

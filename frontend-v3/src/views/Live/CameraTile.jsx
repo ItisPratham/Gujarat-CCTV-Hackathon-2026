@@ -1,16 +1,23 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { hlsProxyUrl } from "../../api.js";
 import { AnprBadge, LiveBadge, PlaybackBadge } from "../../components/Badge.jsx";
 import StatusDot from "../../components/StatusDot.jsx";
 import { useHlsPlayer } from "../../hooks/useHlsPlayer.js";
 import { useVisibility } from "../../hooks/useVisibility.js";
+import { useWebRtcPlayer } from "../../hooks/useWebRtcPlayer.js";
 
 /**
  * `active` (decided by LiveView, combining viewport visibility with the
  * global concurrency cap) is the only thing that mounts/unmounts this
- * tile's player -- passing null to useHlsPlayer tears it down, never just
- * pauses it (a paused player still holds its connection open).
+ * tile's player -- passing null to the player hooks tears it down, never
+ * just pauses it (a paused player still holds its connection open).
+ *
+ * Transport: the local WebRTC relay first, as in FocusedPlayer.jsx, because
+ * the gateway's RTSP host carries three or four cameras where its HLS host
+ * carries one. A tile that cannot play over the relay (the relay budget is
+ * full, negotiation fails, no frame decodes, or the feed stops) moves to HLS
+ * by itself and stays there for as long as it is mounted: no retry loop.
  *
  * `analyticsState` ("running"/"queued"/undefined) is this tile's own ANPR
  * state from LiveView's single bulk GET /analytics/status poll -- several
@@ -18,7 +25,7 @@ import { useVisibility } from "../../hooks/useVisibility.js";
  * grid tile needs to show its own state rather than only the focused
  * camera's side panel knowing it.
  */
-export default function CameraTile({ camera, active, focused, paused, analyticsState, onFocus, onVisibilityChange }) {
+export default function CameraTile({ camera, active, paused, analyticsState, onFocus, onVisibilityChange }) {
   const videoRef = useRef(null);
   const [visRef, visible] = useVisibility();
 
@@ -28,17 +35,28 @@ export default function CameraTile({ camera, active, focused, paused, analyticsS
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [visible, camera.camera_id]);
 
-  const { stalled, playbackState } = useHlsPlayer(
-    active ? (viewer) => hlsProxyUrl(camera, viewer) : null,
+  // Why this tile left the relay: null (it has not), "full", or true.
+  const [fellBack, setFellBack] = useState(null);
+  const onRelay = active && camera.webrtc_preview_available && !fellBack;
+  const { failed: webrtcFailed, playing } = useWebRtcPlayer(onRelay ? camera : null, videoRef);
+
+  useEffect(() => {
+    if (onRelay && webrtcFailed) setFellBack(webrtcFailed);
+  }, [onRelay, webrtcFailed]);
+
+  const hls = useHlsPlayer(
+    active && !onRelay ? (viewer) => hlsProxyUrl(camera, viewer) : null,
     videoRef,
   );
+  const stalled = !onRelay && hls.stalled;
+  const playbackState = onRelay ? (playing ? "connected" : "connecting") : hls.playbackState;
 
   if (!camera.stream_available) {
     const focusable = Boolean(camera.webrtc_preview_available);
     return (
       <div
         ref={visRef}
-        className={`camera-tile camera-tile-empty camera-tile-nostream${focused ? " focused" : ""}`}
+        className="camera-tile camera-tile-empty camera-tile-nostream"
         onClick={focusable ? () => onFocus(camera.camera_id) : undefined}
         role={focusable ? "button" : undefined}
         tabIndex={focusable ? 0 : undefined}
@@ -60,13 +78,25 @@ export default function CameraTile({ camera, active, focused, paused, analyticsS
   return (
     <div
       ref={visRef}
-      className={`camera-tile${focused ? " focused" : ""}`}
+      className="camera-tile"
       onClick={() => onFocus(camera.camera_id)}
     >
       {active ? (
         <>
           <video ref={videoRef} muted playsInline autoPlay />
           {stalled && <div className="tile-reconnecting">reconnecting…</div>}
+          <div
+            className="tile-transport"
+            title={
+              onRelay
+                ? "Playing through the local WebRTC relay"
+                : fellBack === "full"
+                  ? "Every WebRTC relay is being watched, so this tile plays HLS"
+                  : "The WebRTC relay could not play this camera, so this tile plays HLS"
+            }
+          >
+            {onRelay ? "webrtc" : fellBack === "full" ? "hls (relay full)" : fellBack ? "hls (fallback)" : "hls"}
+          </div>
         </>
       ) : (
         <div className="camera-tile-placeholder camera-tile-capped">

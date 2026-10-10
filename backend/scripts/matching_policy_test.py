@@ -33,26 +33,11 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from _harness import RESULTS, check, print_summary  # noqa: E402
 from smoke_test import Ctx, MARKER  # noqa: E402
 from app.plate_format import normalise  # noqa: E402
 
 PREFIX = f"{MARKER}MP"
-RESULTS = []
-
-
-def check(name):
-    def wrap(fn):
-        def runner(ctx):
-            try:
-                ok, detail = fn(ctx)
-            except Exception as exc:  # noqa: BLE001 - a test crashing is a failure, not a crash
-                ok, detail = False, f"raised {type(exc).__name__}: {exc}"
-            RESULTS.append((name, ok, detail))
-            print(f"  [{'PASS' if ok else 'FAIL'}] {name} - {detail}")
-            return ok
-        runner.__name__ = fn.__name__
-        return runner
-    return wrap
 
 
 def post_sighting(ctx, camera_id, plate, confidence, seen_at):
@@ -196,14 +181,7 @@ def main():
                    test_different_plate, test_dedup_window, test_resolution_reopens):
             fn(ctx)
 
-        print(f"\n{'=' * 60}")
-        passed = sum(1 for _, ok, _ in RESULTS if ok)
-        failed = [n for n, ok, _ in RESULTS if not ok]
-        print(f"{passed}/{len(RESULTS)} passed")
-        if failed:
-            print("FAILED: " + ", ".join(failed))
-        print(f"{'=' * 60}")
-        sys.exit(0 if not failed else 1)
+        sys.exit(print_summary(RESULTS))
     finally:
         ctx.sql("DELETE FROM alerts WHERE dedup_key LIKE %s", (f"{PREFIX}%",))
         ctx.sql("DELETE FROM sightings WHERE plate LIKE %s", (f"{PREFIX}%",))

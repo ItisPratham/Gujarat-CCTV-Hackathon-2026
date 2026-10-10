@@ -49,8 +49,7 @@ export default function AuthView() {
       } else {
         const result = await api("/registration-requests", {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(form),
+          json: form,
         });
         setMessage(`Request #${result.request_id} submitted. An administrator must approve it before login.`);
         setMode("login");

@@ -16,23 +16,24 @@ GET  /api/cameras/:id             single camera
 GET  /api/cameras/:id/health-history bounded, department-scoped probe observation history (?limit=1..500)
 PUT  /api/cameras/:id             operator field updates
 POST /api/cameras/bulk            validated CSV create/update import
-POST /api/sync                    re-run catalogue sync (Stage 1)
+POST /api/sync                    re-run catalogue sync (Stage 1); 502 if the catalogue is unreachable, errors, rejects the sandbox sign-in (the detail names SANDBOX_ACCESS_EMAIL / SANDBOX_ACCESS_PASSWORD), or answers with anything but the expected JSON
 POST /api/catalogue-sources       register a named, credentialed camera source -- see note below
 GET  /api/catalogue-sources       list registered sources (super admin, no secrets)
 GET  /api/catalogue-sources/:id   single source (super admin, no secrets)
 PUT  /api/catalogue-sources/:id   partial update; omitted auth_secret leaves it unchanged
 DELETE /api/catalogue-sources/:id 409 if any camera still references it -- deactivate instead
-POST /api/catalogue-sources/:id/sync  read-only per-source sync, see note below
-POST /api/probe                   re-run stream probe (Stage 2; all or one via ?camera_id=)
+POST /api/catalogue-sources/:id/sync  read-only per-source sync, see note below; same 502 rule as /api/sync
+POST /api/probe                   re-run stream probe (Stage 2; all, one via ?camera_id=, or only cameras lacking properties via ?missing=true, optionally &limit=N)
 POST /api/geocode                 re-run geocoding (Stage 4; all or one via ?camera_id=, ?force=)
 GET  /api/geocode/search          authenticated free-text place search used by the registry map picker (?q=)
 POST /api/survey/capture          re-run frame capture (Stage 3; all or one via ?camera_id=)
 GET  /api/survey/:id/frame        fetch the captured survey still for a camera
-GET  /api/gap-analysis            report data as JSON
+GET  /api/gap-analysis            report data as JSON (scope, capability, coverage, ageing, health) -- see note below
 GET  /api/gap-analysis/export     HTML/PDF (?format=html|pdf)
 
 POST /api/sightings                observation ingestion from the analytics worker; matches watchlist, creates a deduped Alert
 GET  /api/sightings                search (?plate=, ?camera_id=, ?since=, ?until=)
+GET  /api/sightings/:id/evidence   evidence crop for one sighting, JPEG; 404 if there is none, it has expired, or the stored path is outside the evidence folder
 GET  /api/cameras/:id/sightings/export  one camera's sightings (?format=json|csv|html|pdf)
 GET  /api/watchlist                list (?active=, ?plate=)
 POST /api/watchlist                create one entry
@@ -40,15 +41,17 @@ PUT  /api/watchlist/:id            update
 DELETE /api/watchlist/:id          delete
 POST /api/watchlist/bulk           CSV import (always inserts; no update-by-key like cameras/bulk)
 GET  /api/alerts                   list (?status=, ?camera_id=)
-POST /api/alerts/suspicious        worker-token-only suspicious-person alert; no identity, watchlist, or journey link
+POST /api/alerts/suspicious        worker-token-only suspicious-person alert; no identity, watchlist, or journey link; event_time is required (422 without it)
 POST /api/alerts/:id/acknowledge
 POST /api/alerts/:id/resolve
-POST /api/analytics/start          launch a worker subprocess for ?camera_id=, ?mode=vehicle|vehicle_finetuned|person|suspicious (default vehicle); workers prefer RTSP/TCP, use HLS as a bounded fallback/time anchor when available, and are also launched by the supervisor after an operator enables cameras.analytics_enabled in the current backend session
+POST /api/analytics/start          launch a worker subprocess for ?camera_id=, ?mode=vehicle|vehicle_finetuned|person|suspicious (default vehicle); workers prefer RTSP/TCP, read the camera's local relay path when MediaMTX is running (see the WebRTC relay below), use HLS as a bounded fallback/time anchor when available (never the sandbox's session-gated HLS host), and are also launched by the supervisor after an operator enables cameras.analytics_enabled in the current backend session
 POST /api/analytics/stop           stop it (?camera_id=, ?mode=)
-GET  /api/analytics/status         list running workers, all cameras/modes (or /status/:camera_id for one camera's modes)
-POST /api/analytics/counts         periodic aggregate from a non-ANPR worker (person mode); never writes to sightings
+GET  /api/analytics/status         list running workers, all cameras/modes (or /status/:camera_id for one camera's modes); a running worker's row has `feed`: `relay` (it reads the camera's local relay path) or `direct` (its own connection to the source)
+POST /api/analytics/counts         aggregate for one window of stream time from a non-ANPR worker (person mode); never writes to sightings
 GET  /api/analytics/counts         list posted aggregates (?camera_id=)
 GET  /api/vehicles/:plate/journey  ordered, camera-joined movement history for one plate (empty journey if never seen, not a 404)
+GET  /api/logs/backend            SSE tail of the backend's own log (super admin only; URLs redacted)
+GET  /api/logs/workers            SSE tail of the inference worker logs (super admin only; URLs redacted)
 
 POST /api/investigate/recordings                        upload (multipart, operator clearance); normalises + hashes; dedups by content
 GET  /api/investigate/recordings                         department-scoped list (?status=)
@@ -75,7 +78,7 @@ GET  /api/analytics/telemetry/:camera_id   what the detector is seeing now (?mod
 GET  /api/analytics/snapshot/:camera_id    latest annotated frame, boxes drawn (?mode=)
 GET  /api/analytics/stream/:camera_id      continuous MJPEG detector view from worker snapshots (?mode=)
 GET  /api/hls/:camera_id/:viewer/:filename same-origin HLS relay for browser playback -- see note below
-POST /api/webrtc/:camera_id/whep           WHEP offer -- negotiates the local low-latency relay, see note below
+POST /api/webrtc/:camera_id/whep           WHEP offer (?retry=1, ?focus=1) -- negotiates the local low-latency relay, see note below
 DELETE /api/webrtc/:camera_id/whep/:session_id  WHEP session teardown
 
 POST /api/auth/login                       create an HttpOnly browser session
@@ -100,7 +103,7 @@ GET  /api/copilot/status                   whether the assistant is configured o
 POST /api/copilot/chat                     conversational turn; streams Server-Sent Events
 ```
 
-The surface is authenticated and department-scoped according to ADR 0003, but still diverges from the target contract's resource names, error shape, pagination, and `/api/v1` base path. Login, registration submission/options, and static login assets are public. Health, OpenAPI/Swagger, application data, media relays, and administration require authentication. A live OpenAPI document is served at `/docs` and `/openapi.json` after login. Successful authenticated metadata `GET` calls and authentication/authorisation denials append an audit event using the route template only; query values and raw path parameters are never recorded. HLS/media and high-frequency telemetry *successful reads* are excluded from per-request read audit to avoid unbounded audit volume; their denials are retained. Database migration `202608311800` rejects application-role updates and deletes of `audit_events` (except the existing account-deletion foreign-key actor-reference cleanup); a database superuser can still bypass database controls. External archive delivery is implemented, but immutable retention exists only when `AUDIT_ARCHIVE_DIR` is an approved WORM/object-lock mount or service.
+The surface is authenticated and department-scoped according to ADR 0003, but still diverges from the target contract's resource names, error shape, pagination, and `/api/v1` base path. Login, registration submission/options, and static login assets are public. Health, OpenAPI/Swagger, application data, media relays, and administration require authentication. A live OpenAPI document is served at `/docs` and `/openapi.json` after login. Successful authenticated metadata `GET` calls and authentication/authorisation denials append an audit event using the route template only; query values and raw path parameters are never recorded. HLS/media and high-frequency telemetry *successful reads* are excluded from per-request read audit to avoid unbounded audit volume; their denials are retained. Database migration `202608311800` rejects application-role updates and deletes of `audit_events` (except the existing account-deletion foreign-key actor-reference cleanup), and migration `202610102000` adds a statement trigger that rejects `TRUNCATE` on that table; a database superuser can still bypass database controls. External archive delivery is implemented, but immutable retention exists only when `AUDIT_ARCHIVE_DIR` is an approved WORM/object-lock mount or service.
 
 ### Copilot (conversational assistant)
 
@@ -123,6 +126,7 @@ The assistant calls the same service layer as the routes above, under the caller
 | Create departments, approve department admins, manage cross-department grants | No | No | No | Yes | No |
 | Manage global watchlist and catalogue-wide operations | No | No | No | Yes | No |
 | Post sightings/person-count aggregates | No | No | No | No | Yes |
+| Read the console's live backend and worker log streams | No | No | No | Yes | No |
 
 The registration password hash is transferred to the approved user and removed from the reviewed request. Disabled accounts have all sessions revoked. Department grants are evaluated on every request, so a grant or clearance change applies without requiring a new login.
 
@@ -150,6 +154,8 @@ only and does not meet immutable-retention acceptance.
 
 **Manual onboarding (`POST /api/cameras`).** camera_id and camera_number are assigned server-side, never supplied by the caller: camera_id is `manual-<n>`, guaranteed disjoint from any catalogue-sourced id so a later `POST /api/sync` can never collide with or silently overwrite a manually-registered row (Stage 1's disappeared-camera check also explicitly excludes `manual-*` ids for the same reason). `rtsp_url`/`hls_url`/`webrtc_url` are nullable on this table specifically to allow metadata-only registration -- a camera can be onboarded before its stream is wired up, and Stage 2/3 already skip cameras with no URL safely.
 
+**Registry field bounds and install date.** `POST /api/cameras` and `PUT /api/cameras/:id` answer `422` for a `latitude` outside -90..90, a `longitude` outside -180..180, or a `retention_days` below zero. `installed_on` is an optional install date, `YYYY-MM-DD` or null, on both requests and in `CameraOut` (migration `202610102000`). A date more than one day ahead of today in UTC gets `422`; the one day of slack is for an operator whose local date is ahead of UTC. The API enforces these bounds and the table has no CHECK constraint for them. Offline check: `backend/scripts/gap_analysis_validation_test.py`.
+
 **Bulk onboarding (`POST /api/cameras/bulk`).** The upload must be UTF-8 CSV and
 include a `camera_id` column. A known, nonblank `camera_id` updates the allowed
 operator metadata fields. A blank `camera_id` creates a metadata-first camera
@@ -159,7 +165,13 @@ catalogue-looking ID: leave it blank to create a manual record. Rows are
 validated independently, so a partial import commits valid rows and returns
 `total_rows`, `created`, `updated`, `failed`, and a per-row result. The current
 endpoint is super-admin-only and records a `camera.bulk_updated` audit event
-with those totals.
+with those totals and the `created_ids` and `updated_ids` of the cameras it
+touched. Each item in `results` has `row`, `camera_id`, `status` (`created`,
+`updated` or `error`) and `errors`. `row` is the line of the uploaded CSV the
+record is on, with the header as line 1; a record with a quoted line break
+reports the line it ends on. `installed_on` is an accepted column. A row that
+breaks a field bound fails with `<field>: <message>`, for example
+`latitude: Input should be less than or equal to 90`.
 
 **Registry search and export.** `GET /api/cameras` accepts case-insensitive
 `q` matching camera ID, name, location text, or department, in addition to
@@ -170,6 +182,18 @@ source endpoints. The export records a `camera_registry.exported` audit event
 with the filter values, row count, and `format`. CSV is the default; set
 `format=json` for a downloadable JSON array using the same public field
 allowlist. The request itself also receives the central metadata-read audit event.
+Both formats carry `installed_on` after `metadata_confidence`, as `YYYY-MM-DD`
+or empty/null.
+
+**Catalogue sync audit (`POST /api/sync`).** Every call appends a
+`catalogue.synced` audit event with `target_type` `camera_registry`. On success
+`details` is the sync result (`fetched`, `inserted`, `updated`, `disappeared`,
+`properties_missing`). On a `502` the event has `result` `failure` and
+`details` `{"error": "<exception class>"}`; the exception message is left out
+because it can carry the upstream URL. `backend/scripts/smoke_test.py` asserts
+the event for whichever outcome the sync had.
+
+**Stream properties and where they come from.** `codec`, `width`, `height`, `fps` and `bitrate_kbps` are read from the catalogue entry when it carries them. `POST /api/sync` and the per-source sync store what the entry gives and leave the rest alone, so a sync never erases a stored value. Neither sync opens a stream. Both report `properties_missing`: how many cameras in that catalogue still have no codec, width, height or frame rate. The current sandbox catalogue carries only `id` and `name`, so there every camera's properties are derived: `POST /api/probe?missing=true` runs ffprobe only on the cameras that have a stream and lack properties. `limit=N` bounds one call, least recently probed first; each probe opens a stream for a few seconds. `CameraOut.properties_source` says which it was: `"catalogue"` when the entry carried at least one property (a probe then fills only the ones it left out, and a catalogue value is never overwritten by a measured one), `"probe"` when all were measured, `null` when none is known yet (migration `202610101900`). A probe that cannot connect records the failure and leaves stored properties as they were. Stream URLs for the sandbox are the catalogue's camera id placed in the path templates from the integrator's guide (`parse_gov_feed_catalogue` in `backend/app/pipeline/catalogue.py`); no camera id is written in code. Offline check: `backend/scripts/camera_properties_test.py`.
 
 **Probe health history.** Each completed `POST /api/probe` writes an
 append-only `camera_health_observations` row for every probed camera. It records
@@ -189,28 +213,64 @@ Valid states are `open`, `in_progress`, `resolved`, and `cancelled`; resolved
 and cancelled records are immutable. Creation and each accepted update append
 `camera_maintenance.created` or `camera_maintenance.updated` audit events.
 
-**Named catalogue sources (`/api/catalogue-sources`).** The original single-source sync above (`POST /api/sync`, against `settings.sandbox_catalogue_url`) is untouched -- it's the one thing GOV-ING-001 actually requires, so nothing here risks it. This is a separate, additive path for onboarding an arbitrary *second* named catalogue (e.g. a department's own feed) without touching that env-configured source. Registering a source and triggering its sync are both super-admin-only; `auth_secret` is accepted on create/update but never returned by any response, and the request is SSRF-hardened -- the hostname is resolved and a loopback/private/link-local address is rejected unless the source's own `allow_private_host` opts in (needed for local/test catalogues). Each source declares an `adapter` validated against a small registry (`app/pipeline/catalogue_sources.py`; only `sentinel_default` -- the one catalogue shape this project has actually seen -- exists today). Cameras synced from a source are namespaced `src{source.id}-{raw_id}` (two different customer catalogues could easily reuse the same small integers) and carry `source_id` for provenance (`NULL` means the original sync or manual onboarding, unchanged); the disappeared-camera check is scoped per source so one source's absence list can never mention another's. A source with cameras still attached can't be deleted (`409`, matching the "registry is durable" philosophy Stage 1 already follows) -- deactivate it instead.
+**Gap-analysis report (`GET /api/gap-analysis`, `/api/gap-analysis/export`).**
+The JSON has `generated_at`, `total_cameras`, `scope`, `capability_gaps`,
+`coverage`, `ageing` and `health_gaps`. `scope` is `{all_departments,
+departments, note}`: a super admin gets `all_departments: true` and
+`departments: null`; anyone else gets the sorted list of departments whose
+cameras were counted, and a `note` saying the report is limited to them. A
+district listed as uncovered for a scoped viewer has no camera in those
+departments; the report does not show them whether another department has
+cameras there. `ageing` is `{threshold_years, ageing_cameras,
+age_unknown_cameras}` with `threshold_years` fixed at 7. A camera whose
+`installed_on` is seven or more years back is in `ageing_cameras`, oldest
+first; a camera with no install date is in `age_unknown_cameras` and its age is
+never guessed from its health. Each item carries `camera_id`, `camera_number`,
+`name`, `location_text`, `department`, `installed_on` and `age_years`.
+`health_gaps` (offline, stale, low resolution or bitrate) is unchanged.
+Coverage assigns each geocoded camera to its nearest district centroid; it does
+not test district boundaries. The HTML and PDF export carry a "Scope:" line and
+four sections: capability gaps, coverage gaps, ageing infrastructure (with an
+"Age unknown" list) and health gaps.
+
+**Named catalogue sources (`/api/catalogue-sources`).** The original single-source sync above (`POST /api/sync`, against `settings.sandbox_catalogue_url`) is untouched -- it's the one thing GOV-ING-001 actually requires, so nothing here risks it. This is a separate, additive path for onboarding an arbitrary *second* named catalogue (e.g. a department's own feed) without touching that env-configured source. Registering a source and triggering its sync are both super-admin-only; `auth_secret` is accepted on create/update but never returned by any response, and the request is SSRF-hardened -- the hostname is resolved and a loopback/private/link-local address is rejected unless the source's own `allow_private_host` opts in (needed for local/test catalogues). Each source declares an `adapter` validated against a small registry (`app/pipeline/catalogue_sources.py`). Two exist: `sentinel_default`, whose entries carry their own RTSP, WebRTC and HLS URLs, and since 2026-10-10 `gov_feed` (migration `202610102100`), a bare JSON list of `{id, name}` entries with optional `codec`, `width`, `height`, `fps`, `bitrate_kbps`, `live` and `location` and no media URLs. For `gov_feed` the HLS URL is built as `{browser_base_url}/{id}/index.m3u8`, and `rtsp_url` and `webrtc_url` stay empty because a named source has no stream-host column, so its cameras are HLS-only. `POST` and `PUT /api/catalogue-sources` answer `422` for an unknown adapter and for `gov_feed` without an http(s) `browser_base_url`. Both adapters read catalogue JSON; neither is a vendor VMS connector, and stream transport is still RTSP and HLS only. Cameras synced from a source are namespaced `src{source.id}-{raw_id}` (two different customer catalogues could easily reuse the same small integers) and carry `source_id` for provenance (`NULL` means the original sync or manual onboarding, unchanged); the disappeared-camera check is scoped per source so one source's absence list can never mention another's. A source with cameras still attached can't be deleted (`409`, matching the "registry is durable" philosophy Stage 1 already follows) -- deactivate it instead. `POST /api/catalogue-sources/:id/sync` appends a `catalogue_source.synced` audit event with `target_type` `catalogue_source` and the source name as `target_id`: on success `details` is the sync result, and on a `502` the event has `result` `failure` and `details` `{"error": "<exception class>"}`. `backend/scripts/catalogue_two_sources_test.py` registers one source per adapter against a local stub serving the synthetic fixtures `backend/fixtures/catalogue_sentinel_default.json` and `catalogue_gov_feed.json`, syncs both, and checks that all four cameras come back from `GET /api/cameras` under two `source_id`s; it also checks the `422` and the failure audit event. It needs a running backend, contacts nothing outside the machine and opens no stream. Known defect: `PUT /api/catalogue-sources/:id` with an invalid `base_url` answers `500`, because the update route does not catch `InvalidSourceUrl` the way the create route does. The downgrade of migration `202610102100` fails on purpose while a `gov_feed` source exists.
 
 **Model 2 vertical slice (`sightings`/`watchlist`/`alerts`/`analytics`).** See `docs/model2-build-spec.md` for the full design: why `seen_at` is anchored to the HLS playlist's `EXT-X-PROGRAM-DATE-TIME` rather than wall-clock-at-processing, the `epoch_id` discontinuity counter, why a sighting is only reported once a track's plate is `confirmed` (not per accepted OCR read), and the alert dedup window. `POST /api/sightings` is meant to be called by `multi-object-tracking/observation_worker.py`, not by browser clients.
+
+**Where a worker's times come from (`time_source`).** `seen_at` on `POST /api/sightings`, `window_start` and `window_end` on `POST /api/analytics/counts`, and `event_time` on `POST /api/alerts/suspicious` are always a frame's PTS mapped to UTC by the worker. The three payloads carry an optional `time_source` that says what the mapping is anchored to. `program_date_time` means the feed's own `EXT-X-PROGRAM-DATE-TIME` tag. `epoch_wall_clock` means the feed gave no absolute time, so the worker read its own UTC clock once for the first frame of the stream epoch and took every later time in that epoch from PTS deltas ([ADR 0005](decisions/0005-epoch-wall-clock-time-anchor.md)). The backend accepts the field and does not store it: `sightings`, `analytics_counts` and `alerts` have no column for it, and none was added. It is in the worker's telemetry (`GET /api/analytics/telemetry/:camera_id`, next to `time_anchored`) and in the worker log. A count window is cut on stream time: it closes once its frames span the window length in PTS, or when the stream epoch changes.
+
+**Stored file paths (`evidence_path`, `thumb_path`).** Workers report these relative to `EVIDENCE_DIR` and `RECORDINGS_DIR` (`<camera_id>/track-<id>-<ms>.jpg`, `<sha256>/thumbs/track-<n>.jpg`). `POST /api/sightings` and `POST /api/investigate/runs/:id/chunk` answer `422` for an absolute path or one with a `..` segment. The two endpoints that serve these files resolve the stored path and answer `404` unless it is a file inside that folder (`file_inside` in `backend/app/security.py`), so a row written before the ingest check existed cannot be used to read another file. `journey_export_test.py` and `investigate_smoke_test.py` cover both.
+
+`plate_confidence` on `POST /api/investigate/runs/:id/chunk` is the mean OCR confidence of the reads behind the reported plate (`plate_confirmed` if set, otherwise `plate_tentative`). It must be between 0 and 1, or null; anything else gets `422`, because the column is `NUMERIC(5,4)`. The ingest worker sends null when it has no such figure and never sends the vote score from `consensus()` (`multi-object-tracking/worker_payload_test.py`).
+
+**Log streams (`GET /api/logs/backend`, `GET /api/logs/workers`).** These two Server-Sent Events streams feed the console's Logs panel: a short backlog on connect, then new lines as they are written. Only a super admin can open them. Any other signed-in account gets `403`, recorded in the audit trail as `api.access_denied`, and both consoles show the panel to super admins only. The lines are not split by department. They carry camera ids and worker output from every department and can carry plate reads, so the streams are restricted, not filtered. Before a line is buffered or sent, `redact_urls` in `backend/app/log_stream.py` replaces every URL in it with `<scheme>://<redacted>`. The backend also keeps `httpx` and `httpcore` at WARNING, so no upstream request URL is logged in the first place. The backend stream holds the `sentinel.*` loggers and any library that logs through the root logger; it does not hold uvicorn's access or server lines. Two limits: redaction only recognises `scheme://...`, so a bare `host:port` is not masked, and access is checked when a stream opens, not again while it stays open. Worker log files on disk and the backend's own terminal output are not redacted. `backend/scripts/logs_access_test.py` checks the 403, the audit decision and the redaction offline.
 
 **Suspicious-activity alerts (`POST /api/alerts/suspicious`).** The separate
 `suspicious` worker mode may post a purpose-trained classifier's confirmed
 potentially-dangerous-person signal using only the worker token. The backend
 creates an `alert_type: "suspicious"` alert, deduplicated per camera/track for
-15 minutes. Because this signal does not identify a person, it deliberately
+15 minutes. `event_time` is required and the backend never stamps an alert
+with its own clock: a request without it gets `422`
+(`backend/tests/test_worker_event_time.py`). Because this signal does not identify a person, it deliberately
 does not create a sighting, watchlist match, or journey stop. It is a bonus
 operator-assistance feature, not evidence of face recognition or an identity
 claim; false-positive/accuracy evidence remains required before demo use.
 
 **HLS proxy (`GET /api/hls/:camera_id/:viewer/:filename`).** Relays a camera's m3u8 playlists and segments through the backend for browser playback (`frontend-v3` Live view). Exists because the sandbox gateway's edge sends a duplicated `Access-Control-Allow-Origin` header that every CORS-enforcing browser rejects outright -- confirmed with `curl -v` against the raw stream URL, not a proxy artifact. Routing through this same-origin endpoint means the browser never evaluates that header.
 
-`:viewer` is an opaque per-player token, in the path rather than the query so HLS's relative child-playlist and segment URLs inherit it automatically. It scopes the backend's upstream connection: the gateway tracks a live playback position per session, so two players sharing one session fight over it, and changing the token is how a stalled player obtains a genuinely fresh session. Idle upstream clients are closed after 120s so a closed player stops consuming a stream copy (GOV-ING-012). An empty upstream playlist -- how this gateway signals an expired session -- is returned as `503` rather than passed through as a structurally-valid-but-empty playlist, so the client can tell "reconnect" apart from "fetched fine". See `backend/app/routers/hls_proxy.py` and `docs/model2-ui-build-spec.md`.
+`:viewer` is an opaque per-player token, in the path rather than the query so HLS's relative child-playlist and segment URLs inherit it automatically. It scopes which absolute-path URIs that player may request. All players share one upstream session: as seen on 2026-10-07 the gateway allows one session per IP and answers `403` "one session per IP" to media requests on any other, so a sign-in per player made the tiles evict each other. If the gateway refuses the shared session (`401`/`403`, or an empty playlist), the proxy drops it and signs in again on the next request, at most once every 10s. The gateway also answers `403` "browser required" to a non-browser `User-Agent`, so each upstream request carries the requesting player's own. The upstream session is closed once no player has asked for anything for 150s (GOV-ING-012). Segments are passed through as they arrive and are never held: a player that goes away ends the gateway download. A complete playlist (`#EXT-X-ENDLIST`) and a 16-byte key are kept in memory for 60s, the reuse time the gateway's own `Cache-Control` gives a playlist, so a tile that remounts does not fetch them again; a live playlist is never kept. Every reply carries `Cache-Control: no-store`. The proxy allows the gateway 45s per phase and returns its pooled database connection before waiting on it. An empty upstream playlist -- how this gateway signals an expired session -- is returned as `503` rather than passed through as a structurally-valid-but-empty playlist, so the client can tell "reconnect" apart from "fetched fine". A sandbox sign-in that fails or is rejected when the proxy opens an upstream client is returned as `502` ("Upstream sign-in failed: ..."); that client is closed and not cached, so the failure is not reported as an expired session (`backend/scripts/sandbox_login_test.py`). `:filename` is caller-controlled, so it is confined to the authorised camera's own stream: a path that leaves the camera's directory, names another host, or asks for an absolute-path URI the proxy did not itself write into a playlist for that viewer gets `404` and is never fetched upstream (`backend/scripts/hls_proxy_path_test.py`). See `backend/app/routers/hls_proxy.py` and `docs/model2-ui-build-spec.md`.
 
-**WebRTC/WHEP relay (`POST /api/webrtc/:camera_id/whep`, `DELETE .../whep/:session_id`).** A local-only low-latency alternative to the HLS proxy above, tried first by `frontend-v3`'s `FocusedPlayer.jsx` and falling back to HLS on any failure. The browser never receives raw RTSP. An ffmpeg subprocess prefers the camera's RTSP endpoint with `-rtsp_transport tcp`, or uses HLS when RTSP is absent, and republishes it into locally-run MediaMTX; MediaMTX then serves real WHEP/WebRTC (`backend/app/pipeline/webrtc_relay.py`). Only the WHEP *signaling* (a plain-HTTP SDP offer/answer) is proxied and RBAC-gated here the same way HLS segments are; the negotiated media (RTP/ICE/DTLS) flows directly between the browser and MediaMTX afterward, which is why everything MediaMTX exposes is bound to `127.0.0.1` -- sufficient for this project's same-machine dev/demo topology, not for a separately-hosted one. RTSP-only cameras are available in the focused player but cannot fall back to HLS when negotiation fails; grid tiles remain HLS-only to preserve the preview-connection budget. See `docs/webrtc-relay-testing.md`.
+**WebRTC/WHEP relay (`POST /api/webrtc/:camera_id/whep`, `DELETE .../whep/:session_id`).** A local-only low-latency alternative to the HLS proxy above, tried first by `frontend-v3`'s `FocusedPlayer.jsx` and by each playing wall tile (`CameraTile.jsx`), and falling back to HLS on any failure. The browser never receives raw RTSP. An ffmpeg subprocess prefers the camera's RTSP endpoint with `-rtsp_transport tcp`, or uses HLS when RTSP is absent, and republishes it into locally-run MediaMTX; MediaMTX then serves real WHEP/WebRTC (`backend/app/pipeline/webrtc_relay.py`). Only the WHEP *signaling* (a plain-HTTP SDP offer/answer) is proxied and RBAC-gated here the same way HLS segments are; the negotiated media (RTP/ICE/DTLS) flows directly between the browser and MediaMTX afterward, which is why everything MediaMTX exposes is bound to `127.0.0.1` -- sufficient for this project's same-machine dev/demo topology, not for a separately-hosted one. RTSP-only cameras are available in the focused player but cannot fall back to HLS when negotiation fails. `client/` does not use this route. See `docs/webrtc-relay-testing.md`.
 
-**Detector telemetry (`/api/analytics/telemetry|snapshot|stream`).** Published by the worker itself as files beside its log (`multi-object-tracking/worker_telemetry.py`), read back by the backend. Exists because a worker previously reported only its end product -- a confirmed plate, or a person-count window -- so on a camera surveyed as unable to resolve plates it could run correctly for an hour and emit nothing at all, which is indistinguishable from being broken. `telemetry` carries rolling detection counts and stream health, and reports `stale: true` rather than presenting an old reading from a dead worker as live. `snapshot` returns the latest JPEG and `stream` pushes those snapshots as MJPEG. Both are detector views, explicitly not synced overlays: the worker holds its own connection to the stream, so its frames are seconds apart from the browser's player by construction.
+Relays are a budget. `MAX_CONCURRENT_WEBRTC_RELAYS` (default 6) is how many cameras the backend reads for WebRTC at once, and one relay serves every viewer of its camera. When an offer needs a new relay at the cap, the backend stops the least recently offered relay that has no reader in MediaMTX. A relay offered in the last 15 seconds counts as watched, because its reader has not attached yet. If every relay is watched the route answers `503` ("WebRTC relay budget is full") and starts nothing, and the tile plays HLS. `?focus=1`, sent by the focused player, changes that one case: the offer takes the least recently offered relay even though it is watched, and the tile that was on it falls back to HLS. At most two offers start or wait for a relay at a time; the rest queue. The route returns its pooled database connection before any of this waiting.
 
-**Fine-tuned vehicle mode.** `vehicle_finetuned` runs the same ANPR worker as `vehicle` with the fine-tuned five-class weights (adds `auto_rickshaw`) instead of stock `yolo11x.pt`. The backend uses the newest `multi-object-tracking/yolo11x-veh5-*_best.pt` it finds at startup; the weights are not in Git. A camera carries `analytics_finetuned_enabled` beside `analytics_enabled` (migration `202609141500`), both returned by `CameraOut` and settable through `PUT /api/cameras/:id`; the two are mutually exclusive per camera, so setting one clears the other. The mode has its own concurrency cap, `MAX_CONCURRENT_VEHICLE_FINETUNED_WORKERS`. `vehicle` never switches to the fine-tuned weights on its own.
+Since 2026-10-11 a camera's analytics workers read the same relay. When MediaMTX is running, `POST /api/analytics/start` and the supervisor start the camera's relay, wait for its path, and then start the worker with `rtsp://127.0.0.1:<MEDIAMTX_RTSP_PORT>/<camera_id>` as its source, so a camera that is watched and analysed opens the gateway once and the worker's URL carries no credentials. A start can therefore take up to the relay start timeout longer than before, and worker starts run one at a time. A relay that a worker reads takes one slot and is never stopped for a tile or for the focused player. A worker's new relay at the cap takes the least recently offered relay that no worker reads. A worker reads the source directly, as before, when MediaMTX is not running, when the relay is not ready in time, or when every slot already feeds a worker; that stream takes a slot. The analytics supervisor restarts a relay that goes away under a worker, with backoff. The relay stops itself when its source's timestamps step back a second or more, because ffmpeg would otherwise flatten the step into a stopped clock; the worker then reconnects into a new stream epoch. The full rule and the measurements are in `docs/webrtc-relay-testing.md` ("Workers on the relay"); `backend/scripts/analytics_shared_relay_test.py` checks it offline.
+
+The offer route remembers a failed RTSP relay. If the ffmpeg for an RTSP source exits, or its MediaMTX path is not ready within the start timeout (8 seconds by default), the route answers `502` as before and then answers every offer for an RTSP camera with the same `502` at once for 120 seconds, without starting ffmpeg. `?retry=1` ignores it and makes one real attempt; the `hls (fallback)` badge in `FocusedPlayer.jsx` is a button that sends it, and the player returns to HLS if the attempt fails. An RTSP relay that becomes ready clears the memory. It is one flag for the whole backend process, not one per camera, so a single dead camera turns WebRTC off for every RTSP camera for two minutes, and a backend restart clears it. Two failures do not set it: an offer that MediaMTX rejects once the relay is ready, which is the browser's side (an HEVC camera, for example), and a relay fed from HLS. A `503` for a full budget does not set it either. Nor does a stopped MediaMTX: that offer gets `502` ("mediamtx is not running") at once, with no ffmpeg started and so no gateway connection, and the relay supervisor starts MediaMTX again within 15 seconds if it had been running. A relay that is still running but has no stream when the start timeout ends is stopped, so the next offer starts a new one. `backend/scripts/webrtc_rtsp_down_test.py` and `backend/scripts/webrtc_relay_budget_test.py` check this offline.
+
+**Detector telemetry (`/api/analytics/telemetry|snapshot|stream`).** Published by the worker itself as files beside its log (`multi-object-tracking/worker_telemetry.py`), read back by the backend. Exists because a worker previously reported only its end product -- a confirmed plate, or a person-count window -- so on a camera surveyed as unable to resolve plates it could run correctly for an hour and emit nothing at all, which is indistinguishable from being broken. `telemetry` carries rolling detection counts and stream health, and reports `stale: true` rather than presenting an old reading from a dead worker as live. `snapshot` returns the latest JPEG and `stream` pushes those snapshots as MJPEG. Both are detector views, explicitly not synced overlays: the worker decodes the stream by itself, even when it reads the same relay path as the player, and drops frames to keep up, so its frames are not the browser's frames.
+
+**Vehicle weights and the fine-tuned mode.** The fine-tuned five-class weights (they add `auto_rickshaw`) are the newest `multi-object-tracking/yolo11x-veh5-*_best.pt` the backend finds at startup; the weights are not in Git. Since 2026-10-11 `vehicle`, the mode behind the console's ANPR switch and `analytics_enabled`, loads that file when it is present and stock `yolo11x.pt` when it is not, and the backend logs which at startup. `vehicle_finetuned` runs the same ANPR worker with the same file and fails with missing weights without it, so on a machine that has the file both modes load the same weights. A worker's `model` in `/api/analytics/status`, and `model_version` on its sightings, name the file it loaded. `?model=` on `/api/analytics/start` is unchanged and still overrides the default. Investigate ingest runs are not affected: without `model` they still use stock `yolo11x.pt`. The repository's own comparison found the fine-tuned weights better by day and worse on real night footage (recall 0.334 against 0.641, `multi-object-tracking/finetune/v11x_fintune_comparison.md`). A camera carries `analytics_finetuned_enabled` beside `analytics_enabled` (migration `202609141500`), both returned by `CameraOut` and settable through `PUT /api/cameras/:id`; the two are mutually exclusive per camera, so setting one clears the other. The mode has its own concurrency cap, `MAX_CONCURRENT_VEHICLE_FINETUNED_WORKERS`.
 
 **Analytics intent and restart behaviour.** `analytics_enabled` is stored on the camera so the supervisor can reconcile the operator's current choice, but backend startup clears every enabled flag before the supervisor starts. This prevents an orphaned or unattended YOLO worker from restarting merely because the prior process stopped while a camera was focused. Vehicle analytics therefore auto-starts after an operator enables it in the current session, not from persisted intent across backend restarts.
 
@@ -232,7 +292,7 @@ claim; false-positive/accuracy evidence remains required before demo use.
 
 ### CameraSource - internal connector contract
 
-`CameraSource` is an internal, security-sensitive contract created from the current `/api/ingest` catalogue. It is not returned unchanged to ordinary browser clients.
+`CameraSource` is the target shape of an internal, security-sensitive connector contract. No class with this name exists in the code. The catalogue parsers in `backend/app/pipeline/catalogue.py` return `CatalogueCamera` records (id, number, name, location label, codec, live flag, resolution, frame rate, bitrate and three endpoint URLs), and the sync writes those onto `cameras` rows. `source_system`, `catalogue_observed_at` and coordinates are not part of `CatalogueCamera`. Nothing of this shape is returned to browser clients.
 
 ```json
 {
@@ -258,7 +318,7 @@ claim; false-positive/accuracy evidence remains required before demo use.
 
 Rules:
 
-- Refresh from the catalogue; do not construct URLs from a pattern.
+- Refresh from the catalogue; do not construct URLs from a pattern. (Not met for the id-and-name catalogue format today: it carries no URLs, so they are built from the integrator guide's path templates, as described under "Stream properties and where they come from" above.)
 - Preserve all available protocols and current source properties.
 - Treat empty strings and zero-valued media properties as unknown until a successful stream probe supplies authoritative values.
 - Preserve a source location label separately from registry coordinates. The observed catalogue supplies a location label, not latitude/longitude; enrich coordinates through an authorised registry workflow and do not silently invent them.

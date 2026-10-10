@@ -21,6 +21,18 @@ from app.schemas import (
 router = APIRouter()
 
 
+def _new_entry(payload: WatchlistEntryCreate) -> WatchlistEntry:
+    return WatchlistEntry(
+        raw_value=payload.raw_value,
+        normalised_value=plate_format.normalise(payload.raw_value),
+        reason_code=payload.reason_code,
+        severity=payload.severity,
+        notes=payload.notes,
+        source=payload.source,
+        active=payload.active,
+    )
+
+
 @router.get("/watchlist", response_model=list[WatchlistEntryOut])
 async def list_watchlist(
     active: bool | None = None,
@@ -48,15 +60,7 @@ async def create_watchlist_entry(
     if errors:
         raise HTTPException(status_code=422, detail=errors)
 
-    entry = WatchlistEntry(
-        raw_value=payload.raw_value,
-        normalised_value=plate_format.normalise(payload.raw_value),
-        reason_code=payload.reason_code,
-        severity=payload.severity,
-        notes=payload.notes,
-        source=payload.source,
-        active=payload.active,
-    )
+    entry = _new_entry(payload)
     session.add(entry)
     await session.flush()
     add_audit_event(
@@ -195,15 +199,7 @@ async def bulk_import_watchlist(
             row_results.append(WatchlistBulkRowResult(raw_value=raw_value, status="error", errors=errors))
             continue
 
-        entry = WatchlistEntry(
-            raw_value=payload.raw_value,
-            normalised_value=plate_format.normalise(payload.raw_value),
-            reason_code=payload.reason_code,
-            severity=payload.severity,
-            notes=payload.notes,
-            source=payload.source,
-            active=payload.active,
-        )
+        entry = _new_entry(payload)
         session.add(entry)
         added += 1
         row_results.append(WatchlistBulkRowResult(raw_value=raw_value, status="added"))

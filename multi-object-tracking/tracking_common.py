@@ -1,11 +1,8 @@
 """
-Shared machinery for the tracking scripts
-=========================================
-Device resolution, threaded video decode, drawing primitives and timing.
-
-Kept deliberately small: these are the pieces that were duplicated (and
-independently wrong) across car_tracking.py, person_tracking.py and
-compare_car_tracking.py.
+Shared machinery for the tracking workers and test_finetuned.py
+==============================================================
+Vehicle class table, device resolution, threaded video decode, drawing
+primitives and timing.
 """
 
 import queue
@@ -19,6 +16,46 @@ import torch
 # Largest edge of the display window; frames are downscaled to this for imshow
 # only, so inference always sees the full-resolution frame.
 DISPLAY_MAX_WIDTH = 1280
+
+
+# Person class id in COCO weights (the person worker and recording ingest
+# filter on it).
+PERSON_CLASS_ID = 0
+
+# Distinct colors for each vehicle type (BGR), keyed by class NAME so the
+# same table serves COCO weights and the fine-tuned veh5 weights.
+_COLOR_BY_NAME = {
+    "car": (0, 200, 255),            # orange
+    "motorcycle": (255, 100, 0),     # blue
+    "bus": (0, 255, 100),            # green
+    "truck": (100, 0, 255),          # purple
+    "auto_rickshaw": (0, 255, 255),  # yellow
+}
+
+# Class id -> name / colour. Defaults are the COCO ids; use_model_classes()
+# refills both from the loaded weights, because class ids are a property of
+# the weights file: COCO has car=2, motorcycle=3, bus=5, truck=7, while the
+# veh5 fine-tune has car=0 .. auto_rickshaw=4. Filtering veh5 by the COCO
+# ids would keep only bus and truck and label them car and motorcycle.
+VEHICLE_CLASSES = {2: "car", 3: "motorcycle", 5: "bus", 7: "truck"}
+VEHICLE_COLORS = {i: _COLOR_BY_NAME[n] for i, n in VEHICLE_CLASSES.items()}
+
+
+def use_model_classes(model):
+    """Point VEHICLE_CLASSES/VEHICLE_COLORS at the loaded model's own ids.
+
+    Mutates the two dicts in place so modules that did
+    `from tracking_common import VEHICLE_CLASSES` see the change. Call once,
+    right after YOLO(...).
+    """
+    found = {int(i): n for i, n in model.names.items() if n in _COLOR_BY_NAME}
+    if not found:
+        raise SystemExit(f"Model has no vehicle classes; names={model.names}")
+    VEHICLE_CLASSES.clear()
+    VEHICLE_CLASSES.update(found)
+    VEHICLE_COLORS.clear()
+    VEHICLE_COLORS.update({i: _COLOR_BY_NAME[n] for i, n in found.items()})
+    return found
 
 
 # --------------------------------------------------------------------------
@@ -101,13 +138,6 @@ def resolve_quantize(no_half, device):
     """
     half = (not no_half) and device != "cpu"
     return (16 if half else None), half
-
-
-def describe(tag, source, args, device, half):
-    print(f"[{tag}] Source:  {source}")
-    print(f"[{tag}] Model:   {args.model}")
-    print(f"[{tag}] Tracker: {args.tracker}")
-    print(f"[{tag}] Device:  {device} (fp16={half}, imgsz={args.imgsz})")
 
 
 # --------------------------------------------------------------------------
@@ -247,6 +277,22 @@ def unpack_tracks(result):
         result.boxes.cls.int().cpu().tolist(),
         result.boxes.conf.cpu().tolist(),
     )
+
+
+def reset_trackers(model):
+    """Forget every track `model.track(..., persist=True)` is holding.
+
+    For a stream epoch change: the scene after a cut is not the scene before
+    it, so a box there must not continue a track from here. The id counter
+    keeps running, so a track id is never reused within one worker. The
+    backend dedups suspicious alerts per camera and track id, and a new
+    person must not inherit the id of one who has already raised an alert.
+    """
+    from ultralytics.trackers.basetrack import BaseTrack
+    next_id = BaseTrack._count
+    for tracker in getattr(getattr(model, "predictor", None), "trackers", None) or []:
+        tracker.reset()
+    BaseTrack._count = next_id
 
 
 def display_scale_for(width):

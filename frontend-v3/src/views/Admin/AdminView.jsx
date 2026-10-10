@@ -93,8 +93,7 @@ export default function AdminView() {
     return perform(
       () => api(`/admin/registration-requests/${request.id}/approve`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ clearance }),
+        json: { clearance },
       }),
       `Approved ${request.full_name} as ${title(request.requested_role)}`,
     );
@@ -106,8 +105,7 @@ export default function AdminView() {
     perform(
       () => api(`/admin/registration-requests/${request.id}/reject`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ reason }),
+        json: { reason },
       }),
       `Rejected ${request.full_name}`,
     );
@@ -117,8 +115,7 @@ export default function AdminView() {
     perform(
       () => api(`/admin/users/${account.id}/grants/${encodeURIComponent(department)}`, {
         method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ clearance }),
+        json: { clearance },
       }),
       `Updated ${account.full_name}'s ${department} access`,
     );
@@ -155,8 +152,7 @@ export default function AdminView() {
     perform(async () => {
       await api("/admin/departments", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name }),
+        json: { name },
       });
       setNewDepartment("");
       await refreshDepartments();
@@ -186,8 +182,7 @@ export default function AdminView() {
     perform(async () => {
       await api("/catalogue-sources", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
+        json: payload,
       });
       setNewSource(NEW_SOURCE_DRAFT);
     }, `Registered catalogue source "${name}"`);
@@ -217,8 +212,7 @@ export default function AdminView() {
     perform(
       () => api(`/catalogue-sources/${source.id}`, {
         method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ active: !source.active }),
+        json: { active: !source.active },
       }),
       `${source.name} is now ${source.active ? "deactivated" : "active"}`,
     );
@@ -414,13 +408,17 @@ export default function AdminView() {
                 onChange={(event) => setNewSource((c) => ({ ...c, adapter: event.target.value }))}
               >
                 <option value="sentinel_default">sentinel_default</option>
+                <option value="gov_feed">gov_feed</option>
               </select>
               <input
                 required type="url" placeholder="Catalogue base URL"
                 value={newSource.base_url} onChange={(event) => setNewSource((c) => ({ ...c, base_url: event.target.value }))}
               />
               <input
-                placeholder="Browser base URL (optional, resolves relative HLS paths)"
+                required={newSource.adapter === "gov_feed"}
+                placeholder={newSource.adapter === "gov_feed"
+                  ? "Browser base URL (required, HLS URLs are built on it)"
+                  : "Browser base URL (optional, resolves relative HLS paths)"}
                 value={newSource.browser_base_url}
                 onChange={(event) => setNewSource((c) => ({ ...c, browser_base_url: event.target.value }))}
               />
@@ -486,8 +484,7 @@ export default function AdminView() {
                     title={account.id === user.id ? "You cannot change your own account status" : undefined}
                     onClick={() => perform(
                       () => api(`/admin/users/${account.id}/status`, {
-                        method: "PUT", headers: { "Content-Type": "application/json" },
-                        body: JSON.stringify({ status: account.status === "active" ? "disabled" : "active" }),
+                        method: "PUT", json: { status: account.status === "active" ? "disabled" : "active" },
                       }),
                       `${account.full_name} is now ${account.status === "active" ? "disabled" : "active"}`,
                     )}

@@ -1,7 +1,7 @@
 """
 Headless person-counting observation worker
 =============================================
-Runs person detection+tracking (person_tracking.py's PERSON_CLASS_ID) against
+Runs person detection+tracking (tracking_common.PERSON_CLASS_ID) against
 one live camera, with no display, and POSTs a periodic aggregate to the
 registry backend: how many distinct people were tracked in the window, and
 the peak number seen in a single frame.
@@ -15,8 +15,8 @@ degrade the mandatory ANPR path -- enforced by the backend's shared
 concurrency cap across both modes, not by anything in this script.
 
 Usage:
-    python person_observation_worker.py --camera-id 26 --report-to http://127.0.0.1:8000
-    python person_observation_worker.py --camera-id 26 --report-to http://127.0.0.1:8000 --window-seconds 60
+    python person_observation_worker.py --camera-id 26 --url <stream> --report-to http://127.0.0.1:8000
+    python person_observation_worker.py --camera-id 26 --url <stream> --report-to http://127.0.0.1:8000 --window-seconds 60
 """
 
 import argparse
@@ -30,7 +30,7 @@ from ultralytics import YOLO
 
 import camera_feeds as feeds
 import tracking_common as tc
-from person_tracking import PERSON_CLASS_ID
+from tracking_common import PERSON_CLASS_ID
 from worker_telemetry import TelemetryWriter
 
 
@@ -38,8 +38,8 @@ def parse_args():
     parser = argparse.ArgumentParser(description="Headless person-counting observation worker")
     parser.add_argument("--camera-id", type=str, required=True,
                         help="Camera id from the ingest API")
-    parser.add_argument("--url", type=str, default=None,
-                        help="Stream URL to use directly, bypassing the API")
+    parser.add_argument("--url", type=str, required=True,
+                        help="Stream URL; the backend passes the camera's registered source")
     parser.add_argument("--fallback-url", type=str, default=None,
                         help="Fallback stream endpoint if the primary cannot open")
     parser.add_argument("--timestamp-url", type=str, default=None,
@@ -47,7 +47,8 @@ def parse_args():
     parser.add_argument("--report-to", type=str, required=True,
                         help="Backend base URL, e.g. http://127.0.0.1:8000")
     parser.add_argument("--window-seconds", type=float, default=30.0,
-                        help="Aggregation window before posting a count (default: 30)")
+                        help="Aggregation window, in stream time (PTS), before posting "
+                             "a count (default: 30)")
     parser.add_argument("--duration", type=float, default=0.0,
                         help="Stop after this many seconds (0 = run until killed)")
     parser.add_argument("--open-timeout", type=float, default=60.0,
@@ -92,20 +93,8 @@ def main():
     args = parse_args()
     feeds.quiet_ffmpeg()
 
-    if args.url:
-        url, camera = args.url, None
-        print("[PersonWorker] Stream: explicitly supplied endpoint (redacted)")
-    else:
-        try:
-            url, camera = feeds.resolve_source(args.camera_id)
-        except LookupError as e:
-            print(f"Error: {e}")
-            return
-        except Exception as e:
-            print(f"Error: could not reach the ingest API ({e})")
-            return
-        print(f"[PersonWorker] {feeds.describe_camera(camera)}")
-        print("[PersonWorker] Stream: catalogue endpoint resolved (redacted)")
+    url = args.url
+    print("[PersonWorker] Stream: explicitly supplied endpoint (redacted)")
 
     device = tc.resolve_device(args.device)
     quantize, half = tc.resolve_quantize(args.no_half, device)
@@ -130,13 +119,13 @@ def main():
         reader.open(timeout=args.open_timeout)
     except TimeoutError as e:
         print(f"Error: {e}")
-        print("       This camera may be offline. Try: python camera_feeds.py --probe")
+        print("       This camera may be offline.")
         return
 
     print(f"[PersonWorker] Connected over {reader.transport}: {reader.width}x{reader.height} @ {reader.fps:.1f} fps")
 
     # Person detection is a single class, so every box is a "person"; colour
-    # comes from person_tracking's per-track palette instead of a class map.
+    # comes from the single class_colors entry below instead of a class map.
     telemetry = TelemetryWriter(
         args.camera_id, "person", args.telemetry_dir,
         class_names={PERSON_CLASS_ID: "person"},
@@ -150,7 +139,14 @@ def main():
     window_track_ids = set()
     window_peak = 0
     window_start_seen_at = None
-    next_flush_at = time.time() + args.window_seconds
+    # Windows are cut on stream time: a window closes once the frames in it
+    # span --window-seconds of PTS, or when the stream epoch changes (PTS is
+    # not comparable across epochs). Never on the wall clock or on when frames
+    # arrive, so a stall or a slow detector does not change what a window holds.
+    window_start_pts_ms = None
+    window_time_source = None
+    window_epoch = None
+    last_seen_at = None  # of the newest frame processed, to close a window with
     windows_posted = 0
 
     def flush(end_seen_at):
@@ -169,6 +165,7 @@ def main():
             "window_end": end_seen_at.isoformat(),
             "unique_tracks": len(window_track_ids),
             "peak_concurrent": window_peak,
+            "time_source": window_time_source,
         }
         response = post_count(args.report_to, payload)
         if response is not None:
@@ -195,9 +192,6 @@ def main():
                 elif time.time() - stall_since > reader.stall_timeout:
                     print("[PersonWorker] Stream stalled; giving up.")
                     break
-                if time.time() >= next_flush_at:
-                    flush(reader.last_seen_at)
-                    next_flush_at = time.time() + args.window_seconds
                 continue
 
             if stall_since is not None:
@@ -207,6 +201,17 @@ def main():
                 stall_since = None
 
             timing.tick()
+            pts_ms, seen_at = reader.last_pts_ms, reader.last_seen_at
+
+            if reader.last_epoch_id != window_epoch:
+                if window_epoch is not None:
+                    # A reconnect, or the feed's loop restarting: close the
+                    # window on the last frame before the cut, and track
+                    # nothing across it.
+                    flush(last_seen_at)
+                    tc.reset_trackers(model)
+                    print(f"[PersonWorker] Stream epoch {reader.last_epoch_id}: tracker reset")
+                window_epoch = reader.last_epoch_id
 
             with timing:
                 results = model.track(
@@ -217,14 +222,16 @@ def main():
             result = results[0]
             boxes, track_ids, class_ids, confs = tc.unpack_tracks(result)
 
-            if window_start_seen_at is None and reader.last_seen_at is not None:
-                window_start_seen_at = reader.last_seen_at
+            if window_start_seen_at is None and seen_at is not None:
+                window_start_seen_at, window_start_pts_ms = seen_at, pts_ms
+                window_time_source = reader.last_time_source
             window_track_ids.update(track_ids)
             window_peak = max(window_peak, len(track_ids))
+            last_seen_at = seen_at
 
-            if time.time() >= next_flush_at:
-                flush(reader.last_seen_at)
-                next_flush_at = time.time() + args.window_seconds
+            if (window_start_seen_at is not None
+                    and pts_ms - window_start_pts_ms >= args.window_seconds * 1000):
+                flush(seen_at)
 
             telemetry.update(
                 frame, boxes, track_ids, class_ids, confs,
@@ -239,7 +246,8 @@ def main():
                     "windows_posted": windows_posted,
                     "window_unique_tracks": len(window_track_ids),
                     "window_peak": window_peak,
-                    "time_anchored": reader.last_seen_at is not None,
+                    "time_anchored": seen_at is not None,
+                    "time_source": reader.last_time_source,
                 },
             )
 
@@ -250,7 +258,7 @@ def main():
     except KeyboardInterrupt:
         print("\n[PersonWorker] Interrupted.")
     finally:
-        flush(reader.last_seen_at)
+        flush(last_seen_at)
         reader.stop()
         telemetry.cleanup()
 

@@ -9,12 +9,12 @@ forward-looking plan — see `PROJECT_STATE.md` for current status and
 React 19 + Vite, `react-router-dom` v7, `react-leaflet` v5, `hls.js` v1.7.
 No TypeScript, Tailwind, Redux, or SSR — the spec's original React 18 target
 moved to 19 because Vite's current template and react-leaflet 5/react-router
-7 pull it in with no conflicts. Lives at `frontend-v3/`; the vanilla Model 1
-UI (`frontend/`) remains as migration reference only. It is no longer served because it has no authentication flow; `frontend-v3/` is the only application shell.
+7 pull it in with no conflicts. Lives at `frontend-v3/`; the earlier vanilla
+(`frontend/`) and v2 consoles have been removed; `frontend-v3/` is the only application shell.
 
 ## Routes
 
-`/live` (default), `/alerts`, `/journey` and `/journey/:plate`, `/watchlist`,
+`/live` (default) and `/live/:cameraId` (the focused camera), `/alerts`, `/journey` and `/journey/:plate`, `/watchlist`,
 `/registry/*` (nested: camera list, GIS map, gap analysis — the ported
 Model 1 UI).
 
@@ -38,8 +38,11 @@ Model 1 UI).
 - Grid of `CameraTile`s; clicking one promotes it to a large `FocusedPlayer`
   and demotes the rest to a strip, with a right panel (metadata badges,
   `AnalyticsToggle`, recent sightings linking into Journey).
+- The focused camera is the `/live/:cameraId` route parameter, and the
+  operator can pick which cameras the wall lists. Both are described in
+  [frontend-v3-design.md](frontend-v3-design.md#live-view).
 - User-selectable concurrency cap of 1, 3, 6, or 9 concurrent `hls.js`
-  instances, defaulting to 9 and shared between the focused player and the
+  instances, defaulting to 3 (9 until 2026-10-08, see `docs/handoffs/camera-scale-50.md`) and shared between the focused player and the
   strip — the focused camera always gets a slot;
   remaining slots go to strip tiles currently visible in the viewport
   (`useVisibility`, an `IntersectionObserver` wrapper). Scrolling

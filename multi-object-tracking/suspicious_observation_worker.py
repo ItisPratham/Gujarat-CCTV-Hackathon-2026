@@ -26,8 +26,8 @@ of the ANPR path's confirmed/tentative plate split -- an uncorroborated
 one-frame guess must never masquerade as a settled fact.
 
 Usage:
-    python suspicious_observation_worker.py --camera-id 26 --report-to http://127.0.0.1:8000
-    python suspicious_observation_worker.py --camera-id 26 --report-to http://127.0.0.1:8000 --window-seconds 60
+    python suspicious_observation_worker.py --camera-id 26 --url <stream> --report-to http://127.0.0.1:8000
+    python suspicious_observation_worker.py --camera-id 26 --url <stream> --report-to http://127.0.0.1:8000 --window-seconds 60
 """
 
 import argparse
@@ -44,7 +44,7 @@ import tracking_common as tc
 from worker_telemetry import TelemetryWriter
 
 # best.pt's two classes. The checkpoint ships numeric ids only; these are the
-# clear English display labels (same mapping as inference.py).
+# clear English display labels.
 NORMAL_CLASS_ID = 0
 DANGEROUS_CLASS_ID = 1
 ENGLISH_LABELS = {
@@ -72,8 +72,8 @@ def parse_args():
     parser = argparse.ArgumentParser(description="Headless suspicious-activity observation worker")
     parser.add_argument("--camera-id", type=str, required=True,
                         help="Camera id from the ingest API")
-    parser.add_argument("--url", type=str, default=None,
-                        help="Stream URL to use directly, bypassing the API")
+    parser.add_argument("--url", type=str, required=True,
+                        help="Stream URL; the backend passes the camera's registered source")
     parser.add_argument("--fallback-url", type=str, default=None,
                         help="Fallback stream endpoint if the primary cannot open")
     parser.add_argument("--timestamp-url", type=str, default=None,
@@ -81,7 +81,8 @@ def parse_args():
     parser.add_argument("--report-to", type=str, required=True,
                         help="Backend base URL, e.g. http://127.0.0.1:8000")
     parser.add_argument("--window-seconds", type=float, default=30.0,
-                        help="Aggregation window before posting a count (default: 30)")
+                        help="Aggregation window, in stream time (PTS), before posting "
+                             "a count (default: 30)")
     parser.add_argument("--duration", type=float, default=0.0,
                         help="Stop after this many seconds (0 = run until killed)")
     parser.add_argument("--open-timeout", type=float, default=60.0,
@@ -130,20 +131,8 @@ def main():
     args = parse_args()
     feeds.quiet_ffmpeg()
 
-    if args.url:
-        url, camera = args.url, None
-        print("[SuspiciousWorker] Stream: explicitly supplied endpoint (redacted)")
-    else:
-        try:
-            url, camera = feeds.resolve_source(args.camera_id)
-        except LookupError as e:
-            print(f"Error: {e}")
-            return
-        except Exception as e:
-            print(f"Error: could not reach the ingest API ({e})")
-            return
-        print(f"[SuspiciousWorker] {feeds.describe_camera(camera)}")
-        print("[SuspiciousWorker] Stream: catalogue endpoint resolved (redacted)")
+    url = args.url
+    print("[SuspiciousWorker] Stream: explicitly supplied endpoint (redacted)")
 
     device = tc.resolve_device(args.device)
     quantize, half = tc.resolve_quantize(args.no_half, device)
@@ -172,7 +161,7 @@ def main():
         reader.open(timeout=args.open_timeout)
     except TimeoutError as e:
         print(f"Error: {e}")
-        print("       This camera may be offline. Try: python camera_feeds.py --probe")
+        print("       This camera may be offline.")
         return
 
     print(f"[SuspiciousWorker] Connected over {reader.transport}: {reader.width}x{reader.height} @ {reader.fps:.1f} fps")
@@ -191,7 +180,14 @@ def main():
     window_track_ids = set()
     window_peak = 0
     window_start_seen_at = None
-    next_flush_at = time.time() + args.window_seconds
+    # Windows are cut on stream time: a window closes once the frames in it
+    # span --window-seconds of PTS, or when the stream epoch changes (PTS is
+    # not comparable across epochs). Never on the wall clock or on when frames
+    # arrive, so a stall or a slow detector does not change what a window holds.
+    window_start_pts_ms = None
+    window_time_source = None
+    window_epoch = None
+    last_seen_at = None  # of the newest frame processed, to close a window with
     windows_posted = 0
 
     # Alerting state: how many consecutive frames each track has looked
@@ -215,6 +211,7 @@ def main():
             "window_end": end_seen_at.isoformat(),
             "unique_tracks": len(window_track_ids),
             "peak_concurrent": window_peak,
+            "time_source": window_time_source,
         }
         response = post_count(args.report_to, payload)
         if response is not None:
@@ -241,9 +238,6 @@ def main():
                 elif time.time() - stall_since > reader.stall_timeout:
                     print("[SuspiciousWorker] Stream stalled; giving up.")
                     break
-                if time.time() >= next_flush_at:
-                    flush(reader.last_seen_at)
-                    next_flush_at = time.time() + args.window_seconds
                 continue
 
             if stall_since is not None:
@@ -253,6 +247,19 @@ def main():
                 stall_since = None
 
             timing.tick()
+            pts_ms, seen_at = reader.last_pts_ms, reader.last_seen_at
+
+            if reader.last_epoch_id != window_epoch:
+                if window_epoch is not None:
+                    # A reconnect, or the feed's loop restarting: close the
+                    # window on the last frame before the cut, and track
+                    # nothing across it.
+                    flush(last_seen_at)
+                    tc.reset_trackers(model)
+                    danger_streak.clear()
+                    alerted_tracks.clear()
+                    print(f"[SuspiciousWorker] Stream epoch {reader.last_epoch_id}: tracker and alert state reset")
+                window_epoch = reader.last_epoch_id
 
             with timing:
                 results = model.track(
@@ -262,10 +269,12 @@ def main():
             result = results[0]
             boxes, track_ids, class_ids, confs = tc.unpack_tracks(result)
 
-            if window_start_seen_at is None and reader.last_seen_at is not None:
-                window_start_seen_at = reader.last_seen_at
+            if window_start_seen_at is None and seen_at is not None:
+                window_start_seen_at, window_start_pts_ms = seen_at, pts_ms
+                window_time_source = reader.last_time_source
             window_track_ids.update(track_ids)
             window_peak = max(window_peak, len(track_ids))
+            last_seen_at = seen_at
 
             # Update per-track dangerous streaks and raise alerts. A track
             # classified dangerous this frame extends its streak; anything
@@ -278,18 +287,19 @@ def main():
                 if cls_id == DANGEROUS_CLASS_ID:
                     dangerous_now += 1
                     danger_streak[track_id] = danger_streak.get(track_id, 0) + 1
+                    # The backend refuses an alert without an event time, so
+                    # a frame that has none waits for the next one that does.
                     if (danger_streak[track_id] >= DANGER_CONFIRM_FRAMES
-                            and track_id not in alerted_tracks):
-                        seen_at = reader.last_seen_at
+                            and track_id not in alerted_tracks and seen_at is not None):
                         payload = {
                             "camera_id": args.camera_id,
                             "track_id": int(track_id),
                             "confidence": float(conf) if conf is not None else None,
                             "label": "Potentially dangerous person",
                             "severity": "high",
+                            "event_time": seen_at.isoformat(),
+                            "time_source": reader.last_time_source,
                         }
-                        if seen_at is not None:
-                            payload["event_time"] = seen_at.isoformat()
                         response = post_suspicious_alert(args.report_to, payload)
                         # Mark reported regardless of the POST outcome: the
                         # backend dedups too, and retrying every frame on a
@@ -307,9 +317,9 @@ def main():
             for gone in [t for t in danger_streak if t not in seen_this_frame]:
                 danger_streak.pop(gone, None)
 
-            if time.time() >= next_flush_at:
-                flush(reader.last_seen_at)
-                next_flush_at = time.time() + args.window_seconds
+            if (window_start_seen_at is not None
+                    and pts_ms - window_start_pts_ms >= args.window_seconds * 1000):
+                flush(seen_at)
 
             telemetry.update(
                 frame, boxes, track_ids, class_ids, confs,
@@ -327,7 +337,8 @@ def main():
                     # many alerts this worker has raised.
                     "dangerous_now": dangerous_now,
                     "alerts_raised": alerts_raised,
-                    "time_anchored": reader.last_seen_at is not None,
+                    "time_anchored": seen_at is not None,
+                    "time_source": reader.last_time_source,
                 },
             )
 
@@ -338,7 +349,7 @@ def main():
     except KeyboardInterrupt:
         print("\n[SuspiciousWorker] Interrupted.")
     finally:
-        flush(reader.last_seen_at)
+        flush(last_seen_at)
         reader.stop()
         telemetry.cleanup()
 

@@ -13,6 +13,16 @@ function fmtTime(iso) {
   return new Date(iso).toLocaleString();
 }
 
+// For the columns headed UTC: `2026-10-06 17:38:45 UTC`, the shape the
+// backend's HTML reports print. It never reads the browser's zone and sorts
+// as text. The suffix stays under a "… UTC" header, because these cells sit
+// beside local times.
+function fmtUtc(iso) {
+  const d = new Date(iso ?? NaN);
+  if (Number.isNaN(d.getTime())) return "—";
+  return d.toISOString().slice(0, 19).replace("T", " ") + " UTC";
+}
+
 export default function HealthHistoryView() {
   usePageTitle("Registry · Health history");
   const { cameras, refresh: refreshCameras } = useCameras();
@@ -169,7 +179,7 @@ export default function HealthHistoryView() {
           <tbody>
             {history.map((row) => (
               <tr key={row.id}>
-                <td>{fmtTime(row.observed_at)}</td>
+                <td>{fmtUtc(row.observed_at)}</td>
                 <td>{row.status}</td>
                 <td>{row.transport_ok}</td>
                 <td><LiveBadge value={row.is_live} /></td>
@@ -200,7 +210,7 @@ export default function HealthHistoryView() {
                   const terminal = ["resolved", "cancelled"].includes(order.status);
                   return (
                     <tr key={order.id}>
-                      <td>{fmtTime(order.opened_at)}</td>
+                      <td>{fmtUtc(order.opened_at)}</td>
                       <td>{order.summary}</td>
                       <td>
                         {canManage && !terminal ? (

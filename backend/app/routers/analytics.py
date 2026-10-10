@@ -1,7 +1,8 @@
 """Start/stop/status control for the analytics workers (ANPR "vehicle" mode,
-"vehicle_finetuned" for the fine-tuned veh5 checkpoint under evaluation, and
+"vehicle_finetuned" for the fine-tuned veh5 checkpoint, and
 "person"/"suspicious" for their own bonus analytics), plus the auto-start
-supervisor.
+supervisor. "vehicle" loads the fine-tuned checkpoint too when its file is on
+this machine and stock yolo11x.pt when it is not (see _vehicle_model).
 
 Workers live in multi-object-tracking/ (torch/ultralytics/fast-alpr -- heavy
 ML deps this backend deliberately does not carry) and are launched as
@@ -62,6 +63,8 @@ from app.config import get_settings
 from app.db import async_session, get_session
 from app.models.analytics_count import AnalyticsCount
 from app.models.camera import Camera
+from app.pipeline import webrtc_relay
+from app.pipeline.catalogue import sandbox_rtsp_url
 from app.schemas import AnalyticsCountCreate, AnalyticsCountOut
 
 logger = logging.getLogger("sentinel.analytics")
@@ -146,13 +149,24 @@ def _finetuned_vehicle_model() -> str:
     return tuned[-1].name if tuned else _FINETUNED_VEHICLE_MODEL
 
 
+# Stock COCO yolo11x, which Ultralytics downloads on first use. Offline
+# Investigate ingest stays on it (see investigate.py's _INGEST_MODEL).
+_STOCK_VEHICLE_MODEL = "yolo11x.pt"
+
+
+def _vehicle_model() -> str:
+    """What live "vehicle" (ANPR) loads: the fine-tuned weights when the file
+    is on this machine, stock yolo11x when it is not (CI, a fresh clone)."""
+    tuned = _finetuned_vehicle_model()
+    return tuned if (_WORKER_DIR / tuned).exists() else _STOCK_VEHICLE_MODEL
+
+
 _DEFAULT_MODEL = {
-    # Always stock COCO yolo11x, which Ultralytics downloads on first use. The
-    # fine-tuned weights are a separate, operator-chosen mode rather than a
-    # silent upgrade of this one: a camera runs one or the other (see
-    # analytics_enabled / analytics_finetuned_enabled), which is what makes a
-    # side-by-side evaluation of the two meaningful.
-    "vehicle": "yolo11x.pt",
+    # The console's ANPR switch turns this mode on, so it gets the fine-tuned
+    # weights whenever they are present. "vehicle_finetuned" then loads the
+    # same file; without the file it still fails with missing weights, while
+    # this mode falls back to stock.
+    "vehicle": _vehicle_model(),
     "vehicle_finetuned": _finetuned_vehicle_model(),
     "person": "yolo11n.pt",
     # The purpose-trained two-class detector (normal vs potentially dangerous
@@ -268,9 +282,22 @@ class _WorkerHandle:
     started_at: datetime
     model: str
     log_path: Path
+    # True when the worker reads the camera's local relay path, the one
+    # gateway stream its viewers also use. False: a connection of its own.
+    relayed: bool = False
+    transport: str = "rtsp"  # the camera's source: "rtsp" or "hls"
 
 
 _workers: dict[tuple[str, str], _WorkerHandle] = {}
+# One worker start at a time. A start waits on its relay, and two starts for
+# the same camera and mode must not both pass the already-running check.
+_start_lock = asyncio.Lock()
+# The camera whose worker is being started on its relay, so the relay is
+# already kept while its path comes up and before the worker exists.
+_starting_on_relay: str | None = None
+# camera_id -> (when its relay was last restarted for a worker, restarts in a
+# row). See _keep_worker_relays.
+_relay_restarts: dict[str, tuple[float, int]] = {}
 
 
 def _analytics_source(camera: Camera) -> tuple[str, str]:
@@ -285,22 +312,41 @@ def _analytics_source(camera: Camera) -> tuple[str, str]:
         scheme = urlparse(camera.rtsp_url).scheme.lower()
         if scheme not in {"rtsp", "rtsps"}:
             raise RuntimeError("Camera RTSP endpoint has an unsupported URL scheme")
-        return camera.rtsp_url, "rtsp"
+        return sandbox_rtsp_url(camera.rtsp_url), "rtsp"
     if camera.hls_url:
         return camera.hls_url, "hls"
     raise RuntimeError("Camera has no HLS or RTSP stream configured for analytics")
 
 
-def _analytics_worker_source_args(camera: Camera) -> tuple[list[str], str]:
+def _hls_needs_sandbox_session(hls_url: str) -> bool:
+    """True for a sandbox HLS URL a worker cannot use: the sandbox's browser
+    host serves playlists only to the signed-in session, and that session
+    lives in this backend, not in the worker."""
+    settings = get_settings()
+    if not settings.sandbox_access_password:
+        return False
+    return urlparse(hls_url).hostname == urlparse(settings.sandbox_browser_base_url).hostname
+
+
+def _analytics_worker_source_args(camera: Camera, relayed: bool = False) -> tuple[list[str], str]:
     """Build redaction-sensitive worker arguments for source selection.
+
+    `relayed`: the camera's relay is up, so the worker reads its local
+    MediaMTX path instead of the source. That URL is loopback and carries no
+    credentials; the sign-in pair then goes to the relay's ffmpeg only.
 
     When both endpoints exist the worker decodes RTSP/TCP, falls back to HLS
     after a bounded failed open, and continues using the HLS playlist's
     program-date-time as the best available absolute timestamp anchor.
+
+    Not for a sandbox camera whose HLS host needs the session: the worker
+    could neither play that fallback nor read a date tag from it, and would
+    only poll the gated host. It anchors each stream epoch to its own clock
+    instead (docs/decisions/0005-epoch-wall-clock-time-anchor.md).
     """
     source_url, source_transport = _analytics_source(camera)
-    args = ["--url", source_url]
-    if source_transport == "rtsp" and camera.hls_url:
+    args = ["--url", webrtc_relay.local_rtsp_url(camera.camera_id) if relayed else source_url]
+    if source_transport == "rtsp" and camera.hls_url and not _hls_needs_sandbox_session(camera.hls_url):
         args += ["--fallback-url", camera.hls_url, "--timestamp-url", camera.hls_url]
     return args, source_transport
 
@@ -317,6 +363,29 @@ def _rtsp_capture_options(existing: str | None) -> str:
     if "rtsp_transport;tcp" not in options:
         options = f"{options}|rtsp_transport;tcp"
     return options
+
+
+def _sync_worker_streams() -> None:
+    """Tell the relay which cameras have a worker on their relay path (those
+    relays are kept) and how many workers hold an RTSP connection of their own
+    (each takes a relay slot)."""
+    relayed = {h.camera_id for h in _workers.values() if h.relayed}
+    if _starting_on_relay is not None:
+        relayed.add(_starting_on_relay)
+    direct = sum(1 for h in _workers.values() if not h.relayed and h.transport == "rtsp")
+    webrtc_relay.set_worker_streams(relayed, direct)
+
+
+async def _start_worker_relay(camera: Camera) -> None:
+    """Start this camera's relay for a worker, or find it running, and wait
+    for its path. A worker takes a slot before a viewer does (`priority`).
+    Raises RuntimeError when the worker has to read the source directly:
+    MediaMTX is not running, every slot feeds another worker, or the relay
+    did not come up."""
+    source_url, _ = _analytics_source(camera)
+    async with webrtc_relay.relay_starts:
+        await webrtc_relay.ensure_relay_running(camera.camera_id, source_url, "rtsp", priority=True)
+        await webrtc_relay.wait_path_ready(camera.camera_id, get_settings().webrtc_relay_start_timeout_seconds)
 
 
 def _reap_finished() -> None:
@@ -338,6 +407,7 @@ def _reap_finished() -> None:
             "log_path": str(handle.log_path),
             "model": handle.model,
         }
+    _sync_worker_streams()
 
 
 def _handle_status(handle: _WorkerHandle) -> dict:
@@ -353,6 +423,7 @@ def _handle_status(handle: _WorkerHandle) -> dict:
         "queue_position": None,
         "exit_code": exit_code,
         "log_path": str(handle.log_path),
+        "feed": "relay" if handle.relayed else "direct",
     }
 
 
@@ -436,12 +507,26 @@ async def clear_persisted_intent() -> None:
 
 async def _start_worker(camera_id: str, mode: str, model: str, session: AsyncSession) -> dict:
     """Shared by the HTTP endpoint and the auto-start supervisor tick."""
+    global _starting_on_relay
+    async with _start_lock:
+        try:
+            return await _start_worker_locked(camera_id, mode, model, session)
+        finally:
+            _starting_on_relay = None
+            _sync_worker_streams()
+
+
+async def _start_worker_locked(camera_id: str, mode: str, model: str, session: AsyncSession) -> dict:
+    global _starting_on_relay
     if mode not in _MODES:
         raise ValueError(f"mode must be one of {_MODES}")
 
     camera = await session.get(Camera, camera_id)
     if camera is None:
         raise LookupError(f"Camera {camera_id!r} not found")
+    # The relay start below can wait for seconds. The pooled DB connection
+    # goes back first, as in webrtc.py; the loaded row stays readable.
+    await session.close()
 
     worker_script = _WORKER_SCRIPTS[mode]
     if not _WORKER_PYTHON.exists() or not worker_script.exists():
@@ -470,6 +555,20 @@ async def _start_worker(camera_id: str, mode: str, model: str, session: AsyncSes
             "stop one before starting another"
         )
 
+    # One gateway stream per camera: with MediaMTX running the worker reads
+    # the camera's relay path, the same one a viewer's WHEP session attaches
+    # to. Relay first, path ready, then the worker.
+    relayed = False
+    if camera.rtsp_url:
+        _starting_on_relay = camera_id
+        _sync_worker_streams()
+        try:
+            await _start_worker_relay(camera)
+            relayed = True
+        except (RuntimeError, OSError) as exc:
+            _starting_on_relay = None
+            logger.info("%s worker for camera %s reads its source directly: %s", mode, camera_id, exc)
+
     _LOG_DIR.mkdir(exist_ok=True)
     log_path = _LOG_DIR / f"camera-{camera_id}-{mode}.log"
     log_file = open(log_path, "ab")
@@ -489,7 +588,7 @@ async def _start_worker(camera_id: str, mode: str, model: str, session: AsyncSes
     # manually onboarded and named-source cameras are only known to this
     # registry. Passing the selected source directly also lets an RTSP-only
     # custom stream run analytics instead of failing back to that catalogue.
-    source_args, source_transport = _analytics_worker_source_args(camera)
+    source_args, source_transport = _analytics_worker_source_args(camera, relayed)
     worker_args += source_args
     if mode in ("vehicle", "vehicle_finetuned"):
         # Absolute, not relative: the worker's cwd is _WORKER_DIR
@@ -545,7 +644,7 @@ async def _start_worker(camera_id: str, mode: str, model: str, session: AsyncSes
 
     _workers[key] = _WorkerHandle(
         camera_id=camera_id, mode=mode, proc=proc, started_at=datetime.now(timezone.utc),
-        model=model, log_path=log_path,
+        model=model, log_path=log_path, relayed=relayed, transport=source_transport,
     )
     _save_manifest()
     return _handle_status(_workers[key])
@@ -602,6 +701,9 @@ def _stop_worker(key: tuple[str, str]) -> dict | None:
     # operator themselves turned off.
     _last_exit.pop(key, None)
     _save_manifest()
+    # Lets the relay go: with no worker on it and nobody watching, the relay
+    # supervisor stops it on its next pass.
+    _sync_worker_streams()
     return status
 
 
@@ -848,8 +950,9 @@ async def analytics_snapshot(
     uncorroborated ones suffixed "?").
 
     This is a detector view, not evidence and not a synced overlay on the
-    live player -- the worker and the browser hold independent connections
-    to the same stream, so their frames are seconds apart by construction.
+    live player -- the worker and the browser read the stream independently,
+    even when both read the camera's relay path, and the worker drops frames
+    to keep up, so their frames are seconds apart by construction.
     Labelled as such in the UI.
     """
     if mode not in _MODES:
@@ -1025,7 +1128,11 @@ async def _reconcile_mode(mode: str, enabled_column, budget: int, session: Async
             logger.info("Stopped %s analytics for camera %s (no longer scheduled)", mode, camera_id)
 
     # 2. Start what's wanted and isn't running, unless it's still inside its
-    #    restart backoff from a recent failed launch.
+    #    restart backoff from a recent failed launch. One at a time, each
+    #    after its relay path is ready, so a tick never opens the gateway for
+    #    every camera at once. The queue is published first: these starts
+    #    take seconds, and the console should say "queued" meanwhile.
+    _desired_list(mode)[:] = [c.camera_id for c in enabled]
     for camera in enabled:
         if camera.camera_id not in should_run:
             continue
@@ -1041,6 +1148,42 @@ async def _reconcile_mode(mode: str, enabled_column, budget: int, session: Async
             logger.warning("Auto-start failed for camera %s (%s): %s", camera.camera_id, mode, exc)
 
     return [c.camera_id for c in enabled]
+
+
+async def _keep_worker_relays(session: AsyncSession) -> None:
+    """Start again a relay that went away under a worker (its ffmpeg died, the
+    source dropped it, the source's timestamps went backwards, MediaMTX was
+    restarted). The worker's reader is already retrying the path with its own
+    2 to 30 second backoff and finds it once it is back.
+
+    The first restart is immediate. A relay that keeps going away inside a
+    minute is restarted 20, 40, 80 ... 300 seconds after the last attempt, so
+    a gateway that refuses us is not opened every tick. A worker whose path
+    stays away gives up after its own stall limit; the supervisor's next start
+    for it falls back to the source if the relay still cannot start.
+    """
+    cameras = {h.camera_id for h in _workers.values() if h.relayed}
+    for gone in set(_relay_restarts) - cameras:
+        del _relay_restarts[gone]
+    for camera_id in cameras:
+        now = time.time()
+        restarted_at, restarts = _relay_restarts.get(camera_id, (now, 0))
+        if webrtc_relay.relay_alive(camera_id):
+            if restarts and now - restarted_at >= _HEALTHY_RUN_SECONDS:
+                del _relay_restarts[camera_id]
+            continue
+        if restarts and now - restarted_at < min(_RESTART_BACKOFF_BASE * 2 ** restarts, _RESTART_BACKOFF_MAX):
+            continue
+        camera = await session.get(Camera, camera_id)
+        if camera is None:
+            continue
+        _relay_restarts[camera_id] = (now, restarts + 1)
+        try:
+            await _start_worker_relay(camera)
+            logger.info("Restarted the relay that camera %s's worker reads", camera_id)
+        except (RuntimeError, OSError) as exc:
+            logger.warning("Relay for camera %s's worker did not restart (attempt %d): %s",
+                           camera_id, restarts + 1, exc)
 
 
 async def supervisor_tick() -> None:
@@ -1066,9 +1209,19 @@ async def supervisor_tick() -> None:
         _desired_vehicle_finetuned = await _reconcile_mode(
             "vehicle_finetuned", Camera.analytics_finetuned_enabled,
             settings.max_concurrent_vehicle_finetuned_workers, session)
+        # Every mode's workers, person and suspicious included.
+        _sync_worker_streams()
+        await _keep_worker_relays(session)
 
 
 async def supervisor_loop() -> None:
+    if _DEFAULT_MODEL["vehicle"] == _STOCK_VEHICLE_MODEL:
+        logger.warning(
+            "No fine-tuned vehicle weights (yolo11x-veh5-*_best.pt) in %s: ANPR (vehicle mode) runs stock %s",
+            _WORKER_DIR.name, _STOCK_VEHICLE_MODEL,
+        )
+    else:
+        logger.info("ANPR (vehicle mode) runs the fine-tuned weights %s", _DEFAULT_MODEL["vehicle"])
     while True:
         try:
             await supervisor_tick()

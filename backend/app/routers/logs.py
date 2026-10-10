@@ -1,10 +1,16 @@
 """Server-Sent Events endpoints backing the operator console's Logs panel.
 
-Two live streams, both for any authenticated user (the panel is a shared
-debugging aid, not privileged data beyond what the console already shows):
+Two live streams, both super-admin only. The lines are not scoped to a
+department: they carry camera ids and worker output from all of them, and
+can carry plate reads, so a department account must not see them.
 
   GET /api/logs/backend  -- this process's own log output
   GET /api/logs/workers  -- the ANPR/person inference subprocess logs
+
+Anyone else gets 403 from require_super_admin, raised after get_current_auth
+has identified the caller, so the audit middleware records the refusal as
+`api.access_denied` like every other authorisation denial. URLs are redacted
+from every line before it gets here (see log_stream.redact_urls).
 
 Each streams `text/event-stream`. A client (EventSource) receives a backlog
 of recent lines on connect, then new lines as they happen. The generators
@@ -21,7 +27,7 @@ from fastapi import APIRouter, Depends
 from fastapi.responses import StreamingResponse
 
 from app import log_stream
-from app.auth_service import AuthContext, get_current_auth
+from app.auth_service import AuthContext, get_current_auth, require_super_admin
 
 router = APIRouter()
 
@@ -38,7 +44,10 @@ def _sse(payload: dict) -> str:
 
 
 @router.get("/logs/backend")
-async def stream_backend_logs(_auth: AuthContext = Depends(get_current_auth)):
+async def stream_backend_logs(auth: AuthContext = Depends(get_current_auth)):
+    """Live tail of the backend's own log. Super admin only; 403 otherwise."""
+    require_super_admin(auth)
+
     async def gen():
         last_seq = 0
         # Backlog first, so the panel opens populated.
@@ -70,7 +79,10 @@ async def stream_backend_logs(_auth: AuthContext = Depends(get_current_auth)):
 
 
 @router.get("/logs/workers")
-async def stream_worker_logs(_auth: AuthContext = Depends(get_current_auth)):
+async def stream_worker_logs(auth: AuthContext = Depends(get_current_auth)):
+    """Live tail of the inference worker logs. Super admin only; 403 otherwise."""
+    require_super_admin(auth)
+
     async def gen():
         offsets = log_stream.worker_initial_offsets()
         # Emit the initial backfill immediately.

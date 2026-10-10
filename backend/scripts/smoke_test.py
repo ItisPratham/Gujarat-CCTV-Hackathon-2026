@@ -30,26 +30,23 @@ SUPER_ADMIN_* and WORKER_API_TOKEN values match the backend process.
 import argparse
 import csv
 import io
-import re
 import subprocess
 import sys
+import threading
 import time
 from datetime import datetime, timedelta, timezone
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
 import httpx
 import psycopg2
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from _harness import RESULTS, check, pg_dsn, print_summary  # noqa: E402
 from app.config import get_settings  # noqa: E402
 
 MARKER = "SMOKETEST"
-
-
-def _pg_dsn(sqlalchemy_url: str) -> str:
-    """postgresql+psycopg2://... -> postgresql://... (psycopg2.connect wants
-    a plain DSN, not a SQLAlchemy dialect URL)."""
-    return re.sub(r"^postgresql\+\w+://", "postgresql://", sqlalchemy_url)
 
 
 class Ctx:
@@ -72,7 +69,7 @@ class Ctx:
         if audit_page.status_code != 200:
             raise RuntimeError(f"audit baseline failed with HTTP {audit_page.status_code}: {audit_page.text[:200]}")
         self.audit_total_at_start = audit_page.json()["total"]
-        self.db = psycopg2.connect(_pg_dsn(settings.sync_database_url))
+        self.db = psycopg2.connect(pg_dsn(settings.sync_database_url))
         self.db.autocommit = True
 
     def close(self):
@@ -97,29 +94,6 @@ class Ctx:
                 f"current run produced {new_event_count} audit events, but the page contains {len(page['events'])}"
             )
         return page["events"][:new_event_count]
-
-
-RESULTS = []
-
-
-def check(name):
-    """Decorator: run a test, catch anything, record (name, ok, detail)."""
-    def wrap(fn):
-        def runner(ctx):
-            try:
-                ok, detail = fn(ctx)
-            except Exception as exc:  # noqa: BLE001 - a test crashing is a failure, not a crash
-                ok, detail = False, f"raised {type(exc).__name__}: {exc}"
-            RESULTS.append((name, ok, detail))
-            # ok is None for a check that could not run for a reason that
-            # isn't a defect (an upstream outage) -- reported, but not a
-            # failure, so a red run always means something we can fix.
-            status = "SKIP" if ok is None else ("PASS" if ok else "FAIL")
-            print(f"  [{status}] {name} - {detail}")
-            return ok
-        runner.__name__ = fn.__name__
-        return runner
-    return wrap
 
 
 # --------------------------------------------------------------------------
@@ -178,20 +152,26 @@ def test_manual_camera_lifecycle(ctx):
 
         r2 = ctx.client.post("/api/cameras", json={
             "name": f"{MARKER} camera 2", "location_text": f"{MARKER} location 2",
-            "latitude": 23.03, "longitude": 72.58,
+            "latitude": 23.03, "longitude": 72.58, "installed_on": "2015-06-01",
         })
         if r2.status_code != 201:
             return False, f"create with lat/lng -> HTTP {r2.status_code}"
         cam2 = r2.json()
         created_ids.append(cam2["camera_id"])
+        if cam2["installed_on"] != "2015-06-01":
+            return False, f"installed_on not stored at create: {cam2['installed_on']!r}"
+        for bad in ({"latitude": 91}, {"longitude": -181}, {"retention_days": -1}, {"installed_on": "2999-01-01"}):
+            r_out = ctx.client.put(f"/api/cameras/{cam2['camera_id']}", json=bad)
+            if r_out.status_code != 422:
+                return False, f"out-of-range {bad} should 422, got {r_out.status_code}"
         if cam2["geocode_confidence"] != "exact":
             return False, f"lat/lng at create should imply geocode_confidence=exact, got {cam2['geocode_confidence']!r}"
 
         r3 = ctx.client.put(f"/api/cameras/{cam['camera_id']}", json={
             "department": "Police", "ownership": "government", "camera_type": "fixed",
-            "metadata_confidence": "confirmed",
+            "metadata_confidence": "confirmed", "installed_on": "2020-02-29",
         })
-        if r3.status_code != 200 or r3.json()["department"] != "Police":
+        if r3.status_code != 200 or r3.json()["department"] != "Police" or r3.json()["installed_on"] != "2020-02-29":
             return False, f"PUT operator fields -> HTTP {r3.status_code}"
 
         r_bad = ctx.client.put(f"/api/cameras/{cam['camera_id']}", json={"department": "NotReal"})
@@ -262,6 +242,8 @@ def test_manual_camera_lifecycle(ctx):
         export_rows = list(csv.DictReader(io.StringIO(exported.text)))
         if len(export_rows) != 1 or export_rows[0]["camera_id"] != cam["camera_id"]:
             return False, f"camera CSV export contained wrong rows: {export_rows}"
+        if export_rows[0].get("installed_on") != "2020-02-29":
+            return False, f"camera CSV export installed_on wrong: {export_rows[0].get('installed_on')!r}"
         if {"rtsp_url", "hls_url", "webrtc_url"} & set(export_rows[0]):
             return False, "camera CSV export exposes source endpoint fields"
 
@@ -274,6 +256,8 @@ def test_manual_camera_lifecycle(ctx):
         json_rows = json_export.json()
         if len(json_rows) != 1 or json_rows[0]["camera_id"] != cam["camera_id"]:
             return False, f"camera JSON export contained wrong rows: {json_rows}"
+        if json_rows[0].get("installed_on") != "2020-02-29":
+            return False, f"camera JSON export installed_on wrong: {json_rows[0].get('installed_on')!r}"
         if {"rtsp_url", "hls_url", "webrtc_url"} & set(json_rows[0]):
             return False, "camera JSON export exposes source endpoint fields"
 
@@ -323,16 +307,17 @@ def test_bulk_import(ctx):
         writer = csv.writer(buf)
         writer.writerow([
             "camera_id", "name", "location_text", "department", "ownership",
-            "metadata_confidence", "latitude", "longitude",
+            "metadata_confidence", "latitude", "longitude", "installed_on",
         ])
-        writer.writerow([cam_id, "", "", "GSRTC", "government", "confirmed", "", ""])
+        writer.writerow([cam_id, "", "", "GSRTC", "government", "confirmed", "", "", ""])
         writer.writerow([
             "", f"{MARKER} bulk created", f"{MARKER} bulk created location",
-            "Police", "government", "confirmed", "23.03", "72.58",
+            "Police", "government", "confirmed", "23.03", "72.58", "2018-01-15",
         ])
-        writer.writerow(["", "", f"{MARKER} missing name", "Police", "government", "confirmed", "", ""])
-        writer.writerow(["does-not-exist", "", "", "Police", "government", "confirmed", "", ""])
-        writer.writerow([cam_id, "", "", "NotReal", "government", "confirmed", "", ""])
+        writer.writerow(["", "", f"{MARKER} missing name", "Police", "government", "confirmed", "", "", ""])
+        writer.writerow(["does-not-exist", "", "", "Police", "government", "confirmed", "", "", ""])
+        writer.writerow([cam_id, "", "", "NotReal", "government", "confirmed", "", "", ""])
+        writer.writerow([cam_id, "", "", "Police", "government", "confirmed", "123.4", "72.58", ""])
         files = {"file": ("bulk.csv", buf.getvalue(), "text/csv")}
         r = ctx.client.post("/api/cameras/bulk", files=files)
         if r.status_code != 200:
@@ -340,17 +325,20 @@ def test_bulk_import(ctx):
         result = r.json()
         # Existing ids update in place. A blank id creates a server-assigned
         # manual-N camera; blank required creation fields, an unknown supplied
-        # id, and an invalid department each fail independently.
+        # id, an invalid department, and an out-of-range latitude each fail
+        # independently.
         created_rows = [row for row in result["results"] if row["status"] == "created"]
         if len(created_rows) != 1:
             return False, f"expected one created row, got {created_rows}"
         created_id = created_rows[0]["camera_id"]
         ok = (
-            result["total_rows"] == 5
+            result["total_rows"] == 6
             and result["created"] == 1
             and result["updated"] == 1
-            and result["failed"] == 3
+            and result["failed"] == 4
             and created_id.startswith("manual-")
+            # `row` is the CSV line: the header is line 1.
+            and [row["row"] for row in result["results"]] == [2, 3, 4, 5, 6, 7]
         )
         created = ctx.client.get(f"/api/cameras/{created_id}")
         if created.status_code != 200:
@@ -360,13 +348,17 @@ def test_bulk_import(ctx):
             created_camera["name"] != f"{MARKER} bulk created"
             or created_camera["department"] != "Police"
             or created_camera["geocode_confidence"] != "exact"
+            or created_camera["installed_on"] != "2018-01-15"
         ):
             return False, f"created bulk camera fields wrong: {created_camera}"
         audit = ctx.current_run_audit_events()
         if not any(
             event["action"] == "camera.bulk_updated"
             and event["result"] == "partial"
-            and event["details"] == {"total_rows": 5, "created": 1, "updated": 1, "failed": 3}
+            and event["details"] == {
+                "total_rows": 6, "created": 1, "updated": 1, "failed": 4,
+                "created_ids": [created_id], "updated_ids": [cam_id],
+            }
             for event in audit
         ):
             return False, "partial bulk-update audit event missing"
@@ -384,11 +376,20 @@ def test_bulk_import(ctx):
 def test_sync(ctx):
     before = ctx.client.get("/api/cameras").json()
     r = ctx.client.post("/api/sync")
+    expected_result = {200: "success", 502: "failure"}.get(r.status_code)
+    if expected_result and not any(
+        event["action"] == "catalogue.synced"
+        and event["target_type"] == "camera_registry"
+        and event["result"] == expected_result
+        and (event["details"] == r.json() if r.status_code == 200 else set(event["details"]) == {"error"})
+        for event in ctx.current_run_audit_events()
+    ):
+        return False, f"HTTP {r.status_code} but no catalogue.synced audit event with result={expected_result}"
     if r.status_code == 502:
         # The sandbox catalogue is down. That is a real condition to report,
         # but it is not a defect in this codebase -- failing the run for it
         # would train us to ignore a red smoke test during every outage.
-        return None, "SKIPPED: sandbox catalogue API unavailable (upstream 502)"
+        return None, "SKIPPED: sandbox catalogue API unavailable (upstream 502); failure audit event present"
     if r.status_code != 200:
         return False, f"HTTP {r.status_code}"
     result = r.json()
@@ -397,15 +398,59 @@ def test_sync(ctx):
         f"fetched={result['fetched']} inserted={result['inserted']} updated={result['updated']}"
 
 
+@check("catalogue source answering non-JSON or a wrong shape -> 502, not 500")
+def test_source_sync_bad_response(ctx):
+    # A local stand-in for a broken upstream: first an HTML page (what an
+    # error page or a login redirect looks like), then JSON whose rows lack
+    # the fields the adapter needs.
+    bodies = [("text/html", b"<html>sign in</html>"), ("application/json", b'[{"name": "no id"}]')]
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            content_type, body = bodies[0]
+            self.send_response(200)
+            self.send_header("Content-Type", content_type)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):
+            pass
+
+    name = f"{MARKER} broken source"
+    server = HTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        r = ctx.client.post("/api/catalogue-sources", json={
+            "name": name, "adapter": "sentinel_default", "allow_private_host": True,
+            "base_url": f"http://127.0.0.1:{server.server_port}/api/ingest",
+        })
+        if r.status_code != 201:
+            return False, f"register source HTTP {r.status_code}: {r.text[:200]}"
+        statuses = []
+        while bodies:
+            statuses.append(ctx.client.post(f"/api/catalogue-sources/{r.json()['id']}/sync").status_code)
+            bodies.pop(0)
+        return statuses == [502, 502], f"HTML body, then wrongly shaped JSON -> HTTP {statuses}"
+    finally:
+        server.shutdown()
+        ctx.sql("DELETE FROM catalogue_sources WHERE name = %s", (name,))
+
+
 @check("gap analysis (JSON + HTML + PDF)")
 def test_gap_analysis(ctx):
     r = ctx.client.get("/api/gap-analysis")
     if r.status_code != 200:
         return False, f"JSON HTTP {r.status_code}"
     body = r.json()
-    for key in ("capability_gaps", "coverage", "health_gaps"):
+    for key in ("capability_gaps", "coverage", "health_gaps", "scope", "ageing"):
         if key not in body:
             return False, f"missing {key!r} in JSON response"
+    # The suite signs in as the super admin: the report must say it is unscoped.
+    if body["scope"]["all_departments"] is not True or body["scope"]["departments"] is not None:
+        return False, f"super-admin scope wrong: {body['scope']}"
+    if set(body["ageing"]) != {"threshold_years", "ageing_cameras", "age_unknown_cameras"}:
+        return False, f"ageing section keys wrong: {sorted(body['ageing'])}"
 
     r_html = ctx.client.get("/api/gap-analysis/export", params={"format": "html"})
     if r_html.status_code != 200 or "text/html" not in r_html.headers.get("content-type", ""):
@@ -689,7 +734,8 @@ def main():
 
         print("Model 1 -- registry, onboarding, gap analysis")
         for fn in (test_health, test_camera_list, test_camera_detail,
-                   test_manual_camera_lifecycle, test_bulk_import, test_sync, test_gap_analysis):
+                   test_manual_camera_lifecycle, test_bulk_import, test_sync,
+                   test_source_sync_bad_response, test_gap_analysis):
             fn(ctx)
 
         print("\nModel 2 -- watchlist, sightings, matching, alerts")
@@ -704,18 +750,7 @@ def main():
         else:
             print("\n(skipping live camera pipeline test; pass --live to include it)")
 
-        print(f"\n{'=' * 60}")
-        passed = sum(1 for _, ok, _ in RESULTS if ok)
-        skipped = [n for n, ok, _ in RESULTS if ok is None]
-        failed = [n for n, ok, _ in RESULTS if ok is not None and not ok]
-        print(f"{passed}/{len(RESULTS) - len(skipped)} passed"
-              + (f" ({len(skipped)} skipped)" if skipped else ""))
-        if skipped:
-            print("SKIPPED: " + ", ".join(skipped))
-        if failed:
-            print("FAILED: " + ", ".join(failed))
-        print(f"{'=' * 60}")
-        sys.exit(0 if not failed else 1)
+        sys.exit(print_summary(RESULTS))
     finally:
         ctx.close()
 

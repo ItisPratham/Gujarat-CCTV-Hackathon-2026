@@ -1,17 +1,24 @@
-"""Model 1 gap-analysis report: capability, coverage, and health/ageing gaps.
+"""Model 1 gap-analysis report: capability, coverage, ageing, and health gaps.
 
 Runs on latitude/longitude/anpr_viable/width/height/fps/codec/is_live/
-last_successful_connect/department only -- deliberately does not depend on
-connectivity, storage_location, or retention_days, which can stay sparse.
+last_successful_connect/department/installed_on only -- deliberately does
+not depend on connectivity, storage_location, or retention_days, which can
+stay sparse.
+
+Ageing is age: installed_on against AGEING_THRESHOLD_YEARS. A camera with
+no install date is "age unknown", never guessed from its health. The health
+signals (offline, stale, low resolution/bitrate) stay their own section.
 """
 
 from collections import Counter
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 
 from app.models.camera import Camera
 from app.services.districts import GUJARAT_DISTRICT_CENTROIDS, nearest_district
 
+# A camera installed this many years ago or longer is reported as ageing.
+AGEING_THRESHOLD_YEARS = 7
 STALE_CONNECT_HOURS = 24
 MIN_USABLE_WIDTH = 640
 MIN_USABLE_HEIGHT = 480
@@ -46,9 +53,27 @@ class HealthGap:
 
 
 @dataclass
+class AgeingCamera:
+    camera_id: str
+    camera_number: int
+    name: str
+    location_text: str
+    department: str | None
+    installed_on: date | None
+    age_years: float | None
+
+
+@dataclass
 class GapAnalysisReport:
     generated_at: datetime
     total_cameras: int
+    # The departments whose cameras were counted, sorted; None = all of them
+    # (super admin). Everything below describes only those cameras.
+    scope_departments: list[str] | None = None
+    scope_note: str = ""
+    ageing_threshold_years: int = AGEING_THRESHOLD_YEARS
+    ageing_cameras: list[AgeingCamera] = field(default_factory=list)
+    age_unknown_cameras: list[AgeingCamera] = field(default_factory=list)
     capability_gaps: list[CapabilityGap] = field(default_factory=list)
     coverage_covered: list[CoverageDistrict] = field(default_factory=list)
     coverage_uncovered_districts: list[str] = field(default_factory=list)
@@ -108,6 +133,39 @@ def _build_coverage(cameras: list[Camera]) -> tuple[list[CoverageDistrict], list
     return covered, uncovered, unplaced_count
 
 
+def _scope_note(scope_departments: list[str] | None) -> str:
+    if scope_departments is None:
+        return "All departments: every camera in the registry is counted."
+    return (
+        "Limited to the departments visible to the user who generated this report "
+        f"({', '.join(scope_departments) or 'none'}). A district listed as uncovered has no camera "
+        "in those departments; another department may have cameras there."
+    )
+
+
+def _build_ageing(cameras: list[Camera], today: date) -> tuple[list[AgeingCamera], list[AgeingCamera]]:
+    """(installed AGEING_THRESHOLD_YEARS or more ago, oldest first; no install date)."""
+    ageing, unknown = [], []
+    for cam in cameras:
+        age = None if cam.installed_on is None else (today - cam.installed_on).days / 365.25
+        if age is not None and age < AGEING_THRESHOLD_YEARS:
+            continue
+        (unknown if age is None else ageing).append(
+            AgeingCamera(
+                camera_id=cam.camera_id,
+                camera_number=cam.camera_number,
+                name=cam.name,
+                location_text=cam.location_text,
+                department=cam.department,
+                installed_on=cam.installed_on,
+                age_years=None if age is None else round(age, 1),
+            )
+        )
+    ageing.sort(key=lambda a: (a.installed_on, a.camera_number))
+    unknown.sort(key=lambda a: a.camera_number)
+    return ageing, unknown
+
+
 def _health_gap_reasons(camera: Camera, now: datetime) -> list[str]:
     reasons = []
     if camera.is_live is False:
@@ -147,12 +205,22 @@ def _build_health_gaps(cameras: list[Camera], now: datetime) -> list[HealthGap]:
     return gaps
 
 
-def build_gap_analysis_report(cameras: list[Camera]) -> GapAnalysisReport:
+def build_gap_analysis_report(
+    cameras: list[Camera], scope_departments: set[str] | None = None
+) -> GapAnalysisReport:
+    """`cameras` is already filtered to what the viewer may see;
+    `scope_departments` (authorised_departments(auth)) only labels that."""
     now = datetime.now(timezone.utc)
     covered, uncovered, unplaced = _build_coverage(cameras)
+    ageing, age_unknown = _build_ageing(cameras, now.date())
+    scope = None if scope_departments is None else sorted(scope_departments)
     return GapAnalysisReport(
         generated_at=now,
         total_cameras=len(cameras),
+        scope_departments=scope,
+        scope_note=_scope_note(scope),
+        ageing_cameras=ageing,
+        age_unknown_cameras=age_unknown,
         capability_gaps=_build_capability_gaps(cameras),
         coverage_covered=covered,
         coverage_uncovered_districts=uncovered,

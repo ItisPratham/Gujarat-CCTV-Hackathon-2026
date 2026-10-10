@@ -20,6 +20,19 @@ import { usePolling } from "../../hooks/usePolling.js";
  * so an operator reads the wall the same way for every mode. Every row's
  * running-state comes from the same 5s poll of GET /analytics/status/:id.
  */
+const MANUAL_MODES = [
+  {
+    mode: "person",
+    title: "Person",
+    labels: { started: "Person counting started", stopped: "Person counting stopped" },
+  },
+  {
+    mode: "suspicious",
+    title: "Suspicious activity",
+    labels: { started: "Suspicious-activity detection started", stopped: "Suspicious-activity detection stopped" },
+  },
+];
+
 export default function AnalyticsToggle({ camera, onCameraUpdated, onAnprEnabled }) {
   const { user } = useAuth();
   const canOperate = canAccessDepartment(user, camera.department, "operator");
@@ -36,16 +49,13 @@ export default function AnalyticsToggle({ camera, onCameraUpdated, onAnprEnabled
   }, 5000);
 
   const vehicleStatus = statuses.find((s) => s.mode === "vehicle");
-  const personStatus = statuses.find((s) => s.mode === "person");
-  const suspiciousStatus = statuses.find((s) => s.mode === "suspicious");
 
   async function toggleAnpr(enabled) {
     setBusy("vehicle");
     try {
       const updated = await api(`/cameras/${camera.camera_id}`, {
         method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ analytics_enabled: enabled }),
+        json: { analytics_enabled: enabled },
       });
 
       // Act on the click immediately instead of leaving it to the next
@@ -68,10 +78,11 @@ export default function AnalyticsToggle({ camera, onCameraUpdated, onAnprEnabled
         // state: the persisted intent is retained and the supervisor starts
         // it when capacity frees. Other errors must surface; swallowing them
         // made a broken custom stream look as if ANPR had started.
-        const message = String(startError.message || startError);
+        // api() puts the HTTP code on err.status; the message is the
+        // server's sentence, with no code prefix to parse.
         const expectedConflict = enabled
-          ? message.startsWith("409:") || message.startsWith("429:")
-          : message.startsWith("404:");
+          ? startError.status === 409 || startError.status === 429
+          : startError.status === 404;
         if (!expectedConflict) {
           // The intent update precedes the explicit launch so the supervisor
           // can reconcile it. If this immediate launch fails for a real
@@ -80,8 +91,7 @@ export default function AnalyticsToggle({ camera, onCameraUpdated, onAnprEnabled
           if (enabled) {
             const reverted = await api(`/cameras/${camera.camera_id}`, {
               method: "PUT",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ analytics_enabled: false }),
+              json: { analytics_enabled: false },
             });
             onCameraUpdated(reverted);
           }
@@ -154,41 +164,23 @@ export default function AnalyticsToggle({ camera, onCameraUpdated, onAnprEnabled
         </label>
       </div>
 
-      <div className="analytics-row">
-        <StatusDot state={personStatus?.state} />
-        <span>Person</span>
-        <label className="switch">
-          <input
-            type="checkbox"
-            checked={!!personStatus?.running}
-            disabled={!canOperate || busy === "person"}
-            onChange={(e) =>
-              toggleManual("person", e.target.checked, {
-                started: "Person counting started",
-                stopped: "Person counting stopped",
-              })
-            }
-          />
-        </label>
-      </div>
-
-      <div className="analytics-row">
-        <StatusDot state={suspiciousStatus?.state} />
-        <span>Suspicious activity</span>
-        <label className="switch">
-          <input
-            type="checkbox"
-            checked={!!suspiciousStatus?.running}
-            disabled={!canOperate || busy === "suspicious"}
-            onChange={(e) =>
-              toggleManual("suspicious", e.target.checked, {
-                started: "Suspicious-activity detection started",
-                stopped: "Suspicious-activity detection stopped",
-              })
-            }
-          />
-        </label>
-      </div>
+      {MANUAL_MODES.map(({ mode, title, labels }) => {
+        const status = statuses.find((s) => s.mode === mode);
+        return (
+          <div key={mode} className="analytics-row">
+            <StatusDot state={status?.state} />
+            <span>{title}</span>
+            <label className="switch">
+              <input
+                type="checkbox"
+                checked={!!status?.running}
+                disabled={!canOperate || busy === mode}
+                onChange={(e) => toggleManual(mode, e.target.checked, labels)}
+              />
+            </label>
+          </div>
+        );
+      })}
 
       {!camera.analytics_stream_available && (
         <span className="analytics-note">no HLS or RTSP source for analytics</span>

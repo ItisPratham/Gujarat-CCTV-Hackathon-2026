@@ -4,20 +4,16 @@ import RecordingDetailView from "./RecordingDetailView.jsx";
 import RecordingsView from "./RecordingsView.jsx";
 import SearchView from "./SearchView.jsx";
 
-function subNavClass({ isActive }) {
-  return isActive ? "nav-btn active" : "nav-btn";
-}
-
 // Backend-only feature as of this build -- see docs/investigate-testing.md.
 // Vehicle/plate search only; person/embedding search is a later phase.
 export default function InvestigateView() {
   return (
     <section className="view active">
       <nav className="toolbar" style={{ marginBottom: 16 }}>
-        <NavLink to="/investigate" end className={subNavClass}>
+        <NavLink to="/investigate" end className="nav-btn">
           Recordings
         </NavLink>
-        <NavLink to="/investigate/search" className={subNavClass}>
+        <NavLink to="/investigate/search" className="nav-btn">
           Search
         </NavLink>
       </nav>

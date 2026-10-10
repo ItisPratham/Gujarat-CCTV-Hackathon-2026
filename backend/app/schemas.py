@@ -1,6 +1,8 @@
-from datetime import datetime
+from datetime import date, datetime, timedelta, timezone
+from pathlib import PurePosixPath
+from typing import Annotated
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field
 
 from app.models.camera import (
     CAMERA_TYPES,
@@ -8,10 +10,40 @@ from app.models.camera import (
     MAINTENANCE_STATUSES,
     METADATA_CONFIDENCES,
     OWNERSHIPS,
-    TRANSPORTS,
 )
 from app.models.recording import INGEST_KINDS
 from app.models.watchlist import SEVERITIES
+
+
+def _stored_relative_path(value: str | None) -> str | None:
+    if value is not None:
+        path = PurePosixPath(value)
+        if path.is_absolute() or ".." in path.parts:
+            raise ValueError("must be a relative path with no '..' segments")
+    return value
+
+
+# A worker-reported file path that the backend stores and later joins onto
+# evidence_dir / recordings_dir. Rejected here so a path that leaves that
+# folder is never stored; app.security.file_inside re-checks when serving.
+StoredRelativePath = Annotated[str | None, AfterValidator(_stored_relative_path)]
+
+
+def _not_in_future(value: date | None) -> date | None:
+    # One day of slack: the server compares in UTC, an operator in IST is up
+    # to a calendar day ahead of it.
+    if value is not None and value > datetime.now(timezone.utc).date() + timedelta(days=1):
+        raise ValueError("must not be in the future")
+    return value
+
+
+# Operator-supplied registry values, bounded where they enter (JSON body and
+# CSV row both build CameraOperatorUpdate) so an impossible coordinate or a
+# negative retention is a 422 / row error, never a stored value.
+Latitude = Annotated[float | None, Field(ge=-90, le=90)]
+Longitude = Annotated[float | None, Field(ge=-180, le=180)]
+RetentionDays = Annotated[int | None, Field(ge=0)]
+InstalledOn = Annotated[date | None, AfterValidator(_not_in_future)]
 
 
 class CameraOut(BaseModel):
@@ -38,6 +70,9 @@ class CameraOut(BaseModel):
     height: int | None
     fps: float | None
     bitrate_kbps: int | None
+    # Where the five properties above came from: "catalogue", "probe", or
+    # None when none is known yet.
+    properties_source: str | None
     transport_ok: str | None
 
     anpr_viable: bool | None
@@ -55,6 +90,7 @@ class CameraOut(BaseModel):
     storage_location: str | None
     retention_days: int | None
     metadata_confidence: str | None
+    installed_on: date | None
 
     is_live: bool | None
     last_successful_connect: datetime | None
@@ -101,11 +137,12 @@ class CameraOperatorUpdate(BaseModel):
     camera_type: str | None = Field(default=None, description=f"One of {CAMERA_TYPES}")
     connectivity: str | None = None
     storage_location: str | None = None
-    retention_days: int | None = None
+    retention_days: RetentionDays = None
+    installed_on: InstalledOn = Field(default=None, description="Install date, YYYY-MM-DD")
     metadata_confidence: str | None = Field(default=None, description=f"One of {METADATA_CONFIDENCES}")
 
-    latitude: float | None = None
-    longitude: float | None = None
+    latitude: Latitude = None
+    longitude: Longitude = None
     geocode_confidence: str | None = Field(default=None, description=f"One of {GEOCODE_CONFIDENCES}")
 
     anpr_viable: bool | None = None
@@ -144,11 +181,12 @@ class CameraCreate(BaseModel):
     camera_type: str | None = Field(default=None, description=f"One of {CAMERA_TYPES}")
     connectivity: str | None = None
     storage_location: str | None = None
-    retention_days: int | None = None
+    retention_days: RetentionDays = None
+    installed_on: InstalledOn = Field(default=None, description="Install date, YYYY-MM-DD")
     metadata_confidence: str | None = Field(default=None, description=f"One of {METADATA_CONFIDENCES}")
 
-    latitude: float | None = None
-    longitude: float | None = None
+    latitude: Latitude = None
+    longitude: Longitude = None
     geocode_confidence: str | None = Field(default=None, description=f"One of {GEOCODE_CONFIDENCES}")
 
     def validate_choices(self) -> list[str]:
@@ -167,6 +205,9 @@ class CameraCreate(BaseModel):
 
 
 class BulkImportRowResult(BaseModel):
+    # The line of the uploaded CSV this record is on (the header is line 1;
+    # a record with a quoted line break reports the line it ends on).
+    row: int
     camera_id: str
     status: str  # "created" | "updated" | "error"
     errors: list[str] = []
@@ -249,6 +290,9 @@ class SyncResult(BaseModel):
     inserted: int
     updated: int
     disappeared: list[str]
+    # Cameras in this catalogue whose codec, resolution or frame rate the
+    # catalogue did not give and no probe has measured yet.
+    properties_missing: int = 0
 
 
 class CatalogueSourceCreate(BaseModel):
@@ -351,9 +395,15 @@ class SightingCreate(BaseModel):
     seen_at: datetime
     frame_pts_ms: int | None = None
     epoch_id: int = 0
+    # What seen_at is anchored to: "program_date_time" (the feed's own date
+    # tag) or "epoch_wall_clock" (one worker-clock reading per stream epoch,
+    # see docs/decisions/0005-epoch-wall-clock-time-anchor.md). Accepted but
+    # not stored: there is no column for it. The worker's telemetry and log
+    # carry it.
+    time_source: str | None = None
 
     # Evidence fields (Section 5 live-test Phase 3), all optional -- a
-    # worker without --plates, or a track whose crop never cleared the
+    # track whose crop never cleared the
     # size gate, still reports a sighting with none of these. The image
     # itself is never carried in this JSON payload: the worker (same host
     # as the backend, same convention as recordings_dir) writes the crop
@@ -362,7 +412,7 @@ class SightingCreate(BaseModel):
     raw_ocr_text: str | None = None
     bbox: dict | None = None
     model_version: str | None = None
-    evidence_path: str | None = None
+    evidence_path: StoredRelativePath = None
 
 
 class SightingOut(BaseModel):
@@ -564,11 +614,10 @@ class SuspiciousAlertCreate(BaseModel):
     there is no plate/identity, so it never enters the journey or watchlist
     paths -- it is a standalone alert with its own label and severity.
 
-    `event_time` is the PTS-anchored detection time when the stream is
-    anchored; the worker omits it (and the backend stamps arrival time)
-    only when the stream never anchored, since -- unlike a plate sighting
-    that feeds a journey -- an un-anchored suspicious alert is still
-    actionable for immediate review.
+    `event_time` is the PTS-anchored detection time and is required: the
+    backend never stamps an alert with its own clock. `time_source` says
+    what that time is anchored to (see SightingCreate.time_source); it is
+    accepted but not stored.
     """
 
     camera_id: str
@@ -576,7 +625,8 @@ class SuspiciousAlertCreate(BaseModel):
     confidence: float | None = None
     label: str = "Potentially dangerous person"
     severity: str = Field(default="high", description=f"One of {SEVERITIES}")
-    event_time: datetime | None = None
+    event_time: datetime
+    time_source: str | None = None
 
 
 class AnalyticsCountCreate(BaseModel):
@@ -589,6 +639,8 @@ class AnalyticsCountCreate(BaseModel):
     window_end: datetime
     unique_tracks: int
     peak_concurrent: int
+    # See SightingCreate.time_source. Accepted, not stored.
+    time_source: str | None = None
 
 
 class AnalyticsCountOut(BaseModel):
@@ -741,10 +793,12 @@ class IngestChunkTrack(BaseModel):
     frame_count: int
     best_conf: float
     boxes: TrackBoxesOut
-    thumb_path: str | None = None
+    thumb_path: StoredRelativePath = None
     plate_confirmed: str | None = None
     plate_tentative: str | None = None
-    plate_confidence: float | None = None
+    # Mean OCR confidence. Bounded here because the column is NUMERIC(5,4):
+    # an out-of-range value is a 422, not a failed INSERT.
+    plate_confidence: float | None = Field(default=None, ge=0, le=1)
     plate_votes: int | None = None
     # Person tracks only -- base64-encoded packed float32 bytes (see
     # multi-object-tracking/person_embedding.py). Absent/None for vehicle

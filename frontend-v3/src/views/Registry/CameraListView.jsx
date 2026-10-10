@@ -2,6 +2,7 @@ import { useState } from "react";
 
 import { API, api } from "../../api.js";
 import { AnprBadge, GeocodeBadge, LiveBadge, MetadataBadge } from "../../components/Badge.jsx";
+import Modal from "../../components/Modal.jsx";
 import { useToast } from "../../components/Toast.jsx";
 import { isDepartmentAdmin, isSuperAdmin, useAuth } from "../../context/AuthContext.jsx";
 import { useCameras } from "../../context/CamerasContext.jsx";
@@ -9,6 +10,7 @@ import { useDepartments } from "../../context/DepartmentsContext.jsx";
 import { usePageTitle } from "../../hooks/usePageTitle.js";
 import CreateCameraModal from "./CreateCameraModal.jsx";
 import EditCameraModal from "./EditCameraModal.jsx";
+import { matchesCameraFilters } from "./constants.js";
 
 export default function CameraListView() {
   usePageTitle("Registry");
@@ -23,26 +25,21 @@ export default function CameraListView() {
   const [live, setLive] = useState("");
   const [editing, setEditing] = useState(null);
   const [creating, setCreating] = useState(false);
+  const [importErrors, setImportErrors] = useState([]);
   const showToast = useToast();
 
   const rows = cameras.filter((c) => {
     const needle = query.trim().toLowerCase();
     if (needle && ![c.camera_id, c.name, c.location_text, c.department].some((value) => value?.toLowerCase().includes(needle))) return false;
-    if (dept && c.department !== dept) return false;
-    if (cameraType && c.camera_type !== cameraType) return false;
-    if (anpr === "true" && c.anpr_viable !== true) return false;
-    if (anpr === "false" && c.anpr_viable !== false) return false;
-    if (anpr === "null" && c.anpr_viable !== null) return false;
-    if (live === "true" && c.is_live !== true) return false;
-    if (live === "false" && c.is_live !== false) return false;
-    return true;
+    return matchesCameraFilters(c, { dept, cameraType, anpr, live });
   });
 
   async function handleResync() {
     showToast("Syncing catalogue…");
     try {
       const result = await api("/sync", { method: "POST" });
-      showToast(`Synced: ${result.fetched} fetched, ${result.inserted} new, ${result.updated} updated`);
+      const lacking = result.properties_missing ? `, ${result.properties_missing} need a probe for codec and resolution` : "";
+      showToast(`Synced: ${result.fetched} fetched, ${result.inserted} new, ${result.updated} updated${lacking}`);
       await refresh();
     } catch (e) {
       showToast("Sync failed: " + e.message);
@@ -57,6 +54,8 @@ export default function CameraListView() {
     try {
       const result = await api("/cameras/bulk", { method: "POST", body: fd });
       showToast(`Import: ${result.created} created, ${result.updated} updated, ${result.failed} failed (of ${result.total_rows})`);
+      // Each result carries `row`, its line in the uploaded CSV.
+      setImportErrors((result.results ?? []).filter((r) => r.status === "error"));
       await refresh();
     } catch (err) {
       showToast("Import failed: " + err.message);
@@ -169,6 +168,35 @@ export default function CameraListView() {
 
       <EditCameraModal camera={editing} onClose={() => setEditing(null)} onSaved={refresh} />
       {superAdmin && <CreateCameraModal open={creating} onClose={() => setCreating(false)} onCreated={refresh} />}
+      <Modal open={importErrors.length > 0} onClose={() => setImportErrors([])} wide>
+        <h2>Import: {importErrors.length} row(s) not applied</h2>
+        <div className="hint" style={{ marginBottom: 14 }}>
+          The other rows were imported. Row 1 is the CSV header.
+        </div>
+        <table>
+          <thead>
+            <tr>
+              <th>Row</th>
+              <th>Camera ID</th>
+              <th>Problem</th>
+            </tr>
+          </thead>
+          <tbody>
+            {importErrors.map((r) => (
+              <tr key={r.row}>
+                <td>{r.row}</td>
+                <td>{r.camera_id || "—"}</td>
+                <td>{r.errors.join("; ")}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        <div className="actions">
+          <button type="button" className="secondary" onClick={() => setImportErrors([])}>
+            Close
+          </button>
+        </div>
+      </Modal>
     </>
   );
 }

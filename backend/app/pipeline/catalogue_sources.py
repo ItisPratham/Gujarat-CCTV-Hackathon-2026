@@ -17,16 +17,17 @@ import ipaddress
 import logging
 import socket
 from datetime import datetime, timezone
+from types import SimpleNamespace
 from urllib.parse import urlparse
 
 import httpx
 from sqlalchemy import select
-from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.camera import Camera
 from app.models.catalogue_source import CatalogueSource
-from app.pipeline.catalogue import parse_sentinel_default
+from app.pipeline.catalogue import parse_catalogue_response, parse_gov_feed_catalogue, parse_sentinel_default
+from app.pipeline.sync import catalogue_values, count_lacking_properties, upsert_catalogue_camera
 from app.schemas import SyncResult
 
 logger = logging.getLogger("sentinel.pipeline.catalogue_sources")
@@ -35,20 +36,25 @@ logger = logging.getLogger("sentinel.pipeline.catalogue_sources")
 # list[CatalogueCamera]. Extend this and CatalogueSource.ADAPTERS (and the
 # DB check constraint) together -- never accept an adapter string that
 # isn't a real, tested parser.
+def _parse_gov_feed(data, browser_base_url: str):
+    """The id-and-name catalogue format (parse_gov_feed_catalogue) for a
+    named source. That parser reads its URL bases from settings; a named
+    source has only browser_base_url, so it gets that as the HLS base and
+    no stream host, which makes the parser leave rtsp_url and webrtc_url
+    empty: cameras from this adapter are HLS-only.
+
+    ponytail: add a stream-host column to catalogue_sources and pass it
+    here when a source of this format has to serve RTSP or WHEP.
+    """
+    return parse_gov_feed_catalogue(
+        data, SimpleNamespace(sandbox_stream_host=None, sandbox_browser_base_url=browser_base_url.rstrip("/"))
+    )
+
+
 ADAPTERS = {
     "sentinel_default": parse_sentinel_default,
+    "gov_feed": _parse_gov_feed,
 }
-
-_CATALOGUE_COLUMNS = (
-    "camera_number",
-    "name",
-    "location_text",
-    "rtsp_url",
-    "hls_url",
-    "webrtc_url",
-    "is_live",
-    "source_id",
-)
 
 
 class InvalidSourceUrl(ValueError):
@@ -94,10 +100,8 @@ async def run_source_sync(session: AsyncSession, source: CatalogueSource) -> Syn
 
     async with httpx.AsyncClient(timeout=15.0) as client:
         resp = await client.get(source.base_url, headers=headers)
-        resp.raise_for_status()
-        data = resp.json()
 
-    cameras = parser(data, source.browser_base_url or "")
+    cameras = parse_catalogue_response(resp, parser, source.browser_base_url or "")
 
     # Scoped to this source only -- one source's absence list must never
     # mention another source's cameras, the legacy sync's, or manual ones.
@@ -110,23 +114,7 @@ async def run_source_sync(session: AsyncSession, source: CatalogueSource) -> Syn
     updated = 0
     for cam in cameras:
         camera_id = f"src{source.id}-{cam.camera_id}"
-        values = dict(
-            camera_id=camera_id,
-            camera_number=cam.camera_number,
-            name=cam.name,
-            location_text=cam.location,
-            rtsp_url=cam.rtsp_url,
-            hls_url=cam.hls_url,
-            webrtc_url=cam.webrtc_url,
-            is_live=cam.live,
-            source_id=source.id,
-        )
-        stmt = insert(Camera).values(**values)
-        stmt = stmt.on_conflict_do_update(
-            index_elements=[Camera.camera_id],
-            set_={col: getattr(stmt.excluded, col) for col in _CATALOGUE_COLUMNS},
-        )
-        await session.execute(stmt)
+        await upsert_catalogue_camera(session, camera_id, {**catalogue_values(cam), "source_id": source.id})
         if camera_id in existing_ids:
             updated += 1
         else:
@@ -139,7 +127,13 @@ async def run_source_sync(session: AsyncSession, source: CatalogueSource) -> Syn
             source.name, len(disappeared), ", ".join(disappeared),
         )
 
-    result = SyncResult(fetched=len(cameras), inserted=inserted, updated=updated, disappeared=disappeared)
+    result = SyncResult(
+        fetched=len(cameras),
+        inserted=inserted,
+        updated=updated,
+        disappeared=disappeared,
+        properties_missing=await count_lacking_properties(session, fetched_ids),
+    )
     source.last_sync_result = result.model_dump()
     source.last_synced_at = datetime.now(timezone.utc)
 

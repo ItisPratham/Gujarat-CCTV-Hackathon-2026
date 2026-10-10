@@ -1,6 +1,8 @@
-// Ported from frontend/app.js's api() helper -- same base path, same error
-// shape (HTTP status + parsed `detail` when present), same content-type
-// sniffing so a plain-text/PDF response doesn't get force-parsed as JSON.
+// The one fetch wrapper: errors carry the parsed `detail` (and err.status),
+// and the response is sniffed by content-type so a plain-text/PDF response
+// doesn't get force-parsed as JSON. `json: obj` sends obj as a JSON body.
+// `raw: true` returns the Response itself, for a file export whose body may
+// be binary (PDF) and whose filename is in a header.
 export const API = "/api";
 
 // --------------------------------------------------------------------------
@@ -40,7 +42,11 @@ export function subscribeFeLogs(cb) {
   return () => _feSubs.delete(cb);
 }
 
-export async function api(path, opts = {}) {
+export async function api(path, { json, raw, ...opts } = {}) {
+  if (json !== undefined) {
+    opts.headers = { "Content-Type": "application/json" };
+    opts.body = JSON.stringify(json);
+  }
   const method = (opts.method || "GET").toUpperCase();
   const started = performance.now();
   let resp;
@@ -75,6 +81,7 @@ export async function api(path, opts = {}) {
     throw err;
   }
   recordFeLog({ method, path, status: resp.status, ms });
+  if (raw) return resp;
   const ct = resp.headers.get("content-type") || "";
   if (resp.status === 204) return null;
   return ct.includes("application/json") ? resp.json() : resp.text();
@@ -113,7 +120,7 @@ const MEDIA_ORIGIN = import.meta.env.DEV
   ? `${window.location.protocol}//${window.location.hostname}:8000`
   : "";
 
-export function hlsProxyUrl(camera, viewer = "default") {
+export function hlsProxyUrl(camera, viewer) {
   return camera?.stream_available
     ? `${MEDIA_ORIGIN}${API}/hls/${camera.camera_id}/${viewer}/index.m3u8`
     : null;

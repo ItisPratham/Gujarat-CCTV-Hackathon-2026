@@ -24,13 +24,20 @@ class Settings(BaseSettings):
     # None (the default) means "no login step", so legacy no-auth sandboxes
     # continue to work unchanged.
     sandbox_access_password: str | None = None
+    # Registered email the same sign-in form now also asks for (form fields
+    # `email` and `password`, read off the live page 2026-10-07). Sent with
+    # the password when set; None (the default) posts the password alone, so
+    # a sandbox whose sign-in takes no email continues to work unchanged.
+    sandbox_access_email: str | None = None
     # Direct media host for RTSP and WebRTC/WHEP endpoints. When set, the
     # backend constructs media URLs from this host and the configured ports
     # (see parse_gov_feed_catalogue in app/pipeline/catalogue.py):
     #   RTSP: rtsp://{sandbox_stream_host}:{sandbox_rtsp_port}/stream/{camera_id}
     #   WHEP: http://{sandbox_stream_host}:{sandbox_webrtc_port}/stream/{camera_id}/whep
-    # Media is served unauthenticated directly off this IP/host, never through
-    # the CDN/browser host above. None (the default) disables this path, so
+    # Media is served directly off this IP/host, never through the
+    # CDN/browser host above. RTSP there took no credentials on 2026-09-01;
+    # since 2026-10-08 it wants the sign-in pair above as URL userinfo, which
+    # sandbox_rtsp_url() adds when a URL is used. None (the default) disables this path, so
     # only catalogues that provide full URLs in the feed are used instead.
     sandbox_stream_host: str | None = None
     sandbox_rtsp_port: int = 8554
@@ -166,10 +173,16 @@ class Settings(BaseSettings):
     mediamtx_api_port: int = 9997
     webrtc_relay_idle_timeout_seconds: float = 120.0
     webrtc_relay_start_timeout_seconds: float = 8.0
-    # Only the focused camera gets a relay (see FocusedPlayer.jsx) -- 2, not
-    # 1, gives headroom for the old relay to still be tearing down during a
-    # focus-switch handoff without hitting the cap and evicting itself.
-    max_concurrent_webrtc_relays: int = 2
+    # The focused camera and the wall tiles share these relays, one per
+    # camera. Each is one RTSP stream from the gateway, which carried three
+    # cleanly and lost one of six on 2026-10-10 (docs/sandbox-access.md). Six
+    # is that edge, chosen by the project owner on 2026-10-11 so that three
+    # ANPR cameras leave three slots for viewing; lower it to four if streams
+    # start failing. Past it a tile plays HLS. A camera's analytics workers
+    # read its relay as well and are never evicted, so the slots left for
+    # other cameras' viewers are six minus the cameras being analysed
+    # (docs/webrtc-relay-testing.md, "Workers on the relay").
+    max_concurrent_webrtc_relays: int = 6
 
 
 @lru_cache

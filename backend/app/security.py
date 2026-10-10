@@ -2,6 +2,7 @@
 
 Uses only Python's standard library: scrypt for passwords, random opaque
 session tokens, SHA-256 for stored token digests, and constant-time compares.
+Also holds file_inside, the containment check for serving stored files.
 """
 
 import base64
@@ -9,6 +10,7 @@ import hashlib
 import hmac
 import os
 import secrets
+from pathlib import Path
 
 _SCRYPT_N = 2**14
 _SCRYPT_R = 8
@@ -18,6 +20,16 @@ _SCRYPT_DKLEN = 32
 
 def normalise_email(email: str) -> str:
     return email.strip().lower()
+
+
+def file_inside(root: str, relative: str) -> Path | None:
+    """The file at root/relative, or None unless it is an existing file
+    that really lies under root. `relative` is a stored, worker-reported
+    path: an absolute value, `..` segments or a symlink out of root must
+    never be served, so both sides are resolved before comparing."""
+    base = Path(root).resolve()
+    path = (base / relative).resolve()
+    return path if path.is_relative_to(base) and path.is_file() else None
 
 
 def hash_password(password: str) -> str:

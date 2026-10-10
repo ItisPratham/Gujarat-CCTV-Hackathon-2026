@@ -1,15 +1,12 @@
 import { useEffect, useState } from "react";
 
 import { api } from "../../api.js";
+import { fmtTime, fmtUtc } from "../../format.js";
 import { LiveBadge } from "../../components/Badge.jsx";
 import { useToast } from "../../components/Toast.jsx";
 import { isDepartmentAdmin, isSuperAdmin, useAuth } from "../../context/AuthContext.jsx";
 import { useCameras } from "../../context/CamerasContext.jsx";
 import { usePageTitle } from "../../hooks/usePageTitle.js";
-
-function fmtTime(iso) {
-  return new Date(iso).toLocaleString();
-}
 
 export default function HealthHistoryView() {
   usePageTitle("Registry · Health history");
@@ -64,8 +61,7 @@ export default function HealthHistoryView() {
     try {
       await api(`/cameras/${encodeURIComponent(cameraId)}/maintenance-work-orders`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ summary: summary.trim(), ...(openingNote.trim() ? { note: openingNote.trim() } : {}) }),
+        json: { summary: summary.trim(), ...(openingNote.trim() ? { note: openingNote.trim() } : {}) },
       });
       setSummary("");
       setOpeningNote("");
@@ -83,8 +79,7 @@ export default function HealthHistoryView() {
     try {
       await api(`/cameras/${encodeURIComponent(cameraId)}/maintenance-work-orders/${order.id}`, {
         method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(changes),
+        json: changes,
       });
       setNotes((current) => ({ ...current, [order.id]: "" }));
       await reloadWorkOrders();
@@ -120,7 +115,7 @@ export default function HealthHistoryView() {
           <tbody>
             {history.map((row) => (
               <tr key={row.id}>
-                <td>{fmtTime(row.observed_at)}</td>
+                <td>{fmtUtc(row.observed_at)}</td>
                 <td>{row.status}</td>
                 <td>{row.transport_ok}</td>
                 <td><LiveBadge value={row.is_live} /></td>
@@ -151,7 +146,7 @@ export default function HealthHistoryView() {
                   const terminal = ["resolved", "cancelled"].includes(order.status);
                   return (
                     <tr key={order.id}>
-                      <td>{fmtTime(order.opened_at)}</td>
+                      <td>{fmtUtc(order.opened_at)}</td>
                       <td>{order.summary}</td>
                       <td>
                         {canManage && !terminal ? (

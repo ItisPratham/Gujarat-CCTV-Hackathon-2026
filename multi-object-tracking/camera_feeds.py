@@ -1,26 +1,25 @@
 """
-Live camera feed discovery and streaming
-========================================
-Talks to the configured ingest API, resolves HLS URLs, and provides a frame reader
-built for live sources rather than files.
+Live camera streaming
+=====================
+A frame reader built for live sources rather than files, and the mapping from
+a frame's PTS to an absolute UTC time.
 
-The important difference from the file reader in tracking_common: a live stream
+The important difference from reading a file: a live stream
 cannot be slowed down. If inference is slower than the stream, buffering frames
 just accumulates latency until the display is minutes behind reality. This
 reader drops stale frames instead, so what you see is always current.
 
-CLI:
-    python camera_feeds.py --list           # list cameras from the API
-    python camera_feeds.py --probe          # test which ones actually decode
-    python camera_feeds.py --probe --id 13  # test one
+There is no camera discovery here. The backend owns the catalogue and hands
+each worker its source with --url.
 """
 
-import argparse
+import collections
+import contextlib
 import http.cookiejar
-import json
 import os
 import queue
 import re
+import ssl
 import threading
 import time
 import urllib.parse
@@ -52,8 +51,7 @@ from datetime import datetime, timedelta, timezone
 # detector view showed heavy macroblock smearing (missing reference-frame
 # data corrupting everything until the next keyframe) while the tracker
 # itself kept running fine underneath. Harmless for the HLS candidate: an
-# option a demuxer doesn't recognise is just ignored (any resulting log
-# line is already silenced by quiet_ffmpeg()).
+# option a demuxer doesn't recognise is just ignored.
 os.environ.setdefault(
     "OPENCV_FFMPEG_CAPTURE_OPTIONS",
     "rtsp_transport;tcp|timeout;60000000|rw_timeout;60000000|live_start_index;-1",
@@ -62,23 +60,78 @@ os.environ.setdefault(
 import cv2  # noqa: E402  (must follow the env var above)
 
 
+_CV_LOG_WARNING = 3  # cv2's LOG_LEVEL_WARNING; 4 and 5 are INFO and DEBUG
+
+
 def quiet_ffmpeg():
-    """Silence FFmpeg's per-frame chatter on flaky streams.
+    """Keep OpenCV's own log at warnings: no INFO or DEBUG chatter.
+
+    libav's decoder errors (a join in the middle of a GOP, a damaged packet)
+    go to stderr at error level whatever this is set to, and stderr is the
+    worker log. This adds OpenCV's own warnings, such as a read timeout.
+    Checked on OpenCV 4.11 against a local stream: neither names the stream
+    while frames are read. What a failed open prints is handled separately by
+    _native_stderr_redacted().
 
     cv2.setLogLevel moved under cv2.utils.logging in OpenCV 5.
     """
     try:
         import cv2.utils.logging as cvlog
-        cvlog.setLogLevel(0)
+        cvlog.setLogLevel(_CV_LOG_WARNING)
     except Exception:
         try:
-            cv2.setLogLevel(0)
+            cv2.setLogLevel(_CV_LOG_WARNING)
         except Exception:
             pass
 
 
-API_URL = os.environ.get("SANDBOX_CATALOGUE_URL")
-BASE_URL = os.environ.get("SANDBOX_BROWSER_BASE_URL")
+# The same pattern as backend/app/log_stream.py's redact_urls().
+_URL_RE = re.compile(r"([a-z][a-z0-9+.-]{1,30})://\S+", re.IGNORECASE)
+
+
+@contextlib.contextmanager
+def _native_stderr_redacted():
+    """Hold what native code writes to stderr while a stream is being opened,
+    then print it with every URL redacted.
+
+    A failed open is where libav names the endpoint: a refused connect prints
+    `Connection to tcp://host:port... failed` (seen on OpenCV 4.11; the
+    sign-in pair in the URL was never printed). The reason next to it, or
+    `401 Unauthorized` or `404 Not Found` from the server, is what an operator
+    needs, so the lines are kept and only the URLs are dropped.
+
+    Not covered: an HLS source that loses its connection between segments
+    prints the same tcp:// line while frames are being read, outside this
+    guard. The Logs panel redacts it; the log file does not.
+    """
+    try:
+        saved = os.dup(2)
+    except OSError:  # no stderr at all, so nothing can be written to it
+        yield
+        return
+    read_fd, write_fd = os.pipe()
+    # ponytail: fd 2 is process-wide, so anything else written to stderr while
+    # an open is in flight is held too and comes out after it, and is lost if
+    # the process dies first. Non-blocking, so output past the pipe's capacity
+    # (64 KB) is dropped instead of hanging the open. Give libav its own log
+    # callback if either ever costs a diagnosis.
+    os.set_blocking(read_fd, False)
+    os.set_blocking(write_fd, False)
+    os.dup2(write_fd, 2)
+    os.close(write_fd)
+    try:
+        yield
+    finally:
+        os.dup2(saved, 2)
+        os.close(saved)
+        try:
+            held = os.read(read_fd, 1 << 16).decode("utf-8", errors="replace")
+        except BlockingIOError:
+            held = ""
+        os.close(read_fd)
+        for line in held.splitlines():
+            print("[feed] " + _URL_RE.sub(r"\1://<redacted>", line), flush=True)
+
 
 # Distinct end-of-stream marker. A plain None cannot be used because an empty
 # queue and a finished stream must not look the same to the consumer.
@@ -88,69 +141,52 @@ _EOS = object()
 UA = "Mozilla/5.0"
 
 
-# --------------------------------------------------------------------------
-# Discovery
-# --------------------------------------------------------------------------
+def _ssl_context():
+    """Verifying TLS context for this module's urllib fetches.
 
-def fetch_cameras(timeout=20):
-    """Return the camera list from the ingest API."""
-    if not API_URL:
-        raise RuntimeError(
-            "SANDBOX_CATALOGUE_URL is required; obtain it outside Git and export it locally"
-        )
-    req = urllib.request.Request(API_URL, headers={"User-Agent": UA})
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
-        return json.load(resp)["cameras"]
-
-
-def hls_url(camera):
-    """Absolute HLS URL for a camera record."""
-    value = camera["hls_live_url"]
-    if value.startswith(("http://", "https://")):
-        return value
-    if not BASE_URL:
-        raise RuntimeError(
-            "SANDBOX_BROWSER_BASE_URL is required to resolve relative HLS paths"
-        )
-    return urllib.parse.urljoin(f"{BASE_URL.rstrip('/')}/", value.lstrip("/"))
-
-
-def resolve_source(camera_id, cameras=None):
-    """Resolve a camera id to a playable HLS URL.
-
-    Raises LookupError if the id is not in the API listing.
+    A python.org macOS interpreter has an empty default trust store until its
+    "Install Certificates" step has been run, and every HTTPS fetch here then
+    fails with CERTIFICATE_VERIFY_FAILED. When the default store is empty,
+    load the certifi bundle instead (present in the worker venv as a
+    dependency of requests). Certificate and hostname verification stay on
+    either way; there is deliberately no unverified fallback, so without
+    certifi the fetch still fails closed.
     """
-    cameras = cameras if cameras is not None else fetch_cameras()
-    for c in cameras:
-        if str(c["id"]) == str(camera_id):
-            return hls_url(c), c
-    known = ", ".join(str(c["id"]) for c in cameras)
-    raise LookupError(f"camera id {camera_id!r} not found. Available: {known}")
-
-
-def describe_camera(c):
-    dims = f"{c.get('width')}x{c.get('height')}" if c.get("width") else "unknown"
-    return (f"cam {c['id']} | {c.get('location', '')} | "
-            f"{c.get('codec') or 'codec?'} {dims} @{c.get('fps') or '?'}")
+    context = ssl.create_default_context()
+    # ponytail: "no CAs loaded yet" stands in for "empty store". An OpenSSL
+    # that keeps its roots only in a hashed directory loads them lazily and
+    # also counts zero here; certifi's roots are then added alongside, which
+    # still verifies. Probe the default paths if that ever needs telling apart.
+    if not context.cert_store_stats()["x509_ca"]:
+        try:
+            import certifi
+            context.load_verify_locations(cafile=certifi.where())
+        except (ImportError, OSError):
+            pass
+    return context
 
 
 # --------------------------------------------------------------------------
 # Absolute time anchoring
 # --------------------------------------------------------------------------
 
+def _utc_now():
+    """The machine clock, read once per stream epoch (see ProgramDateTimeAnchor)."""
+    return datetime.now(timezone.utc)
+
+
 class ProgramDateTimeAnchor:
     """Maps a connection-relative frame PTS to an absolute UTC timestamp.
 
-    OpenCV's CAP_PROP_POS_MSEC on these streams is just frame_index / declared
-    fps (verified: exactly 40ms/frame regardless of real arrival rate) -
-    monotonic and fixed-per-frame, but reset to 0 on every connection and with
-    no relation to real-world time. ffprobe's own pkt_pts_time shows the same
-    fps-derived pattern, so there is no better per-frame PTS to be had from the
-    decoder here.
+    OpenCV's CAP_PROP_POS_MSEC is the frame's own PTS counted from the start
+    of the connection: it restarts on every connection and has no relation to
+    real-world time. (On the sandbox's constant-rate HLS feeds it advanced
+    exactly 40ms a frame; local_feed_test.py checks it against a stream whose
+    frame spacing does not match its declared rate.)
 
-    The HLS media playlist itself does carry #EXT-X-PROGRAM-DATE-TIME, an
-    absolute UTC timestamp refreshed roughly every segment (~10s here). That is
-    real signal: anchor the connection-relative PTS to it once per connection
+    An HLS media playlist can carry #EXT-X-PROGRAM-DATE-TIME, an absolute UTC
+    timestamp refreshed roughly every segment (~10s here). That is real
+    signal: anchor the connection-relative PTS to it once per connection
     and periodically thereafter, then interpolate between anchors with PTS
     deltas. This does not require correlating individual frames to specific
     segments/parts - the achievable accuracy is bounded to roughly one segment
@@ -158,26 +194,44 @@ class ProgramDateTimeAnchor:
     documented limitation (see docs/model2-build-spec.md): it preserves
     ordering and per-camera internal consistency, which is what route
     reconstruction needs, without claiming frame-perfect absolute time.
+
+    When the feed gives no such tag (an RTSP source, a playlist the worker
+    cannot fetch, a playlist without the tag), the first frame of each stream
+    epoch is anchored to this machine's UTC clock instead, once, and every
+    later time in that epoch is that reading plus the PTS delta. That is one
+    clock reading per epoch, never a per-frame arrival time, and it is only
+    replaced by reset() on the next epoch. `time_source` says which of the two
+    an anchor is, and travels with every time derived from it. See
+    docs/decisions/0005-epoch-wall-clock-time-anchor.md.
     """
 
     REFRESH_INTERVAL_S = 30.0
     _PDT_RE = re.compile(r"#EXT-X-PROGRAM-DATE-TIME:(\S+)")
+    # ISO 8601 as HLS playlists carry it: whole seconds, an optional fraction
+    # of any length, then Z, +hh:mm, +hhmm, +hh, or no offset at all.
+    _PDT_VALUE_RE = re.compile(
+        r"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:[.,](\d+))?(?:Z|([+-])(\d\d)(?::?([0-5]\d))?)?",
+        re.IGNORECASE,
+    )
 
     def __init__(self, master_url):
         self.master_url = master_url
         # Program-date-time is HLS playlist metadata. An RTSP-only source is
-        # still a valid detector input, but asking urllib to fetch it as a
-        # playlist on every decoded frame wastes the worker's entire budget.
-        # Keep its source PTS/epoch for diagnostics and leave `seen_at` null
-        # rather than inventing an absolute timestamp from frame arrival.
+        # still a valid detector input, but urllib cannot fetch it as a
+        # playlist, so every attempt would be a wasted call on the reader thread.
         self.supports_program_date_time = urllib.parse.urlparse(master_url).scheme in {"http", "https"}
         self._opener = urllib.request.build_opener(
-            urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar())
+            urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()),
+            urllib.request.HTTPSHandler(context=_ssl_context()),
         )
         self._variant_url = None
         self.anchor_wall = None      # datetime (UTC) or None if never anchored
         self.anchor_pts_ms = None
-        self._last_refresh_at = 0.0  # time.monotonic()
+        # "program_date_time", "epoch_wall_clock", or None before the first
+        # frame of an epoch.
+        self.time_source = None
+        # time.monotonic() when the last fetch attempt ended, successful or not.
+        self._last_attempt_at = None
         # Seconds this connection has fallen behind the live edge, summed
         # across refreshes. See refresh() for how it is derived and why it
         # is immune to our own system clock being wrong.
@@ -203,30 +257,66 @@ class ProgramDateTimeAnchor:
         matches = cls._PDT_RE.findall(text)
         if not matches:
             return None
-        # Python 3.11+ fromisoformat accepts the trailing 'Z'.
-        return datetime.fromisoformat(matches[-1])
+        # Parsed by hand rather than with datetime.fromisoformat: before
+        # Python 3.11 that rejects a trailing 'Z', an offset without a colon
+        # (+0530, the form ffmpeg writes) and any fraction that is not exactly
+        # 3 or 6 digits, and the worker venv runs 3.10. A rejected value is
+        # swallowed by refresh(), so the stream would silently never anchor.
+        parts = cls._PDT_VALUE_RE.fullmatch(matches[-1])
+        if parts is None:
+            raise ValueError(f"unparseable EXT-X-PROGRAM-DATE-TIME: {matches[-1]!r}")
+        stamp, fraction, sign, hours, minutes = parts.groups()
+        # No offset means UTC, which is what this class documents the tag as;
+        # it is never read as this machine's local time.
+        offset = timedelta(hours=int(hours or 0), minutes=int(minutes or 0))
+        wall = datetime.fromisoformat(stamp).replace(
+            microsecond=int((fraction or "")[:6].ljust(6, "0")),
+            tzinfo=timezone(-offset if sign == "-" else offset),
+        )
+        return wall.astimezone(timezone.utc)
 
-    def refresh(self, current_pts_ms, force=False):
-        """Re-anchor from the live playlist. Cheap enough to call often; only
-        does real work every REFRESH_INTERVAL_S unless force=True (reconnect).
+    def refresh(self, current_pts_ms):
+        """Anchor this epoch, or re-anchor it from the live playlist. Cheap
+        enough to call on every frame. The first call after construction or
+        reset() always anchors: from the playlist's date tag if it can be
+        fetched, otherwise from the machine clock. After that a
+        program-date-time anchor is refreshed every REFRESH_INTERVAL_S, and a
+        wall-clock anchor is left alone until reset().
 
-        Returns True if the anchor was updated, False if skipped or a fetch
-        failed - a failed refresh just means the previous anchor keeps being
-        extrapolated a bit longer, never a crash.
+        Returns True if a program-date-time anchor was set, False otherwise -
+        a failed refresh just means the previous anchor keeps being
+        extrapolated until the next attempt, never a crash.
         """
-        if not self.supports_program_date_time:
+        if self.time_source == "epoch_wall_clock":
             return False
-        now = time.monotonic()
-        if not force and (now - self._last_refresh_at) < self.REFRESH_INTERVAL_S:
+        if self.anchor_wall is None:
+            # Read before the fetch below, which can block for its whole
+            # timeout: if this becomes the anchor it has to be the moment
+            # this frame was decoded, not the moment the fetch gave up.
+            now = _utc_now()
+        elif time.monotonic() - self._last_attempt_at < self.REFRESH_INTERVAL_S:
             return False
-        try:
-            if self._variant_url is None:
-                self._variant_url = self._resolve_variant_url()
-            _, text = self._fetch(self._variant_url)
-            wall = self._parse_program_date_time(text)
-        except Exception:
-            return False
+        wall = None
+        if self.supports_program_date_time:
+            try:
+                if self._variant_url is None:
+                    self._variant_url = self._resolve_variant_url()
+                _, text = self._fetch(self._variant_url)
+                wall = self._parse_program_date_time(text)
+            except Exception:
+                pass
+            finally:
+                # Stamped when the attempt ends, and on failure too: the
+                # interval is then time spent decoding between fetches, even
+                # when each fetch hangs for its full timeout. Stamping only on
+                # success is what let a failing playlist be refetched on
+                # every frame.
+                self._last_attempt_at = time.monotonic()
         if wall is None:
+            if self.anchor_wall is None:
+                self.anchor_wall = now
+                self.anchor_pts_ms = current_pts_ms
+                self.time_source = "epoch_wall_clock"
             return False
 
         # How far we slipped behind live since the previous anchor. `wall` is
@@ -243,22 +333,24 @@ class ProgramDateTimeAnchor:
 
         self.anchor_wall = wall
         self.anchor_pts_ms = current_pts_ms
-        self._last_refresh_at = now
+        self.time_source = "program_date_time"
         return True
 
     def reset(self):
         """Drop the anchor (used on reconnect/epoch bump so a stale anchor is
-        never extrapolated across a discontinuity)."""
+        never extrapolated across a discontinuity). The next refresh() anchors
+        at once, so the new epoch is anchored on its first frame."""
         self.anchor_wall = None
         self.anchor_pts_ms = None
-        self._last_refresh_at = 0.0
+        self.time_source = None
+        self._last_attempt_at = None
         # A reconnect re-enters at the live edge, so accumulated slippage
         # from the previous connection no longer describes where we are.
         self.drift_since_connect = 0.0
 
     def seen_at(self, pts_ms):
         """Best-known absolute UTC datetime for a frame at this pts_ms, or
-        None if never successfully anchored (e.g. every playlist fetch failed)."""
+        None before the epoch's first refresh()."""
         if self.anchor_wall is None:
             return None
         delta_s = (pts_ms - self.anchor_pts_ms) / 1000.0
@@ -280,15 +372,21 @@ class LiveFrameReader:
     first hiccup is useless for a camera that runs for days.
     """
 
-    def __init__(self, url, buffer=2, reconnect=True, max_retries=0, name="live",
+    # Reconnect waits double from 2s up to this cap (GOV-ING-006), after a
+    # failed open and after a drop alike.
+    RECONNECT_BACKOFF_CAP_S = 30.0
+    # A connection that delivered frames for this long was healthy, so the
+    # next wait starts from 2s again. One that died sooner counts as another
+    # failure: a source that accepts and then drops us is not hammered.
+    STABLE_CONNECTION_S = 10.0
+
+    def __init__(self, url, buffer=2, reconnect=True,
                  max_drift_seconds=6.0, fallback_url=None, timestamp_url=None):
         self.url = url
         self.fallback_url = fallback_url if fallback_url and fallback_url != url else None
         self.timestamp_url = timestamp_url or url
         self.queue = queue.Queue(maxsize=max(1, buffer))
         self.reconnect = reconnect
-        self.max_retries = max_retries  # 0 = unlimited
-        self.name = name
         # Reconnect once this connection has fallen this far behind the live
         # edge, so the detector keeps showing roughly what the operator is
         # watching rather than drifting further behind for the whole run.
@@ -307,7 +405,7 @@ class LiveFrameReader:
         self.stall_timeout = 180.0  # give up only after a long silence
         self.dropped = 0
         self.reconnects = 0
-        self.last_frame_at = None
+        self.backoff_waits = collections.deque(maxlen=16)  # recent waits, seconds
         self.width = 0
         self.height = 0
         self.fps = 0.0
@@ -317,16 +415,17 @@ class LiveFrameReader:
 
         # -- absolute time anchoring (see ProgramDateTimeAnchor) --
         # Frames may come from RTSP while absolute time comes from the same
-        # camera's HLS program-date-time metadata. The pairing is refreshed
-        # against the current frame PTS and reset on every reconnect/transport
-        # switch; frame-arrival wall time is never substituted.
+        # camera's HLS program-date-time metadata, or failing that from one
+        # machine-clock reading per epoch. The pairing is reset on every
+        # reconnect/transport switch; per-frame arrival time is never used.
         self._anchor = ProgramDateTimeAnchor(self.timestamp_url)
         self.epoch_id = 0
         self._last_pts_ms = None  # last raw pts seen, to detect a discontinuity
-        # Set by poll()/read() to describe the frame just returned.
+        # Set by poll() to describe the frame just returned.
         self.last_pts_ms = None
         self.last_epoch_id = None
         self.last_seen_at = None
+        self.last_time_source = None
 
     # -- lifecycle ---------------------------------------------------------
 
@@ -346,7 +445,8 @@ class LiveFrameReader:
         if self.fallback_url:
             candidates.append(self.fallback_url)
         for candidate in candidates:
-            cap = cv2.VideoCapture(candidate, cv2.CAP_FFMPEG)
+            with _native_stderr_redacted():
+                cap = cv2.VideoCapture(candidate, cv2.CAP_FFMPEG)
             if not cap.isOpened():
                 cap.release()
                 continue
@@ -360,6 +460,15 @@ class LiveFrameReader:
             return cap
         return None
 
+    def _wait_to_reconnect(self, attempt, why):
+        """Back off before reconnect number `attempt` of a run of failures:
+        2s, 4s, 8s ... capped at RECONNECT_BACKOFF_CAP_S. Stays responsive to
+        stop(), and returns True if that is what ended the wait."""
+        delay = min(2.0 ** attempt, self.RECONNECT_BACKOFF_CAP_S)
+        self.backoff_waits.append(delay)
+        print(f"[feed] stream {why}; reconnecting in {delay:.0f}s (attempt {attempt})", flush=True)
+        return self.stopped.wait(delay)
+
     def _reader(self):
         attempt = 0
         first_connection = True
@@ -368,15 +477,13 @@ class LiveFrameReader:
             if cap is None:
                 attempt += 1
                 self._error = "stream did not open"
-                if not self.reconnect or (self.max_retries and attempt >= self.max_retries):
-                    break
-                # Back off, but stay responsive to stop().
-                if self.stopped.wait(min(2 * attempt, 15)):
+                if not self.reconnect or self._wait_to_reconnect(attempt, "did not open"):
                     break
                 self.reconnects += 1
                 continue
 
-            attempt = 0
+            connected_at = time.monotonic()
+            why = "dropped"
             self.connected.set()
 
             if not first_connection:
@@ -386,7 +493,6 @@ class LiveFrameReader:
             first_connection = False
             self._anchor.reset()
             self._last_pts_ms = None
-            anchored = False
 
             while not self.stopped.is_set():
                 success, frame = cap.read()
@@ -399,11 +505,16 @@ class LiveFrameReader:
                     # restarting mid-connection. New epoch, fresh anchor.
                     self.epoch_id += 1
                     self._anchor.reset()
-                    anchored = False
                 self._last_pts_ms = pts_ms
 
-                if self._anchor.refresh(pts_ms, force=not anchored):
-                    anchored = True
+                # Every frame asks; the anchor decides what is due (it anchors
+                # at once after a reset, then refreshes on its own pace).
+                unanchored = self._anchor.time_source is None
+                refreshed = self._anchor.refresh(pts_ms)
+                if unanchored:
+                    print(f"[feed] epoch {self.epoch_id}: time anchored from "
+                          f"{self._anchor.time_source}", flush=True)
+                if refreshed:
                     # Fell too far behind live: drop this connection so the
                     # loop below reopens at the live edge. Deliberately reuses
                     # the ordinary reconnect path (epoch bump, anchor reset,
@@ -416,12 +527,23 @@ class LiveFrameReader:
                     if (self.reconnect and self.max_drift_seconds
                             and self._anchor.drift_since_connect > self.max_drift_seconds):
                         self.resyncs += 1
+                        why = "fell behind live"
                         break
 
-                self._push((frame, pts_ms, self.epoch_id))
+                # seen_at is fixed here, on the reader thread, under the
+                # anchor and epoch this frame was decoded in. By the time the
+                # frame is polled the anchor may belong to a later epoch, and
+                # extrapolating that one back to this pts gives a wrong time.
+                self._push((frame, pts_ms, self.epoch_id, self._anchor.seen_at(pts_ms),
+                            self._anchor.time_source))
 
             cap.release()
             if not self.reconnect or self.stopped.is_set():
+                break
+            if time.monotonic() - connected_at >= self.STABLE_CONNECTION_S:
+                attempt = 0
+            attempt += 1
+            if self._wait_to_reconnect(attempt, why):
                 break
             self.reconnects += 1
 
@@ -430,8 +552,8 @@ class LiveFrameReader:
         self.queue.put(_EOS)
 
     def _push(self, item):
-        """Enqueue a (frame, pts_ms, epoch_id) item, discarding the oldest if
-        we are behind."""
+        """Enqueue a (frame, pts_ms, epoch_id, seen_at, time_source) item,
+        discarding the oldest if we are behind."""
         try:
             self.queue.put_nowait(item)
         except queue.Full:
@@ -457,9 +579,10 @@ class LiveFrameReader:
         can take 30s to time out, and a loop that blocks through that leaves the
         window unresponsive - keypresses and the close button included.
 
-        On "frame", last_pts_ms/last_epoch_id/last_seen_at describe that same
-        frame (last_seen_at is the best-known absolute UTC datetime, or None
-        if the stream has never been successfully anchored yet).
+        On "frame", last_pts_ms/last_epoch_id/last_seen_at/last_time_source
+        describe that same frame (last_seen_at is the best-known absolute UTC
+        datetime, worked out when the frame was decoded, and last_time_source
+        says whether it rests on "program_date_time" or "epoch_wall_clock").
         """
         try:
             item = self.queue.get(timeout=timeout)
@@ -469,35 +592,12 @@ class LiveFrameReader:
             return "waiting", None
         if item is _EOS:
             return "eos", None
-        frame, pts_ms, epoch_id = item
-        self.last_frame_at = time.time()
+        frame, pts_ms, epoch_id, seen_at, time_source = item
         self.last_pts_ms = pts_ms
         self.last_epoch_id = epoch_id
-        self.last_seen_at = self._anchor.seen_at(pts_ms)
+        self.last_seen_at = seen_at
+        self.last_time_source = time_source
         return "frame", frame
-
-    def read(self, timeout=None):
-        """Blocking read. Returns the newest frame, or None when finished.
-
-        An empty queue is not the end of the stream: a reconnect can legitimately
-        take a minute. Waiting is only abandoned after `stall_timeout` of total
-        silence, or once the reader thread has actually given up.
-        """
-        deadline = time.time() + (timeout if timeout is not None else self.stall_timeout)
-        while True:
-            status, frame = self.poll(timeout=1.0)
-            if status == "frame":
-                return frame
-            if status == "eos":
-                return None
-            if time.time() >= deadline:
-                self._error = "stream stalled"
-                return None
-
-    @property
-    def waiting(self):
-        """True when the reader is between connections."""
-        return not self.finished.is_set() and self.queue.empty()
 
     def stop(self):
         self.stopped.set()
@@ -507,149 +607,3 @@ class LiveFrameReader:
         except queue.Empty:
             pass
         self.thread.join(timeout=3.0)
-
-
-def buffer_advice(width, height, buffer, infer_fps=20.0, segment_s=10.0):
-    """Describe what a given buffer depth costs and covers.
-
-    Frames arrive in 10s bursts and then stop. A buffer only smooths that gap if
-    it holds enough frames to keep the consumer fed through it, and full-res
-    frames are not cheap: 1280x960x3 is 3.7 MB each.
-    """
-    per_frame = width * height * 3 / 1e6  # MB
-    needed = int(infer_fps * segment_s)
-    return (f"~{per_frame * buffer:.0f} MB, covers {buffer / infer_fps:.1f}s "
-            f"of the ~{segment_s:.0f}s segment gap (~{needed} frames covers it fully)")
-
-
-# --------------------------------------------------------------------------
-# Probing
-# --------------------------------------------------------------------------
-
-def probe(camera, seconds=0.0):
-    """Check whether a camera's HLS stream opens and decodes.
-
-    With `seconds > 0` the stream is sampled for that long and the delivered
-    frame rate is measured. Throughput is what actually decides whether a camera
-    is usable: streams on this network range from ~3 to ~22 FPS, and the slow
-    ones stall for up to 30s at a time regardless of how fast inference is.
-    """
-    url = hls_url(camera)
-    t0 = time.time()
-    cap = cv2.VideoCapture(url, cv2.CAP_FFMPEG)
-    open_s = time.time() - t0
-    base = {"id": camera["id"], "seconds": open_s, "shape": None,
-            "fps": None, "stalls": 0}
-
-    if not cap.isOpened():
-        cap.release()
-        return {**base, "ok": False, "reason": "open failed"}
-
-    success, frame = cap.read()
-    if not success:
-        cap.release()
-        return {**base, "ok": False, "reason": "opened but no frame"}
-    base["shape"] = frame.shape
-
-    if seconds > 0:
-        n, stalls = 1, 0
-        start = last = time.time()
-        while time.time() - start < seconds:
-            success, _ = cap.read()
-            now = time.time()
-            if not success:
-                break
-            if now - last > 1.0:
-                stalls += 1
-            last = now
-            n += 1
-        elapsed = time.time() - start
-        base["fps"] = n / elapsed if elapsed else 0.0
-        base["stalls"] = stalls
-
-    cap.release()
-    return {**base, "ok": True, "reason": ""}
-
-
-def probe_all(cameras, workers=8, seconds=0.0):
-    import concurrent.futures as cf
-    # Measuring throughput in parallel makes the streams compete for bandwidth
-    # and understates every one of them, so timed probes run serially.
-    if seconds > 0:
-        return [probe(c, seconds) for c in cameras]
-    with cf.ThreadPoolExecutor(max_workers=workers) as ex:
-        return list(ex.map(probe, cameras))
-
-
-# --------------------------------------------------------------------------
-# CLI
-# --------------------------------------------------------------------------
-
-def main():
-    parser = argparse.ArgumentParser(description="Camera feed discovery")
-    parser.add_argument("--list", action="store_true", help="List cameras from the API")
-    parser.add_argument("--probe", action="store_true",
-                        help="Test which cameras actually decode (slow)")
-    parser.add_argument("--id", type=str, default=None, help="Restrict to one camera id")
-    parser.add_argument("--seconds", type=float, default=0.0,
-                        help="With --probe, sample each stream this long to "
-                             "measure delivered FPS (e.g. 15). Runs serially.")
-    args = parser.parse_args()
-
-    if not (args.list or args.probe):
-        args.list = True
-
-    quiet_ffmpeg()
-    cameras = fetch_cameras()
-    if args.id:
-        cameras = [c for c in cameras if str(c["id"]) == str(args.id)]
-        if not cameras:
-            print(f"No camera with id {args.id}")
-            return
-
-    if args.list:
-        print(f"{len(cameras)} cameras\n")
-        print(f"{'id':>4}  {'codec':6} {'resolution':12} {'fps':>6}  location")
-        print("-" * 78)
-        for c in cameras:
-            dims = f"{c.get('width')}x{c.get('height')}" if c.get("width") else "-"
-            print(f"{c['id']:>4}  {c.get('codec') or '-':6} {dims:12} "
-                  f"{c.get('fps') or 0:>6.1f}  {c.get('location', '')[:38]}")
-
-    if args.probe:
-        mode = f", sampling {args.seconds:.0f}s each" if args.seconds else ""
-        print(f"\nProbing {len(cameras)} streams{mode} (this takes a while)...\n")
-        results = probe_all(cameras, seconds=args.seconds)
-        by_id = {str(c["id"]): c for c in cameras}
-        working = [r for r in results if r["ok"]]
-
-        header = f"{'id':>4}  {'status':6} {'codec':6} {'decoded':12} {'open':>5}"
-        if args.seconds:
-            header += f" {'fps':>6} {'stalls':>7}"
-        print(header + "  location")
-        print("-" * (92 if args.seconds else 78))
-
-        for r in sorted(results, key=lambda r: int(r["id"])):
-            c = by_id[str(r["id"])]
-            shape = f"{r['shape'][1]}x{r['shape'][0]}" if r["shape"] else r["reason"]
-            line = (f"{r['id']:>4}  {'OK' if r['ok'] else 'FAIL':6} "
-                    f"{c.get('codec') or '-':6} {shape:12} {r['seconds']:>5.1f}")
-            if args.seconds:
-                fps = f"{r['fps']:.1f}" if r["fps"] is not None else "-"
-                line += f" {fps:>6} {r['stalls']:>7}"
-            print(line + f"  {c.get('location', '')[:30]}")
-
-        print(f"\n{len(working)}/{len(results)} streams decoded.")
-        if working:
-            ranked = sorted(working, key=lambda r: int(r["id"]))
-            print("Working ids: " + " ".join(str(r["id"]) for r in ranked))
-            if args.seconds:
-                best = sorted((r for r in working if r["fps"]),
-                              key=lambda r: -r["fps"])[:5]
-                if best:
-                    print("Fastest:     " + ", ".join(
-                        f"{r['id']} ({r['fps']:.1f} fps)" for r in best))
-
-
-if __name__ == "__main__":
-    main()

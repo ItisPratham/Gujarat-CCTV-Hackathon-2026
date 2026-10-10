@@ -36,6 +36,9 @@ from app.routers import (
 )
 
 logging.basicConfig(level=logging.INFO)
+# httpx logs every upstream request URL at INFO (httpcore the host at DEBUG): keep sandbox endpoints out of the log.
+logging.getLogger("httpx").setLevel(logging.WARNING)
+logging.getLogger("httpcore").setLevel(logging.WARNING)
 # Mirror this process's log output into an in-memory ring buffer so the
 # operator console's Logs panel can stream it live (see log_stream.py and
 # routers/logs.py). Installed at import time, before uvicorn emits anything.

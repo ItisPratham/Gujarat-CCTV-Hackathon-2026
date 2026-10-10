@@ -74,6 +74,7 @@ Deliberately denormalised — `department`, `ownership`, `camera_type` are const
 | `storage_location` | text | yes | Operator — where footage actually lives (proves Model 1+2, not Model 4) |
 | `retention_days` | int | yes | Operator — real range is 7 to 15+ |
 | `metadata_confidence` | text | yes | `confirmed` \| `inferred` — see §5 |
+| `installed_on` | date | yes | Operator — install date; the gap report measures age from it, and a camera without one is reported as age unknown |
 | `is_live` | bool | yes | API `live` |
 | `last_successful_connect` | timestamptz | yes | Written by probe/pipeline — this **is** camera health |
 | `health_reason` | text | yes | Latest failed probe reason; cleared on a successful probe |
@@ -171,6 +172,8 @@ A Model 1 deliverable (playbook §3). Three sections; the second is the stronges
 **Coverage gaps.** Cameras per district/region derived from geocoded coordinates. Identifies clustering (e.g. multiple cameras in Junagadh) against districts with none.
 
 **Health / ageing gaps.** Cameras where `is_live = false`, `last_successful_connect` is stale, or resolution/bitrate falls below a usable threshold. Include `transport_ok = 'none'`.
+
+As built since 2026-10-10 the report has four sections, not three: ageing is its own section, measured from `installed_on` (seven years or more, or age unknown when no date is recorded), and the health signals above stay in a separate health section. A "Scope:" line says which departments were counted. Coverage is by nearest district centroid, not district boundaries.
 
 Export as HTML and PDF. Runs on: `latitude`, `longitude`, `anpr_viable`, `width`/`height`/`fps`/`codec`, `is_live`, `last_successful_connect`, `department`. Requires nothing from `connectivity`, `storage_location`, or `retention_days` — those can stay sparse.
 

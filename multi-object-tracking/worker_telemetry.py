@@ -31,7 +31,7 @@ import os
 import tempfile
 import threading
 import time
-from collections import Counter, defaultdict
+from collections import Counter, defaultdict, deque
 
 import cv2
 import numpy as np
@@ -179,15 +179,13 @@ class TelemetryWriter:
         self._last_snapshot = 0.0
         self._last_status = 0.0
 
-        # Motion trails, the same ones car_tracking_live.py draws -- the
-        # headless workers were tracking paths all along and simply had
-        # nowhere to show them, so the detector view rendered boxes with no
-        # sense of direction. Kept here rather than in each worker so vehicle
-        # and person modes get identical behaviour from one implementation.
+        # Motion trails: the headless workers were tracking paths all along
+        # and simply had nowhere to show them, so the detector view rendered
+        # boxes with no sense of direction. Kept here rather than in each
+        # worker so vehicle and person modes get identical behaviour from
+        # one implementation.
         #
-        # Unlike the interactive scripts (which run for a video's length and
-        # can leak track history harmlessly), a worker runs for days, so
-        # trails are pruned: `trail_ttl_frames` after a track was last seen
+        # A worker runs for days, so trails are pruned: `trail_ttl_frames` after a track was last seen
         # its history is dropped, bounding memory on a busy junction where
         # ids accumulate continuously.
         self.trail_length = trail_length
@@ -252,16 +250,15 @@ class TelemetryWriter:
         for box, track_id in zip(boxes, track_ids):
             trail = self._trails.get(track_id)
             if trail is None:
-                trail = tc.new_trail(self.trail_length)
+                trail = deque(maxlen=self.trail_length)
                 self._trails[track_id] = trail
             # Ultralytics boxes are xywh in centre form, so (x, y) is already
             # the point we want to trace.
             trail.append((float(box[0]), float(box[1])))
             self._trail_last_seen[track_id] = self.frames
 
-        # Pruning is the difference between this and the interactive scripts'
-        # defaultdict, which never forgets a track. Swept periodically rather
-        # than every frame: it is bookkeeping, not per-frame work.
+        # Swept periodically rather than every frame: it is bookkeeping, not
+        # per-frame work.
         if self.frames % 60 == 0 and self._trail_last_seen:
             cutoff = self.frames - self.trail_ttl_frames
             for track_id in [t for t, seen in self._trail_last_seen.items() if seen < cutoff]:

@@ -6,11 +6,12 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db import Base
 
-# Only the one catalogue shape this project has actually seen (see
+# The two catalogue shapes this project has actually seen (see
 # app/pipeline/catalogue_sources.py's adapter registry). Extend both this
-# and the registry together when a genuinely different source schema shows
-# up -- never accept an unvalidated adapter string.
-ADAPTERS = ("sentinel_default",)
+# and the registry together, with a migration for the check constraint,
+# when a genuinely different source schema shows up -- never accept an
+# unvalidated adapter string.
+ADAPTERS = ("sentinel_default", "gov_feed")
 
 
 class CatalogueSource(Base):

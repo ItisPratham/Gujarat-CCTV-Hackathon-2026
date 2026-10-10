@@ -5,9 +5,6 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db import Base
 
-ENTITY_TYPES = ("vehicle_plate",)  # only kind this build supports; kept as a
-# real constraint (not free text) so a future entity type is a deliberate
-# schema change, not a silent string that never matches anything.
 SEVERITIES = ("low", "medium", "high")
 
 

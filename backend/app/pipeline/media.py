@@ -24,15 +24,11 @@ fixes all four at once, and is required for browser playback anyway.
 import asyncio
 import hashlib
 import json
-import logging
 import platform
 import subprocess
 from fractions import Fraction
 from pathlib import Path
 
-from app.config import get_settings
-
-logger = logging.getLogger("sentinel.pipeline.media")
 
 # ffprobe/ffmpeg exit non-zero, or write nothing usable, in ways worth
 # distinguishing so a rejected upload gets an honest reason.
