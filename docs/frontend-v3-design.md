@@ -108,6 +108,28 @@ The selection is stored in `localStorage` under `sentinel-live-wall-cameras` as 
 
 The selection only decides which tiles are listed. The department, ANPR and analytics filters apply on top of it. The Preview limit and viewport gating still decide which of the listed tiles play, and the selection adds no players. The focused camera is looked up in the full camera list, so a camera opened by URL is shown even when it is not in the selection.
 
+### Tile transport
+
+A wall tile that holds a player slot tries the local WebRTC relay first, like the focused player, and plays HLS if the relay cannot serve it. The reason is the gateway: on 2026-10-10 its RTSP host carried three streams cleanly where its HLS host carried one ([sandbox-access.md](sandbox-access.md)). The Preview limit still decides how many tiles play, and its default and options are unchanged.
+
+`CameraTile.jsx` uses the same `useWebRtcPlayer` hook as `FocusedPlayer.jsx`. A tile leaves the relay for HLS when:
+
+- the backend answers `503` because every relay is being watched,
+- the offer fails for any other reason,
+- no video frame has decoded 12 seconds after the answer,
+- decoded frames stop for 8 seconds, or
+- the connection fails or stays disconnected for 4 seconds.
+
+The frame checks read `framesDecoded` from the connection's statistics every 2 seconds. They are what moves an HEVC camera to HLS in a browser that cannot decode it over WebRTC, so the console keeps no list of camera ids or codecs. They pause while the tab is hidden. The two limits are constants at the top of `useWebRtcPlayer.js`; the first one has to outlast a camera's keyframe interval, because MediaMTX cannot ask an RTSP source for a keyframe.
+
+A tile that has moved to HLS stays there for as long as it is mounted. It does not try the relay again by itself. Focusing the camera, changing a filter, or reloading the page mounts it again. The focused player keeps its retry badge and now has the same frame checks, since they live in the hook.
+
+A small chip in the tile's top left corner names the transport: `webrtc`, `hls (fallback)`, or `hls (relay full)`. The existing playback badge reads `connecting` until the first frame decodes and `connected` after it.
+
+The focused player sends `?focus=1` with its offer, which gives it a relay ahead of the tiles when the budget is full ([api.md](api.md)). The focused camera is not also drawn as a tile, and the backend keeps one relay per camera in any case, so clicking a tile to focus it reuses the relay that tile was playing from.
+
+`client/` is left as it was. Its focused player dropped WebRTC on purpose and its tiles have their own poster logic.
+
 ## Directory Structure
 
 ```

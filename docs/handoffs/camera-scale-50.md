@@ -108,7 +108,7 @@ For live video, cheapest first:
 
 1. Spend the HLS budget on fewer tiles. Done: the default is 3 and the forward buffer is 10 seconds. Still to do: start tiles one at a time, and give `frontend-v3` the strip cap and `usePolling` that `client/` already has. A still in tiles that are not playing would need frames written to disk, which the owner's constraint rules out unless they say otherwise.
 2. Stop wasting the budget. Done, as listed under "Fixed on 2026-10-08". No segment is cached.
-3. Take the wall off the HLS host. A local MediaMTX relay can read each camera once over RTSP and serve both the browser and the worker. RTSP showed no 2 Mbps ceiling. It needs MediaMTX installed, sustained WebRTC playback has not been proven in a desktop browser here, the six HEVC cameras will not play over WebRTC in Chrome, and one client should stay at six streams or fewer.
+3. Take the wall off the HLS host. A local MediaMTX relay can read each camera once over RTSP and serve both the browser and the worker. RTSP showed no 2 Mbps ceiling. It needs MediaMTX installed. Built for the browser on 2026-10-10 with a budget of four streams (see "Solution 3, built on 2026-10-10"); workers still open their own connections.
 4. Ask the organisers whether the 2 Mbps is a limit per client and whether the venue gateway is the same one.
 
 For ANPR:
@@ -123,6 +123,47 @@ On the day: start the backend without `--reload`. A restart kills every worker a
 ## WebRTC through the relay, seen on 2026-10-10
 
 The project owner started the backend with MediaMTX installed, signed in, focused a camera, and reported that the RTSP path works: the focused camera plays over WebRTC through our WHEP proxy. This is the first time that has been seen in a desktop browser in this repository. Not recorded: which camera, for how long, or whether an HEVC camera was tried.
+
+## Solution 3, built on 2026-10-10: wall tiles on the relay
+
+Built in `frontend-v3` and the backend. `client/` is unchanged: its focused player dropped WebRTC on purpose and its tiles have their own poster logic.
+
+- A wall tile that holds a player slot asks for the WebRTC relay first, as the focused player does, and plays HLS if the relay cannot serve it. The Preview limit, its default of 3, and viewport gating are unchanged.
+- A tile moves to HLS by itself when the offer is refused or fails, when no frame has decoded 12 seconds after the answer, when decoded frames stop for 8 seconds, or when the connection drops. It stays on HLS until it is mounted again. The frame check counts `framesDecoded`, so an HEVC camera the browser cannot decode falls back without a list of camera ids. The check lives in `useWebRtcPlayer.js`, so the focused player has it too. It pauses while the tab is hidden.
+- `MAX_CONCURRENT_WEBRTC_RELAYS` defaults to 4 (was 2). One relay serves every viewer of its camera. At the cap a new camera takes the slot of the least recently offered relay that has no reader in MediaMTX. If every relay is watched, a tile's offer gets `503` and the tile plays HLS. The focused player sends `?focus=1` and takes the least recently offered relay instead; the tile that was on it falls back to HLS.
+- Two relays start at a time.
+- The offer route returns its database connection before it waits on the relay.
+- A relay that is running with no stream when the start timeout ends is stopped. ffmpeg has a 15-second socket timeout on RTSP input. An offer made while MediaMTX is down fails at once, starts no ffmpeg, and leaves the RTSP-down switch alone. The supervisor starts MediaMTX again if it exits.
+- Each playing tile shows its transport in a small chip: `webrtc`, `hls (fallback)`, or `hls (relay full)`.
+
+Changed: `backend/app/pipeline/webrtc_relay.py`, `backend/app/routers/webrtc.py`, `backend/app/config.py`, `backend/scripts/webrtc_relay_budget_test.py` (new, in CI), `backend/scripts/webrtc_rtsp_down_test.py`, `backend/scripts/analytics_source_selection_test.py`, `frontend-v3/src/hooks/useWebRtcPlayer.js`, `frontend-v3/src/views/Live/CameraTile.jsx`, `frontend-v3/src/views/Live/FocusedPlayer.jsx`, `frontend-v3/src/style.css`, and the docs named in the commit.
+
+Verified on this machine with synthetic sources only. No connection to the sandbox was opened, the backend was not started, and nothing was written to disk but logs and MediaMTX's config.
+
+| Check | Result |
+|---|---|
+| `webrtc_relay_budget_test.py` (stubs, no network) | Passes. Each rule above fails the script when it is removed from the code (six mutations tried). |
+| Four offers at once through the real route, real ffmpeg and a scratch MediaMTX on spare ports, sources `testsrc2` at 640x360 and 15 frames a second | MediaMTX ready in 0.09 s. Relays ready after 3.0, 3.0, 4.6, and 6.9 s, so two at a time. Paths: three H264, one H265. |
+| Readers (ffmpeg RTSP clients) on the four paths, two on one of them | Attached in 0.2 s. Two readers on one path, one relay process. |
+| A fifth camera at the cap with all four watched | `503` in 16 ms. All four relays still running. RTSP-down switch not set. |
+| The same after one reader left (0.7 s to detach) | The fifth camera's relay was up in 3.1 s in that slot. The oldest relay, which was watched, stayed. |
+| A `focus` offer with all four watched | Relay up in 3.8 s. The least recently offered relay was stopped. |
+| A relay's ffmpeg killed | Replaced by the next offer in 4.0 s. |
+| A source that stops sending with its socket open (source MediaMTX frozen with `SIGSTOP`) | ffmpeg with the relay's input arguments exited after 30.6 s. Without `-timeout` it was still running after 30 s. |
+| MediaMTX killed | Offer answered `502` in 0.3 ms with no ffmpeg started. The supervisor step restarted it in 0.23 s and the next relay was ready 3.6 s after its offer. |
+| The real `CameraTile` and `useWebRtcPlayer` in a desktop Chromium (the Vite dev server, a `fetch` shim sending WHEP to the scratch MediaMTX) | Four tiles played at once, three H.264 and one HEVC, chips `webrtc`, badges `connected`. The HEVC tile decoded 1,296 frames in about 86 seconds. A fifth tile given `503` showed `hls (relay full)`. |
+| Fallback in that browser | Source killed: the tile showed `hls (fallback)` 11.8 s later. Relay frozen: 10.4 s. A tile mounted on a frozen relay (answer `201`, no frames): 12.3 s. The other tiles kept playing each time. Unmounting a tile removed its reader from MediaMTX. |
+| The six offline scripts, backend `pytest`, `npm run lint` and `npm run build` in `frontend-v3/` | All pass, exit 0. |
+
+Not verified:
+
+- Nobody has watched sandbox cameras on the wall through the relay. The browser run above did not pass through our WHEP proxy or a signed-in console, and HLS after a fallback was not exercised because no backend was running.
+- The browser pane reported the page as hidden. Frames decoded anyway. For the fallback timings the page's `document.hidden` was overridden to false, since the frame check pauses on a hidden tab.
+- The sandbox cameras' keyframe interval is not known. The 12-second limit for a first frame is a guess from the 6-second HLS segments. If H.264 tiles turn to `hls (fallback)` about 12 seconds after a `201`, raise `FIRST_FRAME_TIMEOUT_MS` in `useWebRtcPlayer.js`.
+- Whether the six HEVC cameras play over WebRTC in the presentation browser. This Chromium decoded a synthetic HEVC stream; the fallback is there if another browser does not.
+- What the gateway does at its loop restart. If it closes the RTSP stream the relay ends, and the tile moves to HLS and stays there until it is mounted again.
+
+Known limits, left as they are: the RTSP-down switch is still one flag for the whole backend, so a camera whose RTSP will not open (`cam25` on 2026-10-08) sends new tiles to HLS for two minutes; a relay nobody watches keeps reading the gateway for up to about 135 seconds and spends watch time; the backend cannot tell two operators' focused players apart.
 
 ## Pre-submission checklist
 
@@ -173,7 +214,7 @@ The detector figures are for the detector alone on a noise frame; tracking, plat
 
 ## Current failure or blocker
 
-On 2026-10-10 the gateway's RTSP host answered `401` to the same sign-in pair that worked on 2026-10-08 ([sandbox-access.md](../sandbox-access.md)). Solution 3, live video through a local MediaMTX relay, was started that day and stopped at this point: nothing was built. Workers cannot open a camera either until the credentials are sorted out.
+On 2026-10-10 the gateway's RTSP host answered `401` to the same sign-in pair that worked on 2026-10-08 ([sandbox-access.md](../sandbox-access.md)). The likely cause is the account's watch-time cooldown. Solution 3 was built later the same day, after RTSP was accepting streams again, and is proven on synthetic streams only. During a cooldown workers and the relay cannot open a camera, and the wall stays on HLS.
 
 At 18:07 IST the same day one metadata probe of `cam01` with the same pair opened. Only that camera was tried, once. Rerun `gateway_timing.py rtsp 1` before treating RTSP as back.
 
@@ -181,7 +222,7 @@ Finding 8 is addressed by the epoch anchor in ADR 0005, which is proposed and no
 
 ## Next smallest action
 
-Sign in to the console in a browser, open the Live view, and watch three tiles for five minutes with DevTools open (checks 5 and 6). Then decide the time anchor (solution 6).
+Sign in to the console in Chrome on the backend's machine, open the Live view, and follow "Checking the wall in a browser" in [webrtc-relay-testing.md](../webrtc-relay-testing.md): three tiles should read `webrtc` with one `201` each on `/api/webrtc/<id>/whep` and no `/api/hls/` requests. Keep it short, since every playing tile spends watch time. Then decide the time anchor (solution 6).
 
 ## Decisions made
 
@@ -202,7 +243,7 @@ Left as it was after review: when the gateway drops the session, the old upstrea
 
 ## Local state to recreate
 
-MediaMTX 1.21.2 is installed on this M1 since 2026-10-10, so the next backend start runs it and the focused player in `frontend-v3` tries WebRTC first. While RTSP answers `401` the first attempt fails after 2 to 4 seconds and falls back to HLS; later attempts fail at once for two minutes (see "Added on 2026-10-10"). An earlier version of this note said that setting `MEDIAMTX_BIN` to a missing name skips the attempt. It does not. The relay's ffmpeg starts whether or not MediaMTX is running, and the player tries WebRTC for any camera with a stream URL. The registry holds the 30 synced sandbox cameras that `gateway_timing.py` reads.
+MediaMTX 1.21.2 is installed on this M1 since 2026-10-10, so the next backend start runs it and the focused player and the wall tiles in `frontend-v3` try WebRTC first. While RTSP answers `401` the first attempt fails after 2 to 4 seconds and falls back to HLS; later attempts fail at once for two minutes (see "Added on 2026-10-10"). An earlier version of this note said that setting `MEDIAMTX_BIN` to a missing name skips the attempt. It does not. Until the relay work later that day the relay's ffmpeg started whether or not MediaMTX was running; now an offer fails at once when MediaMTX is down. The player tries WebRTC for any camera with a stream URL. The registry holds the 30 synced sandbox cameras that `gateway_timing.py` reads.
 
 ## Evidence
 
