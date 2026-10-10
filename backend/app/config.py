@@ -175,12 +175,14 @@ class Settings(BaseSettings):
     webrtc_relay_start_timeout_seconds: float = 8.0
     # The focused camera and the wall tiles share these relays, one per
     # camera. Each is one RTSP stream from the gateway, which carried three
-    # cleanly and lost one of six on 2026-10-10 (docs/sandbox-access.md), so
-    # four is the ceiling for one client. Past it a tile plays HLS. A
-    # camera's analytics workers read its relay as well and are never evicted,
-    # so the slots left for other cameras' viewers are four minus the cameras
-    # being analysed (docs/webrtc-relay-testing.md, "Workers on the relay").
-    max_concurrent_webrtc_relays: int = 4
+    # cleanly and lost one of six on 2026-10-10 (docs/sandbox-access.md). Six
+    # is that edge, chosen by the project owner on 2026-10-11 so that three
+    # ANPR cameras leave three slots for viewing; lower it to four if streams
+    # start failing. Past it a tile plays HLS. A camera's analytics workers
+    # read its relay as well and are never evicted, so the slots left for
+    # other cameras' viewers are six minus the cameras being analysed
+    # (docs/webrtc-relay-testing.md, "Workers on the relay").
+    max_concurrent_webrtc_relays: int = 6
 
 
 @lru_cache

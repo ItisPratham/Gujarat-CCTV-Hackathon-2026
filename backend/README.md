@@ -74,7 +74,7 @@ DYLD_LIBRARY_PATH="/opt/homebrew/lib" .venv/bin/uvicorn app.main:app --reload --
 
 At startup the backend idempotently creates the demo super admin from `SUPER_ADMIN_EMAIL`, `SUPER_ADMIN_PASSWORD`, and `SUPER_ADMIN_NAME`. The secret is never embedded in source. Open the UI to sign in or submit a department registration request. Super admins approve department-admin requests; department admins approve employees in their own department. See [ADR 0003](../docs/decisions/0003-department-rbac.md).
 
-Live video in `frontend-v3` plays through a local MediaMTX relay when `mediamtx` is installed, and over the HLS proxy otherwise. `MAX_CONCURRENT_WEBRTC_RELAYS` (default 4) is the number of cameras the relay reads from the gateway at once, shared by the focused player and the wall tiles; a tile past it plays HLS. See [webrtc-relay-testing.md](../docs/webrtc-relay-testing.md).
+Live video in `frontend-v3` plays through a local MediaMTX relay when `mediamtx` is installed, and over the HLS proxy otherwise. `MAX_CONCURRENT_WEBRTC_RELAYS` (default 6) is the number of cameras the relay reads from the gateway at once, shared by the focused player and the wall tiles; a tile past it plays HLS. See [webrtc-relay-testing.md](../docs/webrtc-relay-testing.md).
 
 Except for login, registration submission/options, and static login assets, routes require the HttpOnly browser session. `POST /api/sightings` and `POST /api/analytics/counts` instead require the separate `X-Sentinel-Worker-Token`; local worker subprocesses receive it from `WORKER_API_TOKEN` without writing it to arguments or logs.
 

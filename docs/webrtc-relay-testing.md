@@ -47,7 +47,7 @@ nothing extra needed there.
   its control API are all bound to `127.0.0.1` only.
 - **a per-camera ffmpeg relay**: started on demand, the first time a browser
   POSTs a WHEP offer for that camera (`ensure_relay_running`). Capped at
-  `max_concurrent_webrtc_relays` (`MAX_CONCURRENT_WEBRTC_RELAYS`, default 4),
+  `max_concurrent_webrtc_relays` (`MAX_CONCURRENT_WEBRTC_RELAYS`, default 6),
   shared by the focused camera and the wall tiles; idle relays are reaped
   after `webrtc_relay_idle_timeout_seconds` (default 120s). Nothing starts
   while mediamtx is not running.
@@ -121,7 +121,7 @@ viewer's WHEP session attaches to the same path. This covers every worker
 mode. The gateway URL with the sign-in pair goes to the relay's ffmpeg only;
 the worker's URL is loopback and has no credentials in it.
 
-The slot rule, with `MAX_CONCURRENT_WEBRTC_RELAYS` (default 4) as the number
+The slot rule, with `MAX_CONCURRENT_WEBRTC_RELAYS` (default 6) as the number
 of gateway RTSP streams this backend holds:
 
 - A relay that a worker reads takes one slot, the same slot its viewers use.

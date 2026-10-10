@@ -130,7 +130,7 @@ Built in `frontend-v3` and the backend. `client/` is unchanged: its focused play
 
 - A wall tile that holds a player slot asks for the WebRTC relay first, as the focused player does, and plays HLS if the relay cannot serve it. The Preview limit, its default of 3, and viewport gating are unchanged.
 - A tile moves to HLS by itself when the offer is refused or fails, when no frame has decoded 12 seconds after the answer, when decoded frames stop for 8 seconds, or when the connection drops. It stays on HLS until it is mounted again. The frame check counts `framesDecoded`, so an HEVC camera the browser cannot decode falls back without a list of camera ids. The check lives in `useWebRtcPlayer.js`, so the focused player has it too. It pauses while the tab is hidden.
-- `MAX_CONCURRENT_WEBRTC_RELAYS` defaults to 4 (was 2). One relay serves every viewer of its camera. At the cap a new camera takes the slot of the least recently offered relay that has no reader in MediaMTX. If every relay is watched, a tile's offer gets `503` and the tile plays HLS. The focused player sends `?focus=1` and takes the least recently offered relay instead; the tile that was on it falls back to HLS.
+- `MAX_CONCURRENT_WEBRTC_RELAYS` defaults to 6 since 2026-10-11 (4 on 2026-10-10, 2 before). One relay serves every viewer of its camera. At the cap a new camera takes the slot of the least recently offered relay that has no reader in MediaMTX. If every relay is watched, a tile's offer gets `503` and the tile plays HLS. The focused player sends `?focus=1` and takes the least recently offered relay instead; the tile that was on it falls back to HLS.
 - Two relays start at a time.
 - The offer route returns its database connection before it waits on the relay.
 - A relay that is running with no stream when the start timeout ends is stopped. ffmpeg has a 15-second socket timeout on RTSP input. An offer made while MediaMTX is down fails at once, starts no ffmpeg, and leaves the RTSP-down switch alone. The supervisor starts MediaMTX again if it exits.
@@ -243,7 +243,7 @@ Known limits, left as they are:
 
 - Recovery after a relay dies takes about 16 seconds, because the reader's second attempt lands just before the restarted path is ready.
 - A WebRTC tile on a camera whose relay stops falls back to HLS and stays there until it is mounted again, as before. That now includes a relay stopped for a backwards timestamp.
-- With three ANPR cameras only one camera without a worker can play over WebRTC. Raise `MAX_CONCURRENT_WEBRTC_RELAYS` if that pinches.
+- The owner raised `MAX_CONCURRENT_WEBRTC_RELAYS` to 6 on 2026-10-11, so three ANPR cameras leave three slots for viewing. Six RTSP streams is where the gateway lost one of six on 2026-10-10; drop back to 4 if tiles start falling back to HLS.
 - A worker that started direct stays direct until it is restarted. HLS-only cameras are not shared.
 - Pressing stop while a start is still waiting on its relay answers 404, and the worker then appears. The supervisor corrects it for vehicle modes; for person and suspicious, press stop again.
 - A person or suspicious worker whose relay stays away for 180 seconds exits and is not started again, as with any other exit.
