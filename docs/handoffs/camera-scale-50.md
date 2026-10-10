@@ -2,7 +2,7 @@
 
 - Branch: `main`, uncommitted
 - Base commit: `7b93cca`
-- Last updated: 2026-10-08
+- Last updated: 2026-10-10
 - Previous owner/agent: Claude Code session with the project owner
 - Next owner/agent: unassigned
 
@@ -135,6 +135,8 @@ The detector figures are for the detector alone on a noise frame; tracking, plat
 
 ## Current failure or blocker
 
+On 2026-10-10 the gateway's RTSP host answered `401` to the same sign-in pair that worked on 2026-10-08 ([sandbox-access.md](../sandbox-access.md)). Solution 3, live video through a local MediaMTX relay, was started that day and stopped at this point: nothing was built. Workers cannot open a camera either until the credentials are sorted out.
+
 Finding 8 stops plate reading: a worker now opens the camera and still reports nothing. Finding 1 bounds the video wall whatever the code does.
 
 ## Next smallest action
@@ -160,7 +162,7 @@ Left as it was after review: when the gateway drops the session, the old upstrea
 
 ## Local state to recreate
 
-MediaMTX is not installed on this M1, so the WebRTC preview is off and the focused player falls back to HLS. The registry holds the 30 synced sandbox cameras that `gateway_timing.py` reads.
+MediaMTX 1.21.2 is installed on this M1 since 2026-10-10, so the next backend start runs it and the focused player in `frontend-v3` tries WebRTC first. While RTSP answers `401` (see below) each attempt fails after 2 to 4 seconds and falls back to HLS; set `MEDIAMTX_BIN` to a missing name to skip the attempt. The registry holds the 30 synced sandbox cameras that `gateway_timing.py` reads.
 
 ## Evidence
 

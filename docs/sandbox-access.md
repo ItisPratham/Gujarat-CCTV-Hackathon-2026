@@ -206,3 +206,11 @@ What follows from it:
 - The relay's ffmpeg now logs at `fatal`, because below that it writes its input URL, credentials included, to `worker_logs/webrtc-relay-<id>.log` when an open fails.
 
 Details and the other measurements are in [handoffs/camera-scale-50.md](handoffs/camera-scale-50.md).
+
+## 2026-10-10 check: RTSP refuses the sign-in pair
+
+Between about 17:30 and 18:00 every RTSP `DESCRIBE` answered `401 Unauthorized`, with and without the pair from `backend/.env` that opened 29 of 30 cameras on 2026-10-08. Tried: `ffprobe` on three cameras, the relay through `ensure_relay_running`, a hand-written `DESCRIBE` with Basic auth (the only scheme the server offers), and `backend/scripts/gateway_timing.py rtsp 1` three times. `backend/.env` was last changed on 2026-10-07 and the web host was healthy (sign-in page in 0.08 to 1.4 seconds), so the change is on the gateway side. The web sign-in was not tested, because it would have taken the running backend's HLS session.
+
+Until this is resolved, ANPR workers and the WHEP relay cannot open a sandbox camera and live video stays on HLS. Ask the organisers, or check the sandbox page, for the current RTSP credentials, then rerun `gateway_timing.py rtsp 1`.
+
+MediaMTX 1.21.2 was installed the same day (`brew install mediamtx`). With a synthetic source and no gateway, the config from `_mediamtx_config()` loaded unchanged, a path was ready in 0.2 seconds, two readers attached at once, and a desktop Chromium played WebRTC from MediaMTX's own page for 80 seconds (2,011 frames at 1280x720) without the drop seen in the earlier headless run. That did not go through our WHEP proxy or `useWebRtcPlayer`.
