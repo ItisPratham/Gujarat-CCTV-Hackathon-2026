@@ -36,7 +36,7 @@
   /* An explicit column: left to size itself, the one implicit column grows to
      the header's widest unbreakable line and pushes the page off screen. */
   grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: auto minmax(0, 1fr) auto;
+  grid-template-rows: auto minmax(0, 1fr);
   overflow: hidden;
   color: var(--w-text);
   font-family: var(--w-body);
@@ -104,10 +104,11 @@
 
 .wow-top {
   display: grid;
+  position: relative;
   grid-template-columns: auto minmax(0, 1fr) auto auto;
   align-items: center;
-  gap: 26px;
-  padding: 12px 18px 12px;
+  gap: 28px;
+  padding: 14px 20px 14px;
 }
 
 .wow-top > * {
@@ -245,9 +246,53 @@
   color: var(--w-text-3);
 }
 
+.wow-clock {
+  display: grid;
+  justify-items: end;
+  line-height: 1.1;
+}
+
+.wow-clock-time {
+  font-family: var(--w-mono);
+  font-size: 20px;
+  font-weight: 500;
+  letter-spacing: 0.06em;
+  color: var(--w-text);
+  font-variant-numeric: tabular-nums;
+}
+
+.wow-clock-date {
+  font-family: var(--w-mono);
+  font-size: 10.5px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--w-text-3);
+}
+
+/* Transport controls: a presenter's tool, not part of the picture. They sit
+   over the clock and show only while the pointer is on the header, or when
+   reached by keyboard. */
 .wow-controls {
+  position: absolute;
+  top: 50%;
+  right: 20px;
+  z-index: 3;
   display: flex;
   gap: 4px;
+  padding: 6px;
+  border: 1px solid var(--w-line);
+  border-radius: 4px;
+  background: var(--w-ink-900);
+  translate: 0 -50%;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 150ms;
+}
+
+.wow-top:hover .wow-controls,
+.wow-controls:focus-within {
+  opacity: 1;
+  pointer-events: auto;
 }
 
 .wow-icon-btn {
@@ -283,54 +328,23 @@
 .wow-main {
   display: grid;
   grid-template-columns: minmax(0, 62fr) minmax(0, 38fr);
-  gap: 14px;
+  gap: 18px;
   min-height: 0;
-  padding: 0 16px;
+  padding: 0 20px 20px;
 }
 
 .wow-left {
   display: grid;
   grid-template-rows: auto minmax(0, 1fr);
-  gap: 12px;
+  gap: 16px;
   min-height: 0;
 }
 
 .wow-right {
   display: grid;
   grid-template-rows: minmax(0, 1fr) minmax(0, 1.3fr);
-  gap: 12px;
+  gap: 18px;
   min-height: 0;
-}
-
-.wow.is-editing .wow-main {
-  grid-template-columns: minmax(0, 1fr);
-}
-
-.wow.is-editing .wow-left,
-.wow.is-editing .wow-trip {
-  display: none;
-}
-
-.wow.is-editing .wow-right {
-  grid-template-rows: minmax(0, 1fr);
-}
-
-.wow-foot {
-  padding: 8px 18px 10px;
-  font-size: 11.5px;
-  color: var(--w-text-3);
-}
-
-.wow-foot span {
-  margin-right: 8px;
-  padding: 2px 7px;
-  border: 1px solid var(--w-line);
-  border-radius: 2px;
-  font-family: var(--w-mono);
-  font-size: 10px;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
-  color: var(--w-text-2);
 }
 
 /* ------------------------------------------------------------------ feed */
@@ -340,7 +354,7 @@
   justify-self: center;
   /* As wide as the column allows, but never so tall that the narration and
      the journey strip below it are squeezed out. */
-  width: min(100%, calc((100vh - 330px) * 16 / 9));
+  width: min(100%, calc((100vh - 316px) * 16 / 9));
   aspect-ratio: 16 / 9;
   overflow: hidden;
   border: 1px solid var(--w-line);
@@ -425,6 +439,7 @@
 }
 
 .wow-cam-badge,
+.wow-osd,
 .wow-state-pill,
 .wow-hud-tr,
 .wow-hud-bl {
@@ -439,6 +454,20 @@
   font-size: 13px;
   font-weight: 500;
   letter-spacing: 0.1em;
+}
+
+/* The time burned into the picture, as a camera does it. */
+.wow-osd {
+  display: flex;
+  align-items: center;
+  padding: 6px 10px;
+  border: 1px solid var(--w-line);
+  font-family: var(--w-mono);
+  font-size: 12.5px;
+  letter-spacing: 0.08em;
+  white-space: pre;
+  color: var(--w-text-2);
+  font-variant-numeric: tabular-nums;
 }
 
 .wow-state-pill {
@@ -541,6 +570,14 @@
   margin-top: 5px;
   font-size: 12px;
   color: var(--w-text-2);
+}
+
+.wow-confirm p strong {
+  margin-right: 8px;
+  font-family: var(--w-mono);
+  font-weight: 500;
+  letter-spacing: 0.06em;
+  color: var(--w-text);
 }
 
 /* The plate, one cell per character of the expected plate. */
@@ -734,6 +771,120 @@
   color: var(--w-text-3);
 }
 
+/* ------------------------------------------------- track lost, and found */
+
+.wow-lost {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 4%;
+  padding: 4% 7%;
+  background: linear-gradient(100deg, hsl(222 32% 4% / 0.96) 0, hsl(222 32% 4% / 0.9) 70%, hsl(222 32% 4% / 0.8) 100%);
+  backdrop-filter: blur(9px) saturate(0.6);
+  animation: wow-fade 260ms var(--w-ease-out);
+}
+
+.wow-lost > .wow-kicker {
+  font-size: clamp(11px, 0.9vw, 14px);
+  color: hsl(4 86% 70%);
+}
+
+.wow-lost ol {
+  display: grid;
+  gap: clamp(12px, 2.2vh, 26px);
+}
+
+.wow-lost li {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: clamp(12px, 1.4vw, 22px);
+  align-items: start;
+  opacity: 0;
+  transform: translateY(10px);
+  transition:
+    opacity 450ms var(--w-ease-out),
+    transform 450ms var(--w-ease-out);
+}
+
+.wow-lost li.is-in {
+  opacity: 0.55;
+  transform: none;
+}
+
+.wow-lost li.is-now {
+  opacity: 1;
+}
+
+.wow-lost-num {
+  display: grid;
+  place-items: center;
+  width: clamp(30px, 2.6vw, 44px);
+  height: clamp(30px, 2.6vw, 44px);
+  border: 1.5px solid var(--w-text-3);
+  border-radius: 50%;
+  font-family: var(--w-mono);
+  font-size: clamp(14px, 1.2vw, 19px);
+  color: var(--w-text-2);
+}
+
+.wow-lost li.is-now .wow-lost-num {
+  color: var(--w-ink-950);
+  background: var(--w-amber);
+  border-color: var(--w-amber);
+}
+
+.wow-lost h3 {
+  font-size: clamp(20px, 2.3vw, 38px);
+  line-height: 1.1;
+}
+
+.wow-lost li.is-now h3 {
+  color: var(--w-text);
+}
+
+.wow-lost li p {
+  max-width: 62ch;
+  margin-top: 5px;
+  font-size: clamp(13px, 1.1vw, 18px);
+  color: var(--w-text-2);
+}
+
+.wow-found {
+  position: absolute;
+  left: 50%;
+  bottom: 9%;
+  z-index: 3;
+  display: grid;
+  justify-items: center;
+  gap: 3px;
+  padding: 12px 22px 14px;
+  border: 1px solid hsl(38 92% 60% / 0.6);
+  background: hsl(222 32% 4% / 0.9);
+  backdrop-filter: blur(8px);
+  box-shadow: 0 0 40px -8px hsl(38 92% 60% / 0.5);
+  translate: -50% 0;
+  white-space: nowrap;
+  animation: wow-rise 380ms var(--w-ease-out);
+}
+
+.wow-found .wow-kicker {
+  color: var(--w-amber);
+}
+
+.wow-found-text {
+  font-family: var(--w-display);
+  font-size: clamp(17px, 1.6vw, 27px);
+  font-weight: 500;
+}
+
+.wow-found-text strong {
+  color: var(--w-amber);
+  font-weight: 600;
+}
+
 /* ---------------------------------------------------------- intro, outro */
 
 .wow-intro,
@@ -891,7 +1042,7 @@
 .wow-under {
   display: grid;
   grid-template-rows: auto minmax(0, 1fr);
-  gap: 10px;
+  gap: 14px;
   min-height: 0;
 }
 
@@ -916,21 +1067,22 @@
   display: grid;
   grid-auto-flow: column;
   grid-auto-columns: minmax(0, 1fr);
-  gap: 8px;
+  gap: 10px;
   min-height: 0;
 }
 
 .wow-journey li {
+  display: flex;
   min-width: 0;
   min-height: 0;
 }
 
 .wow-journey button {
-  display: grid;
-  grid-template-rows: minmax(0, 1fr) auto;
-  gap: 5px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
   width: 100%;
-  height: 100%;
+  min-height: 0;
   padding: 0;
   border: 0;
   background: none;
@@ -943,6 +1095,10 @@
 .wow-journey-thumb {
   position: relative;
   container-type: inline-size;
+  /* A picture's proportions where there is room; on a short screen the card
+     gives up height before the feed does. */
+  flex: 0 1 auto;
+  aspect-ratio: 4 / 3;
   min-height: 34px;
   overflow: hidden;
   border: 1px solid var(--w-line);
@@ -998,6 +1154,7 @@
 }
 
 .wow-journey-meta {
+  flex: none;
   display: grid;
   gap: 1px;
   min-width: 0;
@@ -1078,10 +1235,6 @@
   grid-template-rows: auto auto minmax(0, 1fr) auto;
 }
 
-.wow-net.is-editing {
-  grid-template-rows: auto minmax(0, 1fr) auto;
-}
-
 .wow-panel-head {
   display: flex;
   align-items: center;
@@ -1118,14 +1271,6 @@
 
 .wow-map .mapboxgl-ctrl-attrib {
   opacity: 0.55;
-}
-
-.wow-map .mapboxgl-canvas-container.mapboxgl-interactive {
-  cursor: default;
-}
-
-.wow-map[data-tool="add"] .mapboxgl-canvas-container {
-  cursor: crosshair;
 }
 
 .wow-cells {
@@ -1196,58 +1341,110 @@
   border: 2px solid var(--w-green);
 }
 
-.wow-trip-foot {
+.wow-trip {
+  grid-template-rows: minmax(0, 1fr);
+}
+
+.wow-trip-hud {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  z-index: 2;
+  display: grid;
+  gap: 2px;
+  max-width: min(78%, 420px);
+  padding: 9px 13px 10px;
+  border-left: 3px solid var(--w-idle);
+  background: hsl(222 32% 4% / 0.82);
+  backdrop-filter: blur(8px);
+  pointer-events: none;
+  transition: border-color 300ms;
+}
+
+.wow-trip-hud:has([data-mode="seen"]) {
+  border-left-color: var(--w-green);
+}
+
+.wow-trip-hud:has([data-mode="inferred"]) {
+  border-left-color: var(--w-amber);
+}
+
+.wow-trip-hud:has([data-mode="lost"]) {
+  border-left-color: hsl(4 80% 62%);
+}
+
+.wow-trip-status {
+  font-family: var(--w-display);
+  font-size: clamp(15px, 1.15vw, 20px);
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--w-text-2);
+}
+
+.wow-trip-status[data-mode="seen"] {
+  color: var(--w-green);
+}
+
+.wow-trip-status[data-mode="inferred"] {
+  color: var(--w-amber);
+}
+
+.wow-trip-status[data-mode="lost"] {
+  color: hsl(4 86% 70%);
+}
+
+.wow-trip-detail {
+  font-size: 12.5px;
+  color: var(--w-text-2);
+}
+
+.wow-trip-key {
+  position: absolute;
+  left: 12px;
+  bottom: 34px;
+  z-index: 2;
+  display: grid;
+  gap: 4px;
+  padding: 7px 10px;
+  background: hsl(222 32% 4% / 0.82);
+  font-size: 11.5px;
+  color: var(--w-text-2);
+  pointer-events: none;
+}
+
+.wow-trip-key li {
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
-  gap: 6px 12px;
-  padding: 8px 12px;
-  min-height: 38px;
+  gap: 8px;
 }
 
-.wow-trip-foot-label {
-  font-family: var(--w-mono);
-  font-size: 10.5px;
-  letter-spacing: 0.14em;
-  text-transform: uppercase;
-  color: var(--w-text-3);
+.wow-trip-key li::before {
+  content: "";
+  width: 22px;
+  height: 0;
+  border-top: 4px solid hsl(150 90% 55%);
 }
 
-.wow-trip-foot-cams {
-  display: flex;
-  gap: 4px;
-  color: var(--w-text-3);
+.wow-trip-key li[data-kind="inferred"]::before {
+  border-top: 4px dotted hsl(48 100% 60%);
 }
 
-.wow-trip-foot-cams i {
-  padding: 1px 6px;
-  border: 1px solid hsl(38 92% 60% / 0.55);
-  border-radius: 2px;
-  background: var(--w-amber-soft);
-  color: var(--w-amber);
-  font-family: var(--w-mono);
-  font-size: 11.5px;
-  font-style: normal;
-  animation: wow-fade 300ms var(--w-ease-out);
+.wow-map .mapboxgl-ctrl-group {
+  border-radius: 3px;
+  background: hsl(222 26% 10%);
+  box-shadow: 0 0 0 1px hsl(222 14% 24%);
 }
 
-.wow-trip-foot-cams i.is-stop {
-  font-weight: 500;
-  color: var(--w-ink-950);
-  background: var(--w-amber);
+.wow-map .mapboxgl-ctrl-group button + button {
+  border-top-color: hsl(222 14% 24%);
 }
 
-.wow-trip-foot-cams em {
-  font-family: var(--w-mono);
-  font-size: 11.5px;
-  font-style: normal;
-  color: var(--w-text-3);
+.wow-map .mapboxgl-ctrl-group .mapboxgl-ctrl-icon {
+  filter: invert(1) brightness(1.6);
 }
 
-.wow-trip-foot-speed {
-  margin-left: auto;
-  font-size: 11.5px;
-  color: var(--w-text-3);
+.wow-map .mapboxgl-canvas-container.mapboxgl-interactive {
+  cursor: grab;
 }
 
 /* --------------------------------------------------------------- markers */
@@ -1268,9 +1465,9 @@
   z-index: 1;
   display: grid;
   place-items: center;
-  width: 9px;
-  height: 9px;
-  border: 1.5px solid #0b0e13;
+  width: 11px;
+  height: 11px;
+  border: 2px solid #05070a;
   border-radius: 50%;
   background: var(--w-idle);
   color: #0b0e13;
@@ -1286,9 +1483,10 @@
 }
 
 .wow-node[data-kind="stop"] .wow-node-core {
-  width: 19px;
-  height: 19px;
-  background: hsl(222 10% 52%);
+  width: 22px;
+  height: 22px;
+  background: hsl(210 16% 70%);
+  font-size: 12px;
 }
 
 .wow-node-ring {
@@ -1322,8 +1520,8 @@
 }
 
 .wow-node[data-state="armed"] .wow-node-core {
-  width: 13px;
-  height: 13px;
+  width: 15px;
+  height: 15px;
   background: var(--w-amber);
   box-shadow:
     0 0 0 3px hsl(38 92% 60% / 0.22),
@@ -1331,8 +1529,8 @@
 }
 
 .wow-node[data-kind="stop"][data-state="armed"] .wow-node-core {
-  width: 21px;
-  height: 21px;
+  width: 24px;
+  height: 24px;
 }
 
 .wow-node[data-state="armed"] .wow-node-ring {
@@ -1341,8 +1539,7 @@
 }
 
 .wow-node[data-state="armed"] .wow-node-name,
-.wow-node[data-state="spotted"] .wow-node-name,
-.wow-node[data-editing="true"][data-kind="stop"] .wow-node-name {
+.wow-node[data-state="spotted"] .wow-node-name {
   opacity: 1;
 }
 
@@ -1351,8 +1548,8 @@
 }
 
 .wow-node[data-state="spotted"] .wow-node-core {
-  width: 23px;
-  height: 23px;
+  width: 27px;
+  height: 27px;
   background: var(--w-green);
   box-shadow:
     0 0 0 4px hsl(152 70% 54% / 0.25),
@@ -1379,42 +1576,19 @@
   color: var(--w-green);
 }
 
-.wow-node[data-editing="true"] {
-  cursor: grab;
-}
-
-.wow-node[data-editing="true"] .wow-node-core {
-  width: 13px;
-  height: 13px;
-  background: hsl(36 16% 72%);
-}
-
-.wow-node[data-editing="true"][data-kind="stop"] .wow-node-core {
-  width: 22px;
-  height: 22px;
-  background: var(--w-amber);
-}
-
-.wow-node[data-editing="true"]:hover .wow-node-name {
-  opacity: 1;
-}
-
-.wow-node[data-picked="true"] .wow-node-core {
-  box-shadow: 0 0 0 4px hsl(36 38% 93% / 0.9);
-}
-
 .wow-pin {
   display: grid;
   place-items: center;
-  width: 24px;
-  height: 24px;
-  border: 2px solid #0b0e13;
+  width: 28px;
+  height: 28px;
+  border: 2.5px solid #05070a;
   border-radius: 50%;
-  background: hsl(222 10% 52%);
-  color: #0b0e13;
+  background: hsl(210 20% 90%);
+  color: #05070a;
   font-family: var(--w-mono);
-  font-size: 11.5px;
+  font-size: 13.5px;
   font-weight: 500;
+  box-shadow: 0 2px 8px #000c;
   transition:
     background-color 300ms,
     box-shadow 300ms;
@@ -1431,26 +1605,27 @@
 }
 
 .wow-pin[data-state="passed"] {
-  background: hsl(152 40% 30%);
-  color: hsl(152 70% 80%);
+  background: hsl(150 60% 38%);
+  color: #fff;
 }
 
 .wow-bike {
   z-index: 5;
   display: grid;
   place-items: center;
-  width: 46px;
-  height: 46px;
+  width: 60px;
+  height: 60px;
   transition: opacity 400ms;
 }
 
 .wow-bike-ring {
   position: absolute;
-  width: 44px;
-  height: 44px;
+  width: 56px;
+  height: 56px;
   border-radius: 50%;
-  background: hsl(152 70% 54% / 0.2);
-  border: 1px solid hsl(152 70% 54% / 0.6);
+  background: hsl(150 90% 55% / 0.28);
+  border: 2.5px solid hsl(150 90% 60%);
+  box-shadow: 0 0 0 2px #05070a;
   animation: wow-breathe 2s ease-in-out infinite;
 }
 
@@ -1458,11 +1633,57 @@
   position: relative;
   width: 0;
   height: 0;
-  border-left: 9px solid transparent;
-  border-right: 9px solid transparent;
-  border-bottom: 22px solid hsl(36 38% 96%);
-  filter: drop-shadow(0 0 6px hsl(152 70% 54%));
+  border-left: 11px solid transparent;
+  border-right: 11px solid transparent;
+  border-bottom: 27px solid #fff;
+  filter: drop-shadow(0 0 2px #000) drop-shadow(0 0 2px #000) drop-shadow(0 0 7px hsl(150 90% 55%));
   translate: 0 -2px;
+  transition: opacity 300ms;
+}
+
+.wow-bike[data-mode="hidden"] {
+  opacity: 0;
+}
+
+/* Lost: no vehicle to show, only the place it was last seen. */
+.wow-bike[data-mode="lost"] .wow-bike-arrow {
+  opacity: 0;
+}
+
+.wow-bike[data-mode="lost"] .wow-bike-ring {
+  width: 22px;
+  height: 22px;
+  border: 2px solid hsl(4 80% 62%);
+  background: hsl(4 80% 62% / 0.25);
+}
+
+/* Out of every camera's view: the marker is a guess, and looks like one. */
+.wow-bike[data-mode="inferred"] .wow-bike-ring {
+  border: 2.5px dashed hsl(48 100% 60%);
+  background: hsl(48 100% 60% / 0.2);
+  animation-duration: 1.4s;
+}
+
+.wow-bike[data-mode="inferred"] .wow-bike-arrow {
+  border-bottom-color: hsl(48 100% 70%);
+  filter: drop-shadow(0 0 2px #000) drop-shadow(0 0 2px #000);
+}
+
+.wow-vertex {
+  width: 13px;
+  height: 13px;
+  border: 2px solid #0b0e13;
+  border-radius: 2px;
+  background: hsl(36 60% 90%);
+  cursor: grab;
+}
+
+.wow-vertex[data-end="start"] {
+  background: var(--w-green);
+}
+
+.wow-vertex[data-end="finish"] {
+  background: hsl(4 80% 62%);
 }
 
 /* ---------------------------------------------------------------- editor */
@@ -1498,43 +1719,259 @@
   border-color: var(--w-amber);
 }
 
-.wow-btn-quiet {
-  padding: 5px 9px;
-  background: transparent;
-  font-size: 10px;
+.wow-pace {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  font-size: 12.5px;
+  color: var(--w-text-2);
 }
 
-.wow-net.is-editing .wow-btn-quiet {
-  margin-left: auto;
-  color: var(--w-ink-950);
-  background: var(--w-green);
-  border-color: var(--w-green);
+.wow-pace-label {
+  font-family: var(--w-mono);
+  font-size: 10.5px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--w-text-3);
 }
 
-.wow-editor {
+.wow-pace .wow-btn {
+  padding: 4px 6px;
+}
+
+.wow-pace strong {
+  min-width: 74px;
+  text-align: center;
+  font-family: var(--w-mono);
+  font-weight: 500;
+  color: var(--w-amber);
+}
+
+/* ---------------------------------------------------------- drawing page */
+
+.wow-draw {
+  grid-template-columns: 372px minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+}
+
+.wow-draw-side {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  min-height: 0;
+  padding: 22px 20px 18px;
+  overflow-y: auto;
+  border-right: 1px solid var(--w-line);
+  background: var(--w-ink-900);
+}
+
+.wow-draw-side h1 {
+  margin-top: 4px;
+  font-size: 28px;
+}
+
+.wow-draw-map {
+  min-width: 0;
+  min-height: 0;
+}
+
+.wow-draw-map .mapboxgl-canvas-container.mapboxgl-interactive {
+  cursor: crosshair;
+}
+
+.wow-draw-modes {
   display: grid;
-  gap: 8px;
-  padding: 10px 12px 12px;
-  border-top: 1px solid var(--w-line);
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
 }
 
-.wow-editor-tools {
+.wow-draw-modes button,
+.wow-draw-chips button,
+.wow-draw-pieces button {
+  border: 1px solid var(--w-line);
+  border-radius: 3px;
+  background: var(--w-ink-700);
+  color: var(--w-text-2);
+  font: inherit;
+  cursor: pointer;
+  transition:
+    color 150ms,
+    border-color 150ms,
+    background-color 150ms;
+}
+
+.wow-draw-modes button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 11px 8px;
+  font-weight: 600;
+}
+
+.wow-draw-modes button.is-on,
+.wow-draw-chips button.is-on,
+.wow-draw-pieces button.is-on {
+  color: var(--w-ink-950);
+  background: var(--w-amber);
+  border-color: var(--w-amber);
+}
+
+.wow-draw-step {
+  display: grid;
+  gap: 10px;
+}
+
+.wow-draw-do {
+  font-family: var(--w-display);
+  font-size: 19px;
+  font-weight: 500;
+  line-height: 1.25;
+}
+
+.wow-draw-do strong {
+  color: var(--w-amber);
+}
+
+.wow-draw-help {
+  font-size: 13px;
+  color: var(--w-text-3);
+}
+
+.wow-draw-chips {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
 }
 
-.wow-editor-gap {
-  flex: 1;
+.wow-draw-chips button {
+  width: 40px;
+  height: 40px;
+  font-family: var(--w-mono);
+  font-size: 15px;
 }
 
-.wow-editor-hint {
-  font-size: 13px;
-  color: var(--w-text);
+.wow-draw-chips button.is-placed:not(.is-on) {
+  color: var(--w-green);
+  border-color: hsl(152 70% 54% / 0.5);
 }
 
-.wow-editor-hint span {
+.wow-draw-count {
+  font-family: var(--w-mono);
+  font-size: 11.5px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
   color: var(--w-text-3);
+}
+
+.wow-draw-pieces {
+  display: grid;
+  gap: 5px;
+}
+
+.wow-draw-pieces button {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  width: 100%;
+  padding: 9px 12px;
+  font-weight: 600;
+}
+
+.wow-draw-pieces button span {
+  font-family: var(--w-mono);
+  font-size: 11.5px;
+  font-weight: 400;
+  opacity: 0.8;
+}
+
+.wow-draw-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.wow-btn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.wow-btn.is-go {
+  color: var(--w-ink-950);
+  background: var(--w-green);
+  border-color: var(--w-green);
+  text-decoration: none;
+}
+
+.wow-draw-legs {
+  display: grid;
+  gap: 4px;
+  font-size: 13px;
+  color: var(--w-text-2);
+}
+
+.wow-draw-legs li {
+  display: flex;
+  gap: 10px;
+}
+
+.wow-draw-legs span {
+  flex: none;
+  width: 44px;
+  font-family: var(--w-mono);
+  color: var(--w-text-3);
+}
+
+.wow-draw-legs li.is-jump {
+  color: var(--w-amber);
+}
+
+.wow-draw-warn {
+  font-size: 13px;
+  color: hsl(4 86% 72%);
+}
+
+.wow-draw-foot {
+  display: grid;
+  gap: 10px;
+  margin-top: auto;
+  padding-top: 14px;
+  border-top: 1px solid var(--w-line);
+}
+
+.wow-draw-saved {
+  font-size: 12.5px;
+  color: var(--w-text-3);
+}
+
+.wow-draw-saved.is-disk {
+  color: var(--w-green);
+}
+
+.wow-draw-camera {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border: 2px solid #0b0e13;
+  border-radius: 50%;
+  background: hsl(36 60% 92%);
+  color: #0b0e13;
+  font-family: var(--w-mono);
+  font-size: 14px;
+  font-weight: 500;
+  cursor: grab;
+  box-shadow: 0 2px 10px #000a;
+}
+
+.wow-draw-camera[data-active="true"] {
+  background: var(--w-amber);
+  box-shadow:
+    0 0 0 4px hsl(38 92% 60% / 0.35),
+    0 2px 10px #000a;
 }
 
 /* --------------------------------------------------- boot and no-footage */
@@ -1682,21 +2119,29 @@
   }
 }
 
-@media (max-width: 1560px) {
+@media (max-width: 1640px) {
   .wow-steps small,
   .wow-brand p {
     display: none;
   }
 
   .wow-top {
-    gap: 16px;
+    gap: 18px;
   }
 }
 
-@media (max-width: 1240px) {
+@media (max-width: 1420px) {
+  .wow-steps {
+    gap: 4px;
+  }
+
   .wow-steps li {
     padding: 5px 9px 5px 6px;
     gap: 7px;
+  }
+
+  .wow-steps li + li::before {
+    display: none;
   }
 
   .wow-steps strong {
@@ -1704,10 +2149,16 @@
   }
 
   .wow-meter-value {
-    font-size: 34px;
+    font-size: 36px;
   }
 
   .wow-meter-of small {
+    display: none;
+  }
+}
+
+@media (max-width: 1240px) {
+  .wow-steps li:not(.is-active) strong {
     display: none;
   }
 }

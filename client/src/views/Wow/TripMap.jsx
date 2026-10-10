@@ -1,36 +1,41 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef } from "react";
 
 import { ensureMapboxToken, mapboxgl } from "../../lib/mapbox.js";
-import { bearingDeg, pointAlong, sliceAlong, turnDeg } from "./geo.js";
-import { boundsOf, collection, createShowMap, ensureLayers, lineFeature, pointFeature } from "./maps.js";
+import { lostCirclesAt } from "./engine.js";
+import { collection, createShowMap, ensureLayers, framePoints, groundRing, lineFeature, pointFeature } from "./maps.js";
 import { cameraLabel } from "./network.js";
-import { loadRoute, prepareRoute, travelledAt } from "./route.js";
+import { trailAt } from "./route.js";
+import { agoText, clockText } from "./time.js";
 
-const FOLLOW = { zoom: 16.9, pitch: 56 };
-const STATE_COLOUR = {
-  idle: "hsl(220, 12%, 38%)",
-  armed: "hsl(38, 92%, 60%)",
-  spotted: "hsl(152, 70%, 54%)",
-  passed: "hsl(152, 34%, 40%)",
+const STYLES = {
+  satellite: "mapbox://styles/mapbox/satellite-v9",
+  streets: "mapbox://styles/mapbox/navigation-night-v1",
 };
-// A town two-wheeler's pace, used only to say how much the journey has been
-// shortened for the demo when cameras are placed further apart than the
-// footage lasts.
-const TOWN_SPEED_MPS = 30 / 3.6;
+// Mapbox's style spec takes the comma form of hsl() only.
+const COLOUR = {
+  idle: "hsl(210, 20%, 86%)",
+  armed: "hsl(42, 100%, 58%)",
+  spotted: "hsl(150, 90%, 55%)",
+  passed: "hsl(150, 60%, 45%)",
+  ink: "#05070a",
+};
+const STATE_COLOUR = ["match", ["get", "state"], "armed", COLOUR.armed, "spotted", COLOUR.spotted, "passed", COLOUR.passed, COLOUR.idle];
+const ROUND = { "line-cap": "round", "line-join": "round" };
 
-function clamp01(value) {
-  return Math.max(0, Math.min(1, value));
-}
-
-function smooth(value) {
-  const x = clamp01(value);
-  return x * x * (3 - 2 * x);
-}
-
-export default function TripMap({ schedule, network, snapshot, subscribe }) {
+/**
+ * The vehicle on the road, seen from straight above, north up. It opens on
+ * the whole route and can be dragged and zoomed like any map.
+ *
+ * Every line sits on a dark casing, and the imagery under it is turned down,
+ * so the trail reads at a glance: solid green where a camera saw the vehicle,
+ * dotted yellow where its position is only an estimate.
+ */
+export default function TripMap({ schedule, network, snapshot, subscribe, satellite }) {
   const containerRef = useRef(null);
   const mapRef = useRef(null);
-  const liveRef = useRef({ prepared: null, schedule, overview: null, bearing: null, lastT: 0, styled: false });
+  const statusRef = useRef(null);
+  const detailRef = useRef(null);
+  const liveRef = useRef({ schedule, network, stamps: [], styled: false, moved: false, shown: {} });
   const stopMarkersRef = useRef([]);
   const hasToken = ensureMapboxToken();
 
@@ -38,239 +43,236 @@ export default function TripMap({ schedule, network, snapshot, subscribe }) {
     () => network.nodes.filter((n) => n.stop).sort((a, b) => a.stop - b.stop),
     [network],
   );
-  const stopKey = stopNodes.map((n) => `${n.lng.toFixed(6)},${n.lat.toFixed(6)}`).join(";");
-  const [prepared, setPrepared] = useState(null);
 
-  // Straight segments at once, so there is always a route; the road-following
-  // line replaces it when it arrives.
-  useEffect(() => {
-    let cancelled = false;
-    const points = stopNodes.map((n) => [n.lng, n.lat]);
-    setPrepared(prepareRoute({ line: points, joints: points.map((_p, i) => i), source: "straight" }));
-    loadRoute(points).then((route) => {
-      if (!cancelled && route.source === "roads") setPrepared(prepareRoute(route));
-    });
-    return () => {
-      cancelled = true;
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [stopKey]);
+  const live = liveRef.current;
+  live.schedule = schedule;
+  live.network = network;
+  live.stamps = snapshot.stamps;
+  live.states = snapshot.states;
+
+  function fit() {
+    const map = mapRef.current;
+    const state = liveRef.current;
+    // Once the map has been dragged or zoomed by hand, it stays where it was put.
+    if (!map || state.moved) return;
+    const points = [
+      ...state.network.route.pieces.flatMap((piece) => piece.drawn),
+      ...state.network.nodes.filter((n) => n.stop).map((n) => [n.lng, n.lat]),
+    ];
+    const box = map.getContainer();
+    const camera = framePoints(points, 0, box.clientWidth, box.clientHeight, 56);
+    map.jumpTo({ ...camera, zoom: Math.min(17.5, camera.zoom), pitch: 0 });
+  }
 
   useEffect(() => {
     if (!hasToken || !containerRef.current) return undefined;
-    const live = liveRef.current;
+    const state = liveRef.current;
     const map = createShowMap(
       containerRef.current,
       {
-        style: "mapbox://styles/mapbox/navigation-night-v1",
+        style: satellite ? STYLES.satellite : STYLES.streets,
         center: [stopNodes[0].lng, stopNodes[0].lat],
         zoom: 15,
-        pitch: 40,
-        interactive: false,
+        pitch: 0,
+        dragRotate: false,
+        pitchWithRotate: false,
+        touchPitch: false,
       },
       (styled) => {
-        ensureLayers(styled, "trip-planned", [
-          {
-            id: "trip-planned",
-            type: "line",
-            layout: { "line-cap": "round", "line-join": "round" },
-            paint: { "line-color": "hsl(36, 40%, 92%)", "line-width": 5, "line-opacity": 0.55 },
-          },
+        // Imagery is the background here, not the subject.
+        if (styled.getLayer("satellite")) {
+          styled.setPaintProperty("satellite", "raster-brightness-max", 0.58);
+          styled.setPaintProperty("satellite", "raster-saturation", -0.5);
+          styled.setPaintProperty("satellite", "raster-contrast", 0.12);
+        }
+        ensureLayers(styled, "trip-road", [
+          { id: "trip-road-casing", type: "line", layout: ROUND, paint: { "line-color": COLOUR.ink, "line-width": 8, "line-opacity": 0.75 } },
+          { id: "trip-road", type: "line", layout: ROUND, paint: { "line-color": "hsl(210, 30%, 92%)", "line-width": 3, "line-opacity": 0.8 } },
         ]);
-        ensureLayers(styled, "trip-done", [
-          {
-            id: "trip-done-glow",
-            type: "line",
-            layout: { "line-cap": "round", "line-join": "round" },
-            paint: { "line-color": "hsl(152, 70%, 54%)", "line-width": 16, "line-opacity": 0.22, "line-blur": 10 },
-          },
-          {
-            id: "trip-done",
-            type: "line",
-            layout: { "line-cap": "round", "line-join": "round" },
-            paint: { "line-color": "hsl(152, 78%, 62%)", "line-width": 5 },
-          },
+        ensureLayers(styled, "trip-search", [
+          { id: "trip-search", type: "fill", paint: { "fill-color": COLOUR.armed, "fill-opacity": 0.14 } },
+          { id: "trip-search-edge", type: "line", paint: { "line-color": COLOUR.armed, "line-width": 2.5 } },
+        ]);
+        ensureLayers(styled, "trip-could", [
+          { id: "trip-could-edge", type: "line", paint: { "line-color": "hsl(4, 90%, 66%)", "line-width": 2.5, "line-dasharray": [1.5, 1.5] } },
+        ]);
+        ensureLayers(styled, "trip-inferred", [
+          { id: "trip-inferred-casing", type: "line", layout: ROUND, paint: { "line-color": COLOUR.ink, "line-width": 10 } },
+          { id: "trip-inferred", type: "line", layout: ROUND, paint: { "line-color": "hsl(48, 100%, 60%)", "line-width": 5.5, "line-dasharray": [0.3, 1.6] } },
+        ]);
+        ensureLayers(styled, "trip-seen", [
+          { id: "trip-seen-casing", type: "line", layout: ROUND, paint: { "line-color": COLOUR.ink, "line-width": 12 } },
+          { id: "trip-seen", type: "line", layout: ROUND, paint: { "line-color": COLOUR.spotted, "line-width": 7 } },
         ]);
         ensureLayers(styled, "trip-cameras", [
-          {
-            id: "trip-cameras-halo",
-            type: "circle",
-            paint: {
-              "circle-radius": ["match", ["get", "state"], "armed", 13, 0],
-              "circle-color": STATE_COLOUR.armed,
-              "circle-opacity": 0.2,
-              "circle-pitch-alignment": "map",
-            },
-          },
           {
             id: "trip-cameras",
             type: "circle",
             paint: {
-              "circle-radius": ["match", ["get", "state"], "idle", 4, 6],
-              "circle-color": [
-                "match", ["get", "state"],
-                "armed", STATE_COLOUR.armed,
-                "spotted", STATE_COLOUR.spotted,
-                "passed", STATE_COLOUR.passed,
-                STATE_COLOUR.idle,
-              ],
-              "circle-stroke-width": 1.5,
-              "circle-stroke-color": "#0b0e13",
-              "circle-pitch-alignment": "map",
+              "circle-radius": ["match", ["get", "state"], "idle", 4.5, 8],
+              "circle-color": STATE_COLOUR,
+              "circle-stroke-width": 2,
+              "circle-stroke-color": COLOUR.ink,
             },
           },
         ]);
-        live.styled = true;
-        live.pushStatic?.();
-        live.pushStates?.();
+        state.styled = true;
+        state.pushStatic?.();
+        state.pushStates?.();
+        fit();
       },
     );
+    map.addControl(new mapboxgl.NavigationControl({ showCompass: false }), "bottom-right");
+    // A move with an input event behind it is the viewer's, not the page's.
+    map.on("movestart", (event) => {
+      if (event.originalEvent) state.moved = true;
+    });
     mapRef.current = map;
 
     const bike = document.createElement("div");
     bike.className = "wow-bike";
+    bike.dataset.mode = "hidden";
     bike.innerHTML = '<span class="wow-bike-ring"></span><span class="wow-bike-arrow"></span>';
-    live.marker = new mapboxgl.Marker({ element: bike, rotationAlignment: "map", pitchAlignment: "map" })
+    state.marker = new mapboxgl.Marker({ element: bike, rotationAlignment: "map" })
       .setLngLat([stopNodes[0].lng, stopNodes[0].lat])
       .addTo(map);
 
-    const observer = new ResizeObserver(() => map.resize());
+    const observer = new ResizeObserver(() => {
+      map.resize();
+      fit();
+    });
     observer.observe(containerRef.current);
     return () => {
       observer.disconnect();
       stopMarkersRef.current.forEach((m) => m.remove());
       stopMarkersRef.current = [];
-      live.marker?.remove();
-      live.styled = false;
+      state.marker?.remove();
+      state.styled = false;
       map.remove();
       mapRef.current = null;
     };
+    // The map is built once; its style is swapped below.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [hasToken]);
 
-  // Numbered pins for the cameras with footage. DOM markers rather than a
-  // symbol layer so they survive the blank fallback style, which has no glyphs.
+  // Satellite or street map. The layers come back through the style callback.
+  const styleRef = useRef(satellite);
   useEffect(() => {
     const map = mapRef.current;
-    if (!map) return undefined;
+    if (!map || styleRef.current === satellite) return;
+    styleRef.current = satellite;
+    liveRef.current.styled = false;
+    map.setStyle(satellite ? STYLES.satellite : STYLES.streets);
+  }, [satellite]);
+
+  // The road, and a numbered pin for each camera with footage. DOM markers
+  // rather than a symbol layer so they survive the blank fallback style,
+  // which has no glyphs.
+  useEffect(() => {
+    const state = liveRef.current;
+    const map = mapRef.current;
+    state.pushStatic = () => {
+      if (!map || !state.styled) return;
+      map.getSource("trip-road")?.setData(collection(network.route.pieces.map((piece) => lineFeature(piece.drawn))));
+    };
+    state.pushStatic();
+    if (!map) return;
     stopMarkersRef.current.forEach((m) => m.remove());
     stopMarkersRef.current = stopNodes.map((node) => {
       const el = document.createElement("div");
       el.className = "wow-pin";
-      el.dataset.state = "idle";
+      el.dataset.state = state.states?.[node.id] || "idle";
       el.textContent = String(node.stop);
-      return new mapboxgl.Marker({ element: el })
-        .setLngLat([node.lng, node.lat])
-        .addTo(map);
+      return new mapboxgl.Marker({ element: el }).setLngLat([node.lng, node.lat]).addTo(map);
     });
-    return undefined;
+    fit();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [stopKey, hasToken]);
+  }, [network, hasToken]);
 
-  // Route geometry and the overview camera, whenever either input changes.
+  // Camera colours, only when a camera changes state.
   useEffect(() => {
-    const live = liveRef.current;
-    live.prepared = prepared;
-    live.schedule = schedule;
-    live.pushStatic = () => {
+    const state = liveRef.current;
+    state.pushStates = () => {
       const map = mapRef.current;
-      if (!map || !live.styled || !live.prepared) return;
-      map.getSource("trip-planned")?.setData(lineFeature(live.prepared.line));
-      const camera = map.cameraForBounds(boundsOf(live.prepared.line), {
-        padding: { top: 70, bottom: 60, left: 50, right: 50 },
-        bearing: bearingDeg(live.prepared.line[0], live.prepared.line.at(-1)) - 90,
-        pitch: 0,
-      });
-      if (camera) live.overview = { center: camera.center.toArray(), zoom: Math.min(16.2, camera.zoom), bearing: camera.bearing };
-    };
-    live.pushStatic();
-  }, [prepared, schedule]);
-
-  // Camera colours, only when one of them changes.
-  useEffect(() => {
-    const live = liveRef.current;
-    live.pushStates = () => {
-      const map = mapRef.current;
-      if (!map || !live.styled) return;
+      if (!map || !state.styled) return;
+      const of = (id) => snapshot.states[id] || "idle";
       map.getSource("trip-cameras")?.setData(
-        collection(
-          network.nodes
-            .filter((n) => !n.stop)
-            .map((n) => pointFeature([n.lng, n.lat], { state: snapshot.states[n.id] || "idle" })),
-        ),
+        collection(network.nodes.filter((n) => !n.stop).map((n) => pointFeature([n.lng, n.lat], { state: of(n.id) }))),
       );
       stopMarkersRef.current.forEach((marker, i) => {
-        marker.getElement().dataset.state = snapshot.states[stopNodes[i].id] || "idle";
+        marker.getElement().dataset.state = of(stopNodes[i].id);
       });
     };
-    live.pushStates();
+    state.pushStates();
   }, [network, snapshot.states, stopNodes]);
 
-  // Per frame: the vehicle, the travelled line, and a camera that follows it.
+  // Per frame: the vehicle, its trail, the search circles and the readout.
   useEffect(() => {
-    const live = liveRef.current;
-    return subscribe((T, dt) => {
+    const state = liveRef.current;
+    const set = (ref, key, text) => {
+      if (state.shown[key] === text || !ref.current) return;
+      state.shown[key] = text;
+      ref.current.textContent = text;
+    };
+    return subscribe((T) => {
       const map = mapRef.current;
-      const route = live.prepared;
-      if (!map || !live.styled || !route) return;
-      const plan = live.schedule;
-      const travelled = travelledAt(plan, route, T);
-      const { point, bearing } = pointAlong(route.line, route.cumulative, travelled);
-      live.marker.setLngLat(point).setRotation(bearing);
-      live.marker.getElement().style.opacity = T < plan.stops[0].start - 1.2 ? "0" : "1";
-      map.getSource("trip-done")?.setData(lineFeature(sliceAlong(route.line, route.cumulative, travelled)));
+      if (!map || !state.styled) return;
+      const plan = state.schedule;
+      const route = state.network.route;
+      const { seen, inferred, now } = trailAt(plan, route, T);
 
-      // Aim just ahead of the vehicle: the tilt already shows the road to
-      // come, and this keeps the stretch just ridden in view behind it.
-      const ahead = pointAlong(route.line, route.cumulative, travelled + 10).point;
-      const jumped = Math.abs(T - live.lastT) > 1.5;
-      live.lastT = T;
-      if (live.bearing === null || jumped) live.bearing = bearing;
-      else live.bearing += turnDeg(live.bearing, bearing) * (1 - Math.exp(-dt * 1.6));
+      const el = state.marker.getElement();
+      const mode = now.mode;
+      if (el.dataset.mode !== mode) el.dataset.mode = mode;
+      if (now.point) state.marker.setLngLat(now.point).setRotation(now.bearing || 0);
 
-      const first = plan.stops[0].start;
-      const follow = Math.min(smooth((T - (first - 1.6)) / 2.6), 1 - smooth((T - plan.outroStart) / 2.6));
-      const over = live.overview;
-      if (!over || follow >= 1) {
-        map.jumpTo({ center: ahead, zoom: FOLLOW.zoom, pitch: FOLLOW.pitch, bearing: live.bearing });
-        return;
-      }
-      map.jumpTo({
-        center: [over.center[0] + (ahead[0] - over.center[0]) * follow, over.center[1] + (ahead[1] - over.center[1]) * follow],
-        zoom: over.zoom + (FOLLOW.zoom - over.zoom) * follow,
-        pitch: FOLLOW.pitch * follow,
-        bearing: over.bearing + turnDeg(over.bearing, live.bearing) * follow,
+      map.getSource("trip-seen")?.setData(collection(seen.map((line) => lineFeature(line))));
+      map.getSource("trip-inferred")?.setData(collection(inferred.map((line) => lineFeature(line))));
+
+      const circles = lostCirclesAt(plan, T);
+      const centre = circles && state.network.nodes.find((n) => n.id === circles.nodeId);
+      const disc = (metres) => ({
+        type: "Feature",
+        properties: {},
+        geometry: { type: "Polygon", coordinates: [groundRing([centre.lng, centre.lat], metres)] },
       });
+      map.getSource("trip-could")?.setData(collection(circles && circles.could > 0 ? [disc(circles.could)] : []));
+      map.getSource("trip-search")?.setData(collection(circles && circles.search > 0 ? [disc(circles.search)] : []));
+
+      // The last camera to confirm is the last stop whose lock has passed;
+      // its time is the one the clock recorded.
+      let last = -1;
+      plan.stops.forEach((stop, i) => {
+        if (T >= stop.lock) last = i;
+      });
+      const stops = state.network.nodes.filter((n) => n.stop).sort((a, b) => a.stop - b.stop);
+      const since = last >= 0 ? T - plan.stops[last].lock : 0;
+      if (statusRef.current && statusRef.current.dataset.mode !== mode) statusRef.current.dataset.mode = mode;
+      if (mode === "hidden") {
+        set(statusRef, "status", "No sighting yet");
+        set(detailRef, "detail", "Waiting for a camera to read the plate");
+      } else if (mode === "seen") {
+        const near = route.stops.findIndex((stop) => stop.piece === now.piece && now.d >= stop.seenFrom && now.d <= stop.seenTo);
+        set(statusRef, "status", `In view of ${cameraLabel(stops[now.ghost ?? Math.max(0, near)])}`);
+        set(detailRef, "detail", last >= 0 ? `Plate confirmed at ${clockText(state.stamps[last])}` : "Reading the plate");
+      } else if (mode === "inferred") {
+        set(statusRef, "status", "No camera on this stretch");
+        set(detailRef, "detail", `Position estimated. Last seen at ${cameraLabel(stops[last])}, ${agoText(since)}`);
+      } else {
+        set(statusRef, "status", "Track lost");
+        set(
+          detailRef,
+          "detail",
+          circles && circles.search > 0
+            ? `Searching every camera within ${plan.stops[last].wideRadius} m of ${cameraLabel(stops[last])}`
+            : `No camera has seen it since ${cameraLabel(stops[last])}, ${agoText(since)}`,
+        );
+      }
     });
   }, [subscribe]);
 
-  const { phase, stop: stopIndex, states } = snapshot;
-  const timing = schedule.stops[stopIndex];
-  const lastSeen = phase === "watch" && stopIndex > 0 ? schedule.stops[stopIndex - 1] : phase === "watch" ? null : timing;
-  const byId = useMemo(() => new Map(network.nodes.map((n) => [n.id, n])), [network]);
-  const watching = network.nodes.filter((n) => states[n.id] === "armed");
-
-  // Cameras placed further apart than the clips last make the vehicle cross
-  // the map faster than it could ride. Say so, with the actual factor.
-  const speedUp = useMemo(() => {
-    if (!prepared) return 1;
-    const metres = prepared.stopAt.at(-1) - prepared.stopAt[0];
-    const shown = schedule.stops.at(-1).lock - schedule.stops[0].lock;
-    return metres / TOWN_SPEED_MPS / shown;
-  }, [prepared, schedule]);
-
   return (
     <section className="wow-panel wow-trip">
-      <header className="wow-panel-head">
-        <p className="wow-kicker">Where the vehicle is</p>
-        <p className="wow-panel-note">
-          {phase === "intro"
-            ? "Not seen yet"
-            : lastSeen
-              ? `Last confirmed at ${cameraLabel(byId.get(lastSeen.nodeId))}`
-              : "Approaching the first camera"}
-        </p>
-      </header>
       {hasToken ? (
         <div ref={containerRef} className="wow-map" />
       ) : (
@@ -278,22 +280,15 @@ export default function TripMap({ schedule, network, snapshot, subscribe }) {
           Set <code>VITE_MAPBOX_TOKEN</code> in <code>client/.env</code> to show the map.
         </div>
       )}
-      <footer className="wow-trip-foot">
-        <span className="wow-trip-foot-label">Reading plates now</span>
-        <span className="wow-trip-foot-cams">
-          {watching.length === 0
-            ? "—"
-            : watching.slice(0, 6).map((n) => (
-                <i key={n.id} className={n.stop ? "is-stop" : ""}>
-                  {cameraLabel(n).replace("CAM ", "")}
-                </i>
-              ))}
-          {watching.length > 6 && <em>+{watching.length - 6}</em>}
-        </span>
-        {speedUp >= 1.5 && (
-          <span className="wow-trip-foot-speed">Journey shown about {Math.round(speedUp)}× faster than it was ridden</span>
-        )}
-      </footer>
+      <div className="wow-trip-hud">
+        <p className="wow-kicker">Where the vehicle is</p>
+        <p ref={statusRef} className="wow-trip-status" data-mode="hidden" />
+        <p ref={detailRef} className="wow-trip-detail" />
+      </div>
+      <ul className="wow-trip-key">
+        <li data-kind="seen">Seen by a camera</li>
+        <li data-kind="inferred">Estimated</li>
+      </ul>
     </section>
   );
 }

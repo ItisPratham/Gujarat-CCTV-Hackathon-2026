@@ -7,7 +7,9 @@ import { useShowClock } from "./clock.js";
 import { buildSchedule } from "./engine.js";
 import FeedPanel, { PlateRead } from "./FeedPanel.jsx";
 import NetworkMap from "./NetworkMap.jsx";
-import { cameraLabel, loadNetwork, saveNetwork } from "./network.js";
+import { buildNetwork, cameraLabel, loadShowDraft } from "./network.js";
+import { clockText, dateText } from "./time.js";
+import { useShow } from "./useShow.js";
 import TripMap from "./TripMap.jsx";
 import "./wow.css";
 
@@ -21,7 +23,7 @@ const STEPS = [
 
 function activeStep(phase) {
   if (phase === "locked") return 1;
-  if (phase === "search") return 2;
+  if (phase === "search" || phase === "lost") return 2;
   if (phase === "watch") return 0;
   return -1;
 }
@@ -34,6 +36,7 @@ function narrate({ snapshot, schedule, show, network }) {
   const here = cameraLabel(byId.get(timing.nodeId));
   const total = network.nodes.length;
   const idle = total - running;
+  const next = timing.isLast ? null : cameraLabel(byId.get(schedule.stops[stop + 1].nodeId));
 
   if (phase === "intro") {
     return {
@@ -54,10 +57,13 @@ function narrate({ snapshot, schedule, show, network }) {
         text: `${here} is reading every plate that passes, looking for ${show.plate}.`,
       };
     }
-    const previous = cameraLabel(byId.get(schedule.stops[stop - 1].nodeId));
+    const before = schedule.stops[stop - 1];
+    const previous = cameraLabel(byId.get(before.nodeId));
     return {
       kicker: `${here} · camera ${stop + 1} of ${show.stops.length}`,
-      text: `${previous} warned ${here} the vehicle was coming, so it was already reading plates when it arrived.`,
+      text: before.jump
+        ? `${here} is ${Math.round(before.gap / 10) * 10} m from ${previous}, on another road. The wider search switched it on in time.`
+        : `${previous} warned ${here} the vehicle was coming, so it was already reading plates when it arrived.`,
     };
   }
   if (phase === "locked") {
@@ -69,7 +75,21 @@ function narrate({ snapshot, schedule, show, network }) {
         : `${here} has it. It alerts its ${count} neighbours, and nobody else.`,
     };
   }
-  const next = cameraLabel(byId.get(schedule.stops[stop + 1].nodeId));
+  if (phase === "lost") {
+    if (beat >= 2) {
+      return {
+        kicker: "Wider search",
+        text: `${running} cameras are now reading plates. The other ${idle} are still idle.`,
+      };
+    }
+    return {
+      kicker: "Track lost",
+      text:
+        beat === 0
+          ? `The vehicle is overdue at every camera next to ${here}. The estimate on the map is withdrawn.`
+          : "Speed and time since the last sighting give how far it could have gone.",
+    };
+  }
   if (beat >= 2) {
     return {
       kicker: "Hand-off",
@@ -80,6 +100,21 @@ function narrate({ snapshot, schedule, show, network }) {
     kicker: "Neighbour search",
     text: `${running} cameras are reading plates. The other ${idle} are doing nothing at all.`,
   };
+}
+
+/** The system clock, in the header: the page presents itself in the present. */
+function LiveClock() {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const id = window.setInterval(() => setNow(Date.now()), 250);
+    return () => window.clearInterval(id);
+  }, []);
+  return (
+    <div className="wow-clock">
+      <span className="wow-clock-time">{clockText(now)}</span>
+      <span className="wow-clock-date">{dateText(now)}</span>
+    </div>
+  );
 }
 
 function Journey({ show, schedule, network, snapshot, onJump }) {
@@ -106,13 +141,7 @@ function Journey({ show, schedule, network, snapshot, onJump }) {
               <span className="wow-journey-meta">
                 <span className="wow-journey-cam">{cameraLabel(node)}</span>
                 <span className="wow-journey-wait">
-                  {seen
-                    ? stop.lock.exact
-                      ? "read in full"
-                      : `${Math.max(1, show.plate.length - stop.lock.read.length)} char short`
-                    : state === "armed"
-                      ? "reading"
-                      : "idle"}
+                  {seen ? clockText(snapshot.stamps[i]) : state === "armed" ? "reading" : "idle"}
                 </span>
               </span>
             </button>
@@ -123,13 +152,14 @@ function Journey({ show, schedule, network, snapshot, onJump }) {
   );
 }
 
-function Show({ show, network, onNetworkChange }) {
-  const [editing, setEditing] = useState(() => new URLSearchParams(window.location.search).has("edit"));
+function Show({ show, network }) {
   const videosRef = useRef([]);
   const rootRef = useRef(null);
   const schedule = useMemo(() => buildSchedule(show, network), [show, network]);
-  const clock = useShowClock(schedule, network, videosRef, { hold: editing });
+  const clock = useShowClock(schedule, network, videosRef);
   const { snapshot, playing, toggle, restart, jumpToStop, seek } = clock;
+  // The vehicle map from above, as imagery; M swaps it for the street map.
+  const [satellite, setSatellite] = useState(true);
 
   // For rehearsing one moment: /live/wow?t=17.5 starts there, &paused holds it.
   const startedRef = useRef(false);
@@ -145,14 +175,6 @@ function Show({ show, network, onNetworkChange }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const toggleEditing = useCallback(() => {
-    setEditing((was) => {
-      // Back from the editor the network may be a different shape: start over.
-      if (was) restart();
-      return !was;
-    });
-  }, [restart]);
-
   const fullscreen = useCallback(() => {
     if (document.fullscreenElement) document.exitFullscreen?.();
     else rootRef.current?.requestFullscreen?.().catch(() => {});
@@ -163,11 +185,10 @@ function Show({ show, network, onNetworkChange }) {
       if (event.altKey || event.ctrlKey || event.metaKey) return;
       if (event.target instanceof HTMLElement && /INPUT|TEXTAREA|SELECT/.test(event.target.tagName)) return;
       const key = event.key.toLowerCase();
-      if (key === "e") toggleEditing();
-      else if (editing) return;
-      else if (key === " ") toggle();
+      if (key === " ") toggle();
       else if (key === "r") restart();
       else if (key === "f") fullscreen();
+      else if (key === "m") setSatellite((on) => !on);
       else if (key === "arrowright") jumpToStop(snapshot.stop + 1);
       else if (key === "arrowleft") jumpToStop(snapshot.stop - (snapshot.phase === "watch" ? 1 : 0));
       else return;
@@ -175,14 +196,14 @@ function Show({ show, network, onNetworkChange }) {
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [editing, toggle, restart, fullscreen, jumpToStop, toggleEditing, snapshot.stop, snapshot.phase]);
+  }, [toggle, restart, fullscreen, jumpToStop, snapshot.stop, snapshot.phase]);
 
   const line = narrate({ snapshot, schedule, show, network });
   const step = activeStep(snapshot.phase);
   const total = network.nodes.length;
 
   return (
-    <div className={`wow${editing ? " is-editing" : ""}`} ref={rootRef} data-phase={snapshot.phase}>
+    <div className="wow" ref={rootRef} data-phase={snapshot.phase}>
       <header className="wow-top">
         <div className="wow-brand">
           <BrandMark size={30} />
@@ -213,6 +234,8 @@ function Show({ show, network, onNetworkChange }) {
             <small>cameras reading plates</small>
           </span>
         </div>
+
+        <LiveClock />
 
         <div className="wow-controls">
           <button type="button" className="wow-icon-btn" onClick={() => jumpToStop(snapshot.stop - 1)} title="Previous camera (←)" aria-label="Previous camera">
@@ -253,27 +276,10 @@ function Show({ show, network, onNetworkChange }) {
         </div>
 
         <div className="wow-right">
-          <TripMap schedule={schedule} network={network} snapshot={snapshot} subscribe={clock.subscribe} />
-          <NetworkMap
-            schedule={schedule}
-            network={network}
-            snapshot={snapshot}
-            subscribe={clock.subscribe}
-            editing={editing}
-            onChange={onNetworkChange}
-            onEditToggle={toggleEditing}
-          />
+          <TripMap schedule={schedule} network={network} snapshot={snapshot} subscribe={clock.subscribe} satellite={satellite} />
+          <NetworkMap schedule={schedule} network={network} snapshot={snapshot} subscribe={clock.subscribe} />
         </div>
       </div>
-
-      <footer className="wow-foot">
-        <span>Proof of concept</span>
-        Recorded clips, replayed. Every box and plate read on screen was produced by this project&apos;s own
-        detector and plate reader, run over the clips beforehand ({show.detector}).{" "}
-        {network.placeholder
-          ? "Camera positions are placeholders."
-          : "Only the numbered cameras have footage; the others are stand-ins."}
-      </footer>
     </div>
   );
 }
@@ -299,44 +305,19 @@ function Missing() {
 
 export default function WowView() {
   usePageTitle("Cooperative ANPR");
-  // undefined while loading, null when there is nothing baked to play.
-  const [show, setShow] = useState(undefined);
+  const show = useShow();
   const [network, setNetwork] = useState(null);
-
-  useEffect(() => {
-    let cancelled = false;
-    fetch(`${ASSETS}show.json`, { cache: "no-store" })
-      .then((response) => {
-        // The dev server answers an unknown path with index.html and a 200.
-        const isJson = (response.headers.get("content-type") || "").includes("json");
-        return response.ok && isJson ? response.json() : null;
-      })
-      .then((data) => {
-        if (!cancelled) setShow(data && Array.isArray(data.stops) && data.stops.length > 1 ? data : null);
-      })
-      .catch(() => {
-        if (!cancelled) setShow(null);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, []);
 
   useEffect(() => {
     if (!show) return undefined;
     let cancelled = false;
-    loadNetwork(show.stops.length).then((loaded) => {
-      if (!cancelled) setNetwork(loaded);
+    loadShowDraft(show.stops.length).then((draft) => {
+      if (!cancelled) setNetwork(buildNetwork(draft));
     });
     return () => {
       cancelled = true;
     };
   }, [show]);
-
-  const changeNetwork = useCallback((next, options) => {
-    if (options?.persist !== false) saveNetwork(next);
-    setNetwork(options?.persist === false ? next : { ...next, placeholder: false });
-  }, []);
 
   if (show === null) return <Missing />;
   if (!show || !network) {
@@ -346,5 +327,5 @@ export default function WowView() {
       </div>
     );
   }
-  return <Show show={show} network={network} onNetworkChange={changeNetwork} />;
+  return <Show show={show} network={network} />;
 }

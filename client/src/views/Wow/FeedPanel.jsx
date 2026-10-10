@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef } from "react";
 
 import { searchTiles } from "./engine.js";
 import { cameraLabel } from "./network.js";
+import { clockText, dateText } from "./time.js";
 
 const ASSETS = "/wow/";
 const AMBER = "hsl(38 92% 60%)";
@@ -118,27 +119,33 @@ function drawFrame(ctx, width, height, dpr, stop, frame, sinceLock) {
 
 function SearchMosaic({ show, schedule, network, snapshot, stageRef }) {
   const gridRef = useRef(null);
-  const tiles = useMemo(() => {
+  const { stop: stopIndex, beat } = snapshot;
+  const origin = schedule.stops[stopIndex];
+  const { tiles, total } = useMemo(() => {
     const byId = new Map(network.nodes.map((n) => [n.id, n]));
     const seeds = network.nodes.filter((n) => !n.stop).map((n) => n.id);
     const used = new Set();
-    return searchTiles(schedule, snapshot.stop).map((tile) => {
-      const node = byId.get(tile.nodeId);
-      let image;
-      if (tile.winner) image = show.stops[snapshot.stop + 1].poster;
-      else if (show.decoys.length > 0) {
-        // One still per stand-in camera, the same every time it is shown, and
-        // never the same still twice in one search.
-        let pick = Math.max(0, seeds.indexOf(tile.nodeId)) % show.decoys.length;
-        for (let n = 0; used.has(pick) && n < show.decoys.length; n += 1) pick = (pick + 1) % show.decoys.length;
-        used.add(pick);
-        image = show.decoys[pick];
-      }
-      return { ...tile, node, image };
-    });
-  }, [show, schedule, network, snapshot.stop]);
+    const picked = searchTiles(schedule, stopIndex);
+    return {
+      total: picked.total,
+      tiles: picked.tiles.map((tile) => {
+        const node = byId.get(tile.nodeId);
+        let image;
+        if (tile.winner) image = show.stops[stopIndex + 1].poster;
+        else if (show.decoys.length > 0) {
+          // One still per stand-in camera, the same every time it is shown,
+          // and never the same still twice in one search.
+          let pick = Math.max(0, seeds.indexOf(tile.nodeId)) % show.decoys.length;
+          for (let n = 0; used.has(pick) && n < show.decoys.length; n += 1) pick = (pick + 1) % show.decoys.length;
+          used.add(pick);
+          image = show.decoys[pick];
+        }
+        return { ...tile, node, image };
+      }),
+    };
+  }, [show, schedule, network, stopIndex]);
 
-  const calling = snapshot.beat >= 2;
+  const calling = beat >= 2 && tiles.some((tile) => tile.winner);
 
   // The winning tile grows to fill the stage; the next clip opens on the very
   // frame the tile was showing, so the cut is invisible.
@@ -160,42 +167,28 @@ function SearchMosaic({ show, schedule, network, snapshot, stageRef }) {
     winner.style.transform = `translate(${dx}px, ${dy}px) scale(${scale})`;
   }, [calling, stageRef, tiles]);
 
-  const origin = schedule.stops[snapshot.stop];
   const originLabel = cameraLabel(network.nodes.find((n) => n.id === origin.nodeId));
-  const others = origin.alerted.length;
 
   return (
     <div className={`wow-mosaic${calling ? " is-calling" : ""}`}>
       <div className="wow-mosaic-head">
         <p className="wow-kicker">Neighbour search</p>
         <h3>
-          {originLabel} alerted {others} neighbour{others === 1 ? "" : "s"}
+          {originLabel} alerted {total} neighbour{total === 1 ? "" : "s"}
         </h3>
         <p className="wow-mosaic-sub">
-          {snapshot.beat === 0
+          {beat === 0
             ? "Each one is starting plate recognition."
-            : snapshot.beat === 1
-              ? `All ${others} are reading plates. Every other camera stays idle.`
+            : beat === 1
+              ? `All ${total} are reading plates. Every other camera stays idle.`
               : "One of them has the plate."}
         </p>
       </div>
       <div ref={gridRef} className="wow-mosaic-grid" data-count={tiles.length}>
         {tiles.map((tile, i) => {
-          const status =
-            snapshot.beat === 0
-              ? "Starting ANPR"
-              : snapshot.beat === 1
-                ? "Scanning"
-                : tile.winner
-                  ? "Match"
-                  : "No match";
+          const status = beat === 0 ? "Starting ANPR" : beat === 1 ? "Scanning" : tile.winner ? "Match" : "No match";
           return (
-            <figure
-              key={tile.nodeId}
-              className={`wow-tile${tile.winner ? " is-winner" : ""}`}
-              data-beat={snapshot.beat}
-              style={{ "--i": i }}
-            >
+            <figure key={tile.nodeId} className={`wow-tile${tile.winner ? " is-winner" : ""}`} data-beat={beat} style={{ "--i": i }}>
               {tile.image && <img src={ASSETS + tile.image} alt="" draggable={false} />}
               <span className="wow-tile-scan" aria-hidden="true" />
               <figcaption>
@@ -205,8 +198,52 @@ function SearchMosaic({ show, schedule, network, snapshot, stageRef }) {
             </figure>
           );
         })}
-        {others > tiles.length && <p className="wow-mosaic-more">+{others - tiles.length} more alerted</p>}
+        {total > tiles.length && <p className="wow-mosaic-more">+{total - tiles.length} more alerted</p>}
       </div>
+    </div>
+  );
+}
+
+/**
+ * The track is lost. Three plain statements, one after another, each staying
+ * up as the next arrives: nobody has seen it, how far it could have gone,
+ * and what the search has been widened to.
+ */
+function LostPanel({ schedule, network, snapshot }) {
+  const stop = schedule.stops[snapshot.stop];
+  const here = cameraLabel(network.nodes.find((n) => n.id === stop.nodeId));
+  const neighbours = stop.alerted.length;
+  const kmh = Math.round(stop.speed * 3.6);
+  const seconds = Math.round(stop.reckonAt - stop.lock);
+  const could = Math.round(stop.could / 10) * 10;
+  const steps = [
+    {
+      title: "No nearby camera has seen the vehicle",
+      detail: `All ${neighbours} cameras next to ${here} have been reading plates since it passed. None of them has matched it.`,
+    },
+    {
+      title: `It could be ${could} m away by now`,
+      detail: `It left ${here} at about ${kmh} km/h, ${seconds} seconds ago. ${kmh} km/h for ${seconds} s is roughly ${could} m.`,
+    },
+    {
+      title: `Search widened to ${stop.wideRadius} m`,
+      detail: `Past the neighbours to the cameras two links out, then every camera within ${stop.wideRadius} m that the vehicle has not already passed: ${stop.widened.length} more switched on.`,
+    },
+  ];
+  return (
+    <div className="wow-lost">
+      <p className="wow-kicker">Track lost after {here}</p>
+      <ol>
+        {steps.map((step, i) => (
+          <li key={step.title} className={i <= snapshot.beat ? (i === snapshot.beat ? "is-in is-now" : "is-in") : ""}>
+            <span className="wow-lost-num">{i + 1}</span>
+            <div>
+              <h3>{step.title}</h3>
+              <p>{step.detail}</p>
+            </div>
+          </li>
+        ))}
+      </ol>
     </div>
   );
 }
@@ -215,7 +252,7 @@ function Intro({ show, schedule, beat }) {
   const cameras = schedule.nodeCount;
   return (
     <div className="wow-intro">
-      <p className="wow-kicker">Proof of concept</p>
+      <p className="wow-kicker">How it works</p>
       <h2>Cameras that tell each other where to look</h2>
       <ol>
         <li className={beat >= 0 ? "is-in" : ""}>
@@ -270,6 +307,8 @@ function Outro({ show, schedule, beat }) {
       <p className="wow-outro-note">
         At the other {show.stops.length - exact}, the last character was cut off in every read. A camera that has
         been told which plate to expect still matches it.
+        {metrics.jumps > 0 &&
+          " Once, no neighbour saw the vehicle at all: the search was widened by distance, and a camera on another road found it."}
       </p>
       <p className="wow-outro-replay">Replaying in {Math.max(1, beat)}s</p>
     </div>
@@ -282,11 +321,14 @@ export default function FeedPanel({ show, schedule, network, snapshot, subscribe
   const tagRef = useRef(null);
   const tagKickerRef = useRef(null);
   const tagTextRef = useRef(null);
+  const osdRef = useRef(null);
   const mediaTimesRef = useRef([]);
   const { phase, stop: stopIndex } = snapshot;
   const stop = show.stops[stopIndex];
   const node = network.nodes.find((n) => n.id === schedule.stops[stopIndex].nodeId);
   const previousNode = stopIndex > 0 ? network.nodes.find((n) => n.id === schedule.stops[stopIndex - 1].nodeId) : null;
+  const foundByWiderSearch = stopIndex > 0 && schedule.stops[stopIndex - 1].jump;
+  const foundAway = foundByWiderSearch ? Math.round(schedule.stops[stopIndex - 1].gap / 10) * 10 : 0;
 
   // The presented frame's own media time, where the browser reports it:
   // currentTime can run a frame ahead of what is on screen, which is enough
@@ -314,7 +356,15 @@ export default function FeedPanel({ show, schedule, network, snapshot, subscribe
     const tag = tagRef.current;
     let shownText = null;
 
+    let shownSecond = 0;
+
     function draw(T) {
+      // The on-screen time is the system clock, written once a second.
+      const second = Math.floor(Date.now() / 1000);
+      if (osdRef.current && (second !== shownSecond || !osdRef.current.textContent)) {
+        shownSecond = second;
+        osdRef.current.textContent = `${dateText(second * 1000)}  ${clockText(second * 1000)}`;
+      }
       const dpr = window.devicePixelRatio || 1;
       const cssW = stage.clientWidth;
       const cssH = stage.clientHeight;
@@ -399,6 +449,7 @@ export default function FeedPanel({ show, schedule, network, snapshot, subscribe
         <>
           <div className="wow-hud wow-hud-tl">
             <span className="wow-cam-badge">{cameraLabel(node)}</span>
+            <span className="wow-osd" ref={osdRef} />
             <span className={`wow-state-pill${locked ? " is-confirmed" : ""}`}>
               <i aria-hidden="true" />
               {locked ? "Plate confirmed" : "ANPR running"}
@@ -412,15 +463,26 @@ export default function FeedPanel({ show, schedule, network, snapshot, subscribe
             {locked
               ? `Alerting ${schedule.stops[stopIndex].alerted.length} neighbouring cameras`
               : previousNode
-                ? `Switched on by an alert from ${cameraLabel(previousNode)}`
+                ? foundByWiderSearch
+                  ? `Switched on by the wider search, ${foundAway} m from ${cameraLabel(previousNode)}`
+                  : `Switched on by an alert from ${cameraLabel(previousNode)}`
                 : "The one camera reading plates before the first sighting"}
           </p>
+          {foundByWiderSearch && !locked && (
+            <div className="wow-found" key={stopIndex}>
+              <p className="wow-kicker">Found by the wider search</p>
+              <p className="wow-found-text">
+                Spotted at {cameraLabel(node)}, <strong>{foundAway} m</strong> from where it was last seen
+              </p>
+            </div>
+          )}
           {locked && (
             <div className="wow-confirm" key={stopIndex}>
               <img src={ASSETS + stop.plateImage} alt="" />
               <div>
                 <PlateRead read={stop.lock.read} target={show.plate} size="lg" />
                 <p>
+                  <strong>{clockText(snapshot.stamps[stopIndex])}</strong>
                   {stop.lock.exact
                     ? "Read in full, three frames agreeing"
                     : `Read ${stop.lock.read.length} of ${show.plate.length} characters, matched to the expected plate`}
@@ -434,6 +496,7 @@ export default function FeedPanel({ show, schedule, network, snapshot, subscribe
       {phase === "search" && (
         <SearchMosaic show={show} schedule={schedule} network={network} snapshot={snapshot} stageRef={stageRef} />
       )}
+      {phase === "lost" && <LostPanel schedule={schedule} network={network} snapshot={snapshot} />}
       {phase === "intro" && <Intro show={show} schedule={schedule} beat={snapshot.beat} />}
       {phase === "outro" && <Outro show={show} schedule={schedule} beat={snapshot.beat} />}
     </div>

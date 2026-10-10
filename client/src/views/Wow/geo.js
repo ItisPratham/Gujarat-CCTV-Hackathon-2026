@@ -53,13 +53,81 @@ export function pointAlong(line, cumulative, d) {
   };
 }
 
-/** The polyline from its start up to `d` metres along it. */
-export function sliceAlong(line, cumulative, d) {
-  const { point, segment } = pointAlong(line, cumulative, d);
-  return [...line.slice(0, segment), point];
-}
-
 /** Shortest signed turn from one bearing to another, in degrees. */
 export function turnDeg(from, to) {
   return ((to - from + 540) % 360) - 180;
+}
+
+/**
+ * How far along a measured polyline the point nearest to `target` lies,
+ * looking only at or after `from` metres -- so stops projected in order can
+ * never land behind one another on a route that doubles back.
+ */
+export function projectOnLine(line, cumulative, target, from = 0) {
+  const k = Math.cos(target[1] * RAD);
+  let best = from;
+  let bestGap = Infinity;
+  for (let i = 1; i < line.length; i += 1) {
+    if (cumulative[i] < from) continue;
+    const a = line[i - 1];
+    const b = line[i];
+    const ax = (a[0] - target[0]) * k;
+    const ay = a[1] - target[1];
+    const bx = (b[0] - target[0]) * k;
+    const by = b[1] - target[1];
+    const dx = bx - ax;
+    const dy = by - ay;
+    const span = dx * dx + dy * dy;
+    let w = span === 0 ? 0 : Math.max(0, Math.min(1, -(ax * dx + ay * dy) / span));
+    let along = cumulative[i - 1] + (cumulative[i] - cumulative[i - 1]) * w;
+    if (along < from) {
+      along = from;
+      w = (from - cumulative[i - 1]) / (cumulative[i] - cumulative[i - 1] || 1);
+    }
+    const gap = Math.hypot(ax + dx * w, ay + dy * w);
+    if (gap < bestGap) {
+      bestGap = gap;
+      best = along;
+    }
+  }
+  return best;
+}
+
+/** The stretch of a measured polyline between two distances along it. */
+export function sliceBetween(line, cumulative, from, to) {
+  const start = pointAlong(line, cumulative, from);
+  const end = pointAlong(line, cumulative, to);
+  const middle = line.filter((_p, i) => cumulative[i] > from && cumulative[i] < to);
+  return [start.point, ...middle, end.point];
+}
+
+/** Douglas-Peucker, in metres: drops the points a routed line does not need. */
+export function simplify(line, toleranceM = 4) {
+  if (line.length < 3) return line;
+  const keep = new Array(line.length).fill(false);
+  keep[0] = true;
+  keep[line.length - 1] = true;
+  const stack = [[0, line.length - 1]];
+  while (stack.length) {
+    const [a, b] = stack.pop();
+    let worst = 0;
+    let index = -1;
+    const pair = [line[a], line[b]];
+    const measured = [0, distanceM(line[a], line[b])];
+    for (let i = a + 1; i < b; i += 1) {
+      const along = projectOnLine(pair, measured, line[i]);
+      const w = measured[1] ? along / measured[1] : 0;
+      const foot = [pair[0][0] + (pair[1][0] - pair[0][0]) * w, pair[0][1] + (pair[1][1] - pair[0][1]) * w];
+      const off = distanceM(line[i], foot);
+      if (off > worst) {
+        worst = off;
+        index = i;
+      }
+    }
+    if (worst > toleranceM) {
+      keep[index] = true;
+      stack.push([a, index], [index, b]);
+    }
+  }
+  return line.filter((_p, i) => keep[i]);
 }

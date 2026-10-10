@@ -84,6 +84,9 @@ What is real and what is staged, so nobody has to guess:
 
 - **Real:** the footage, and every box and plate read drawn on it. They come from this project's own detector and plate reader (`multi-object-tracking/plates.py`), run over the clips beforehand by `multi-object-tracking/wow_bake.py`. The plate text shown is what was read, including the reads that came up one character short.
 - **Staged:** the camera network. Only the numbered cameras have footage; the rest are stand-ins that show how a sighting's neighbours behave. Nothing is inferred live, and no worker is started or stopped.
+- **The times on screen** are the system clock: each sighting is stamped with the moment it plays, so the page reads as happening now. The page itself no longer says that it is a replay; this section is where that is written down, and it is worth saying aloud when presenting.
+
+Between two cameras nobody is watching the vehicle, and the page shows that rather than hiding it: the trail on the map is solid only where a camera could see the road, dotted where the position is an estimate, and the marker changes with it. When the vehicle is overdue at every alerted camera the estimate is withdrawn altogether, and the map shows only where it was last seen and a circle for how far it could have gone since. Both maps are north-up and can be dragged and zoomed; once moved, a map stops re-framing itself.
 
 ### Footage and data
 
@@ -96,15 +99,28 @@ python wow_bake.py --plate <the watched plate>
 
 Which clips are used, and which seconds of each, is the `STOPS` table at the top of that script. Without the baked folder the page explains what to run instead of playing.
 
-### Camera positions
+### Cameras and route: `/live/wow/draw`
 
-The positions the page ships with are placeholders. Press **E** on the page (or use *Edit network*) to drag the cameras to where they really are, add or remove stand-ins, and link neighbours. Edits save in the browser's `localStorage`; *Export* writes a `network.json`, which the page also reads from `client/public/wow/` when the browser has nothing saved.
+The positions the page ships with are placeholders. The real ones are drawn on a second page, `http://localhost:5175/live/wow/draw`, a full-screen satellite map that opens on Vasna, Ahmedabad:
+
+1. **Cameras.** Click the map where camera 1 stands, then 2, and so on. Any pin can be dragged afterwards.
+2. **Road.** Click along the road in the direction of travel, from before the first camera to past the last. *Undo point* (or Backspace) takes the last one back; points can be dragged.
+3. Where there is **no road to follow between two cameras**, start a *New piece*. Cameras on different pieces are never linked, on either map, and the demo treats the gap as the vehicle being lost:
+   - the estimate runs on down a guessed road (`ghosts` in `network.json`) while the neighbours of the last camera search and see nothing, then it is pulled back to that camera;
+   - the footage area says, one step at a time, that no nearby camera has seen the vehicle, how far it could have gone (drawn speed × time since the last sighting), and that the search has been widened;
+   - the widened search switches on the cameras two links out and those within a radius that are not behind the vehicle, and the camera on the next piece finds it.
+
+   The widened radius is staged too: it is sized from the straight-line distance to the camera that finds the vehicle, so that camera is always inside it.
+
+Everything is saved as it is drawn: to `client/public/wow/network.json` when the dev server is running (a small dev-only endpoint in `client/wow-recorder.js` writes that one file), and in the browser's `localStorage` either way. The demo page plays whatever was saved last, once every camera is placed and some road is drawn. The page also lists what the demo will make of the drawing, leg by leg, warns when a camera is not on the road, and sets the speed the vehicle is drawn at.
+
+The stand-in cameras and the links between cameras are not drawn: they are generated from the drawing, the same way on every load (`buildNetwork` in `src/views/Wow/network.js`).
 
 ### Keys
 
-`Space` pause, `R` restart, `←` `→` previous and next camera, `F` full screen, `E` edit the network. For rehearsing one moment, `?t=<seconds>` starts there and `&paused` holds it.
+`Space` pause, `R` restart, `←` `→` previous and next camera, `F` full screen, `M` satellite or street map. The on-screen transport buttons appear when the pointer is on the header. For rehearsing one moment, `?t=<seconds>` starts there and `&paused` holds it.
 
 ### Limits
 
-- The road-following route comes from the Mapbox Directions API, fetched once per set of positions and then cached; without a network it is drawn as straight segments, and the maps fall back to a plain dark ground.
+- The maps need a network connection for their imagery. Without one they fall back to a plain dark ground after a few seconds; the route, cameras and alerts still draw.
 - It is laid out for a landscape display of 1280 pixels or wider.

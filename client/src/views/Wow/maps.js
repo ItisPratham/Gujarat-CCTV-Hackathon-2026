@@ -1,4 +1,5 @@
 import { mapboxgl } from "../../lib/mapbox.js";
+import { offsetM } from "./geo.js";
 
 // What the maps fall back to when the hosted style cannot be fetched (no
 // network at a venue): a plain dark ground. The route, the cameras and the
@@ -60,6 +61,13 @@ export function pointFeature(coordinates, properties = {}) {
 
 export function collection(features) {
   return { type: "FeatureCollection", features };
+}
+
+/** A circle on the ground, `metres` across its radius, as a polygon ring. */
+export function groundRing(centre, metres) {
+  const points = [];
+  for (let a = 0; a <= 360; a += 5) points.push(offsetM(centre, a, metres));
+  return points;
 }
 
 export function boundsOf(points) {

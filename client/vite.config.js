@@ -1,9 +1,13 @@
 import react from '@vitejs/plugin-react'
 import { defineConfig } from 'vite'
 
+import wowRecorder from './wow-recorder.js'
+
 // https://vite.dev/config/
 export default defineConfig({
-  plugins: [react()],
+  // wowRecorder is dev-server only: it lets /live/wow/draw save the drawn
+  // route to public/wow/network.json. See wow-recorder.js.
+  plugins: [react(), wowRecorder()],
   server: {
     // Fixed, not Vite's auto-picked next-free-port: hlsProxyUrl/recordingMediaUrl
     // (see api.js) deliberately fetch video cross-origin from the backend even

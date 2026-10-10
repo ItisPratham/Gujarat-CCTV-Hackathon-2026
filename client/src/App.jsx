@@ -47,6 +47,7 @@ import WatchlistView from "./views/Watchlist/WatchlistView.jsx";
 // The cooperative-ANPR proof of concept. Loaded only when its URL is opened,
 // so nothing it brings in reaches the console's own bundle.
 const WowView = lazy(() => import("./views/Wow/WowView.jsx"));
+const WowDrawView = lazy(() => import("./views/Wow/DrawView.jsx"));
 
 function navClass({ isActive }) {
   return isActive ? "nav-btn active" : "nav-btn";
@@ -450,12 +451,10 @@ function RootApp() {
   // /live/wow is a self-running demo page that calls no API and has no place
   // in the console's navigation: it renders on its own, signed in or not,
   // ahead of the /live/:cameraId route that would otherwise read "wow" as a
-  // camera id.
-  if (pathname === "/live/wow") {
+  // camera id. /live/wow/draw is where its route is drawn.
+  if (pathname === "/live/wow" || pathname === "/live/wow/draw") {
     return (
-      <Suspense fallback={<LoadingScreen />}>
-        <WowView />
-      </Suspense>
+      <Suspense fallback={<LoadingScreen />}>{pathname === "/live/wow" ? <WowView /> : <WowDrawView />}</Suspense>
     );
   }
 

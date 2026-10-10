@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import { MATCH_LEAD_SECONDS, networkStateAt, phaseAt, stateKey } from "./engine.js";
+import { beatAt, liveLinksAt, networkStateAt, phaseAt, stateKey } from "./engine.js";
 
 // How long a clip may fail to produce frames before the show moves on without
 // it. A missing or undecodable file must not leave the page stuck on a poster.
@@ -14,17 +14,6 @@ function cue(video, seconds) {
   } catch {
     // not seekable yet
   }
-}
-
-function beatFor(schedule, phase, T) {
-  if (phase.phase === "intro") return Math.min(3, Math.floor(phase.progress * 4));
-  if (phase.phase === "outro") return Math.ceil(schedule.total - T);
-  if (phase.phase === "search") {
-    const stop = schedule.stops[phase.stop];
-    if (T >= stop.searchEnd - MATCH_LEAD_SECONDS) return 2;
-    return T - stop.end < 0.9 ? 0 : 1;
-  }
-  return 0;
 }
 
 /**
@@ -46,7 +35,7 @@ export function useShowClock(schedule, network, videosRef, { hold = false } = {}
   const [speed, setSpeedState] = useState(1);
   const [snapshot, setSnapshot] = useState(() => {
     const phase = phaseAt(schedule, 0);
-    return { ...phase, beat: 0, ...networkStateAt(schedule, network, 0), key: "" };
+    return { ...phase, beat: 0, ...networkStateAt(schedule, network, 0), stamps: [], links: [], key: "" };
   });
 
   const subscribe = useCallback((listener) => {
@@ -63,6 +52,10 @@ export function useShowClock(schedule, network, videosRef, { hold = false } = {}
     let frameId = 0;
     let lastNow = performance.now();
     let lastKey = null;
+    // The wall-clock moment each camera confirmed the plate. Taken from the
+    // system clock as it happens, so the times on screen are simply the time;
+    // a sighting skipped over by a jump is dated back from now.
+    const stamps = schedule.stops.map(() => null);
 
     function clipAt(T) {
       return schedule.stops.find((stop) => T >= stop.start && T < stop.end) || null;
@@ -114,12 +107,23 @@ export function useShowClock(schedule, network, videosRef, { hold = false } = {}
 
       const T = timeRef.current;
       const phase = phaseAt(schedule, T);
-      const beat = beatFor(schedule, phase, T);
+      const beat = beatAt(schedule, phase, T);
       const net = networkStateAt(schedule, network, T);
-      const key = `${phase.phase}|${phase.stop}|${beat}|${stateKey(net.states)}`;
-      if (key !== lastKey) {
+      const links = liveLinksAt(schedule, T);
+      let stamped = false;
+      schedule.stops.forEach((stop, i) => {
+        if (T >= stop.lock && stamps[i] === null) {
+          stamps[i] = Date.now() - ((T - stop.lock) * 1000) / control.speed;
+          stamped = true;
+        } else if (T < stop.lock && stamps[i] !== null) {
+          stamps[i] = null;
+          stamped = true;
+        }
+      });
+      const key = `${phase.phase}|${phase.stop}|${beat}|${stateKey(net.states)}|${links.length}`;
+      if (key !== lastKey || stamped) {
         lastKey = key;
-        setSnapshot({ ...phase, beat, ...net, key });
+        setSnapshot({ ...phase, beat, ...net, links, stamps: stamps.slice(), key });
       }
       for (const listener of listenersRef.current) listener(T, dt);
       frameId = requestAnimationFrame(tick);
