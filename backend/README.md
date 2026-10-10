@@ -121,6 +121,10 @@ The default run is not a complete offline or deterministic test suite: its catal
 
 The optional `--live` test probes for a currently reachable camera rather than assuming a fixed ID. It reports worker lifecycle separately from whether a plate happened to be confirmed during the run. Do not use `--live` for routine verification, and never retain observed identifiers or footage in Git or shared logs.
 
+Four scripts run offline, with no database, sandbox, or running backend: `scripts/hls_proxy_path_test.py` (the proxy stays inside a camera's stream, keeps only complete playlists and keys, and streams segments), `scripts/sandbox_login_test.py`, `scripts/analytics_source_selection_test.py` (transport choice and the sandbox RTSP sign-in), and `scripts/logs_access_test.py`.
+
+`scripts/gateway_timing.py` is a diagnostic, not a test. It times the sandbox gateway with this application out of the path (`web`, `hls 1 3 6`, `rtsp 1 3 6`), prints timings only, and keeps nothing. Run it before changing code for a slow video wall; [../docs/handoffs/camera-scale-50.md](../docs/handoffs/camera-scale-50.md) says how to read it.
+
 `tests/` (pytest) covers the Copilot only: the tool registry's contract, permission handling, and the SSE protocol, against fakes, so it needs no database and no model key. Run it with `.venv/bin/python -m pytest`. It cannot show that the system prompt behaves; `scripts/copilot.py prompts` does that against a real model and costs API credit.
 
 ## Copilot

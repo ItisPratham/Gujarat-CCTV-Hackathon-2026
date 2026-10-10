@@ -39,7 +39,7 @@ Model 1 UI).
   and demotes the rest to a strip, with a right panel (metadata badges,
   `AnalyticsToggle`, recent sightings linking into Journey).
 - User-selectable concurrency cap of 1, 3, 6, or 9 concurrent `hls.js`
-  instances, defaulting to 9 and shared between the focused player and the
+  instances, defaulting to 3 (9 until 2026-10-08, see `docs/handoffs/camera-scale-50.md`) and shared between the focused player and the
   strip — the focused camera always gets a slot;
   remaining slots go to strip tiles currently visible in the viewport
   (`useVisibility`, an `IntersectionObserver` wrapper). Scrolling
