@@ -39,6 +39,7 @@ export default function FocusedPlayer({ camera }) {
     transport === "webrtc" ? camera : null,
     videoRef,
     attempt,
+    true,
   );
 
   useEffect(() => {

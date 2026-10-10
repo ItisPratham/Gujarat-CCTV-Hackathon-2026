@@ -718,6 +718,11 @@ tr.row-hover td { background: var(--accent-bg); }
   font-family: var(--font-mono); font-size: 11px; padding: 3px 8px; border-radius: 10px; letter-spacing: 0.02em;
 }
 .transport-indicator.fallback { color: var(--haze-100); }
+/* The same chip on a wall tile, smaller and out of the name overlay's way. */
+.tile-transport {
+  position: absolute; top: 6px; left: 6px; background: hsl(var(--ground-h) 20% 2% / 0.65); color: var(--haze-300);
+  font-family: var(--font-mono); font-size: 10.5px; padding: 2px 6px; border-radius: 8px; letter-spacing: 0.02em;
+}
 
 .analytics-toggle { margin-top: 10px; border-top: 1px solid var(--border); border-bottom: 1px solid var(--border); padding: 8px 0; }
 .analytics-row { display: flex; align-items: center; gap: 8px; padding: 4px 0; font-size: 13px; }
