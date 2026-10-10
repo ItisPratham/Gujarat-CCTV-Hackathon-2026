@@ -43,6 +43,16 @@ Not done: nobody has yet watched the wall play in a browser with the new player,
 
 Still open from finding 4: the built console shares six browser connections between video and everything else.
 
+## Added on 2026-10-10
+
+The WHEP offer route remembers a failed RTSP relay for 120 seconds and answers later offers at once, and the `hls (fallback)` badge in the focused player is a button that asks for one real attempt. The contract is in [api.md](../api.md), under the WebRTC relay. Not committed.
+
+- `backend/app/routers/webrtc.py`, `backend/scripts/webrtc_rtsp_down_test.py` (new, also in `.github/workflows/ci.yml` and `backend/README.md`)
+- `frontend-v3/src/hooks/useWebRtcPlayer.js`, `frontend-v3/src/views/Live/FocusedPlayer.jsx`
+- `docs/api.md` and this file
+
+Not done: the three timed offers were not run over HTTP, because no backend was listening on port 8000 at 18:00 IST, and nobody has clicked the badge in a browser.
+
 The findings below are kept as found.
 
 ## Findings
@@ -110,6 +120,31 @@ For ANPR:
 
 On the day: start the backend without `--reload`. A restart kills every worker and clears `analytics_enabled` on every camera (`backend/app/main.py:52`), and there is no bulk way to switch them back on. Keep workers and viewers together at six gateway streams or fewer, opened a few at a time; nine was the first step that failed.
 
+## WebRTC through the relay, seen on 2026-10-10
+
+The project owner started the backend with MediaMTX installed, signed in, focused a camera, and reported that the RTSP path works: the focused camera plays over WebRTC through our WHEP proxy. This is the first time that has been seen in a desktop browser in this repository. Not recorded: which camera, for how long, or whether an HEVC camera was tried.
+
+## Pre-submission checklist
+
+The sandbox portal lists eight items to verify. A read of the code on 2026-10-10 found two met and six partly met; the six were fixed the same day. Nothing below was run against the sandbox, to save the account's watch time.
+
+| # | Item | Now | Evidence |
+|---|---|---|---|
+| 1 | Every client forces RTSP over TCP | Met | Workers, probe, survey capture, the relay, and `gateway_timing.py` all set it. |
+| 2 | No timing from `CAP_PROP_FPS` or frame arrival time | Met | Every worker time is a PTS offset from one anchor per stream epoch ([ADR 0005](../decisions/0005-epoch-wall-clock-time-anchor.md), proposed). Windows are cut on PTS, ingest uses each frame's PTS, and a suspicious alert must carry its time. |
+| 3 | Inter-frame gaps do not crash or stall | Met | The reader waits through a gap; a 10-second PTS jump is tested. |
+| 4 | Reconnect with backoff, tested by restarting a feed | Met locally | 2, 4, 8, 16, 30 second waits after a failed open or a drop. `local_feed_test.py` kills and restarts a local publisher and sees `reconnects 0 -> 2`. |
+| 5 | Decoder warnings on join are logged, not fatal | Met locally | A mid-GOP HEVC join logs three decoder lines and keeps reading. A failed open logs no endpoint. |
+| 6 | Camera list and properties from `/api/ingest` | Met | Every property the catalogue carries is read and wins; the rest are derived by probe and marked with `properties_source`. |
+| 7 | Mixed H.264 / H.265 and mixed resolutions | Met locally | H.264 and HEVC at 960x576, 1920x1080, and 2560x1440 decode at the right size. |
+| 8 | Sane across a scene discontinuity | Met locally | On a new epoch the tracker, plate votes, and per-track sets reset in all three workers. |
+
+"Met locally" means proven on synthetic streams through a local MediaMTX, not on the sandbox. To rerun (about 90 seconds, needs `mediamtx` and `ffmpeg`): `multi-object-tracking/.venv/bin/python multi-object-tracking/local_feed_test.py --worker`.
+
+What an operator will notice: sandbox workers report sightings and alerts again, tagged `epoch_wall_clock`; there is a pause of at least 2 seconds after any drop; a reconnect resets tracks, so a vehicle can be reported once per epoch; workers now require `--url`.
+
+Still open: whether the sandbox's loop restart makes PTS go backwards; an HLS source that drops mid-stream still writes `tcp://host:port` to the worker log file (the Logs panel redacts it); cameras with no stored properties need one `POST /api/probe?missing=true` pass.
+
 ## Verification performed
 
 | Command | Result |
@@ -128,6 +163,9 @@ On the day: start the backend without `--reload`. A restart kills every worker a
 | `POST /api/probe` for `cam01`, `cam02`, `cam06` on the running backend | `transport_ok` is `rtsp` for each. The camera API response carries no RTSP URL. |
 | One camera fetched through the running proxy, twice, as two viewers | First playlist in 3.6 to 17 seconds, the second viewer's in 12 to 17 ms. Key in 10 ms the second time. Segment first byte before the download finished, chunked. All replies `no-store`. |
 | Four segments at once through the proxy on a slow spell | 33 to 42 seconds each, all `200`. `/api/auth/me` answered in 13 to 17 ms meanwhile. |
+| `webrtc_rtsp_down_test.py`, the four scripts above, and backend `pytest`, 2026-10-10 | All pass. `npm run lint` and `npm run build` in `frontend-v3/` exit 0. |
+| Three offers for `cam01` through the route code in one Python process, 2026-10-10 about 18:05 IST. No HTTP server, no sign-in, MediaMTX not running. | 5.1 seconds, under 1 millisecond, then 4.1 seconds with `retry`. All three `502`. The slow two each started ffmpeg against the gateway. The log does not say why they failed: either the gateway refused them, or it accepted them and ffmpeg found no MediaMTX to publish to. |
+| `ffprobe`, metadata only, `cam01` with the sign-in pair, 2026-10-10 18:07 IST | Opened in 3.8 seconds, H.264. RTSP was accepting this camera again. |
 | `ffmpeg -f null` decode of a synthetic 1080p50 H.264 clip at 4 Mbps | Software decode about 15% of one core in real time, VideoToolbox about 3%. |
 | Ultralytics `predict` on one 1080p frame, MPS, FP16 | `yolo11x.pt` at 960: 4.2 frames a second, process RSS about 0.9 GB. `yolo11x.pt` at 640: 7.4. `yolo11n.pt` at 640: 38.9 one at a time, 103 in batches of 8. |
 
@@ -137,7 +175,9 @@ The detector figures are for the detector alone on a noise frame; tracking, plat
 
 On 2026-10-10 the gateway's RTSP host answered `401` to the same sign-in pair that worked on 2026-10-08 ([sandbox-access.md](../sandbox-access.md)). Solution 3, live video through a local MediaMTX relay, was started that day and stopped at this point: nothing was built. Workers cannot open a camera either until the credentials are sorted out.
 
-Finding 8 stops plate reading: a worker now opens the camera and still reports nothing. Finding 1 bounds the video wall whatever the code does.
+At 18:07 IST the same day one metadata probe of `cam01` with the same pair opened. Only that camera was tried, once. Rerun `gateway_timing.py rtsp 1` before treating RTSP as back.
+
+Finding 8 is addressed by the epoch anchor in ADR 0005, which is proposed and not yet accepted, and has not been run against the sandbox. Finding 1 bounds the HLS video wall whatever the code does; the relay path is the way round it.
 
 ## Next smallest action
 
@@ -162,7 +202,7 @@ Left as it was after review: when the gateway drops the session, the old upstrea
 
 ## Local state to recreate
 
-MediaMTX 1.21.2 is installed on this M1 since 2026-10-10, so the next backend start runs it and the focused player in `frontend-v3` tries WebRTC first. While RTSP answers `401` (see below) each attempt fails after 2 to 4 seconds and falls back to HLS; set `MEDIAMTX_BIN` to a missing name to skip the attempt. The registry holds the 30 synced sandbox cameras that `gateway_timing.py` reads.
+MediaMTX 1.21.2 is installed on this M1 since 2026-10-10, so the next backend start runs it and the focused player in `frontend-v3` tries WebRTC first. While RTSP answers `401` the first attempt fails after 2 to 4 seconds and falls back to HLS; later attempts fail at once for two minutes (see "Added on 2026-10-10"). An earlier version of this note said that setting `MEDIAMTX_BIN` to a missing name skips the attempt. It does not. The relay's ffmpeg starts whether or not MediaMTX is running, and the player tries WebRTC for any camera with a stream URL. The registry holds the 30 synced sandbox cameras that `gateway_timing.py` reads.
 
 ## Evidence
 

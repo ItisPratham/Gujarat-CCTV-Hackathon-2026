@@ -88,6 +88,26 @@ Modals, toasts, focused players, and the logs panel all use CSS `@keyframes` ent
 
 All animations and transitions respect `prefers-reduced-motion: reduce` via a global media query that sets durations to near-zero and removes hover transforms. Buttons, links and other keyboard-focusable controls show the same gold `:focus-visible` ring as form fields.
 
+## Live view
+
+`src/views/Live/LiveView.jsx` owns the toolbar, the wall and the focused camera.
+
+### Focused camera in the URL
+
+The focused camera is a route parameter, not component state. `App.jsx` maps `/live` and `/live/:cameraId` to `LiveView`, which reads the id with `useParams`. Clicking a tile navigates to `/live/<camera_id>` and "Back to grid" navigates to `/live`. Each change is a history entry, so the browser's Back and Forward buttons move between focus states, and a reload or a shared link opens the same camera. `client/` uses the same two routes.
+
+If the id is not in the camera list once the list has loaded, the view replaces the address with `/live` and shows the wall. That covers ids that do not exist and cameras outside the user's grants, because `GET /api/cameras` never returns those.
+
+The backend serves `index.html` for `/live/<camera_id>` under the same fallback rule as `/journey/<plate>`. The rule skips any path whose last segment contains a dot, so a camera id with a dot in it would not survive a reload.
+
+### Choosing the cameras on the wall
+
+The toolbar button "Cameras: all" opens a dialog (the shared `Modal`) with one checkbox for each camera the user can see. Once at least one is ticked, the wall and the strip list only the ticked cameras, in the registry's order, and the button reads "Cameras: N of M". While a selection exists a "Show all" button sits beside it and clears the selection. Unticking every camera does the same.
+
+The selection is stored in `localStorage` under `sentinel-live-wall-cameras` as a JSON array of camera ids. Like the Preview limit it belongs to the browser origin, not to an account. Ids that are no longer in the camera list are ignored, and they are removed from storage after the list loads. If none are left the wall shows every camera again.
+
+The selection only decides which tiles are listed. The department, ANPR and analytics filters apply on top of it. The Preview limit and viewport gating still decide which of the listed tiles play, and the selection adds no players. The focused camera is looked up in the full camera list, so a camera opened by URL is shown even when it is not in the selection.
+
 ## Directory Structure
 
 ```

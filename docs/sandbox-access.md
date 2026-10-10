@@ -211,6 +211,28 @@ Details and the other measurements are in [handoffs/camera-scale-50.md](handoffs
 
 Between about 17:30 and 18:00 every RTSP `DESCRIBE` answered `401 Unauthorized`, with and without the pair from `backend/.env` that opened 29 of 30 cameras on 2026-10-08. Tried: `ffprobe` on three cameras, the relay through `ensure_relay_running`, a hand-written `DESCRIBE` with Basic auth (the only scheme the server offers), and `backend/scripts/gateway_timing.py rtsp 1` three times. `backend/.env` was last changed on 2026-10-07 and the web host was healthy (sign-in page in 0.08 to 1.4 seconds), so the change is on the gateway side. The web sign-in was not tested, because it would have taken the running backend's HLS session.
 
-Until this is resolved, ANPR workers and the WHEP relay cannot open a sandbox camera and live video stays on HLS. Ask the organisers, or check the sandbox page, for the current RTSP credentials, then rerun `gateway_timing.py rtsp 1`.
+Later the same day the project owner found the likely cause on the sandbox portal, which showed: "watch time limit reached, please wait for your cooldown, then watch again". The gateway appears to meter watch time per account and refuse streams during a cooldown, so the `401` is probably that quota and not a changed password. The portal does not state the limit or the length of the cooldown. Two things follow:
+
+- Watch time is a budget. Every open tile, every worker, and every timing run with `gateway_timing.py` spends it, so do not leave the wall or workers running before the presentation slot.
+- A `401` on RTSP no longer means the credentials are wrong. Check the portal for the cooldown message first.
+
+At 18:07 the same pair opened `cam01` again (one metadata probe), which fits a cooldown that had run out.
+
+While a cooldown lasts, ANPR workers and the WHEP relay cannot open a sandbox camera and live video stays on HLS. Rerun `gateway_timing.py rtsp 1` after the cooldown; if it still answers `401`, ask the organisers for the current RTSP credentials.
 
 MediaMTX 1.21.2 was installed the same day (`brew install mediamtx`). With a synthetic source and no gateway, the config from `_mediamtx_config()` loaded unchanged, a path was ready in 0.2 seconds, two readers attached at once, and a desktop Chromium played WebRTC from MediaMTX's own page for 80 seconds (2,011 frames at 1280x720) without the drop seen in the earlier headless run. That did not go through our WHEP proxy or `useWebRtcPlayer`.
+
+### 2026-10-10 evening: both paths timed again
+
+Run by the project owner with `backend/scripts/gateway_timing.py`, wall closed, after the cooldown had ended.
+
+| Path | Cameras at once | Result |
+|---|---:|---|
+| HLS | 1 | A 6-second segment in 3.6 s, first frame in 6.6 s, 0.58 Mbps delivered. Plays. |
+| HLS | 3 | A segment in 15.6 s, first frame in 19.9 s, 0.80 Mbps delivered. Stalls. |
+| HLS | 6 | A segment in 87 s (worst 149.5 s), first frame in 108 s, 0.40 Mbps delivered. Stalls. |
+| RTSP | 1 | First byte 3.5 s, 0.3 Mbps, faster than real time. |
+| RTSP | 3 | First byte 3.2 s, 2.4 Mbps in total, faster than real time. |
+| RTSP | 6 | Five of six delivered, first byte 5.0 s, 9.8 Mbps in total. The script stopped here. |
+
+HLS gave less than on 2026-10-08 (0.4 to 0.8 Mbps in total against about 2), enough for one tile. RTSP carried three streams cleanly and lost one of six. For live video RTSP is the better path, with four streams as a sensible ceiling for one client.
