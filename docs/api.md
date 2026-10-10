@@ -28,7 +28,7 @@ POST /api/geocode                 re-run geocoding (Stage 4; all or one via ?cam
 GET  /api/geocode/search          authenticated free-text place search used by the registry map picker (?q=)
 POST /api/survey/capture          re-run frame capture (Stage 3; all or one via ?camera_id=)
 GET  /api/survey/:id/frame        fetch the captured survey still for a camera
-GET  /api/gap-analysis            report data as JSON
+GET  /api/gap-analysis            report data as JSON (scope, capability, coverage, ageing, health) -- see note below
 GET  /api/gap-analysis/export     HTML/PDF (?format=html|pdf)
 
 POST /api/sightings                observation ingestion from the analytics worker; matches watchlist, creates a deduped Alert
@@ -103,7 +103,7 @@ GET  /api/copilot/status                   whether the assistant is configured o
 POST /api/copilot/chat                     conversational turn; streams Server-Sent Events
 ```
 
-The surface is authenticated and department-scoped according to ADR 0003, but still diverges from the target contract's resource names, error shape, pagination, and `/api/v1` base path. Login, registration submission/options, and static login assets are public. Health, OpenAPI/Swagger, application data, media relays, and administration require authentication. A live OpenAPI document is served at `/docs` and `/openapi.json` after login. Successful authenticated metadata `GET` calls and authentication/authorisation denials append an audit event using the route template only; query values and raw path parameters are never recorded. HLS/media and high-frequency telemetry *successful reads* are excluded from per-request read audit to avoid unbounded audit volume; their denials are retained. Database migration `202608311800` rejects application-role updates and deletes of `audit_events` (except the existing account-deletion foreign-key actor-reference cleanup); a database superuser can still bypass database controls. External archive delivery is implemented, but immutable retention exists only when `AUDIT_ARCHIVE_DIR` is an approved WORM/object-lock mount or service.
+The surface is authenticated and department-scoped according to ADR 0003, but still diverges from the target contract's resource names, error shape, pagination, and `/api/v1` base path. Login, registration submission/options, and static login assets are public. Health, OpenAPI/Swagger, application data, media relays, and administration require authentication. A live OpenAPI document is served at `/docs` and `/openapi.json` after login. Successful authenticated metadata `GET` calls and authentication/authorisation denials append an audit event using the route template only; query values and raw path parameters are never recorded. HLS/media and high-frequency telemetry *successful reads* are excluded from per-request read audit to avoid unbounded audit volume; their denials are retained. Database migration `202608311800` rejects application-role updates and deletes of `audit_events` (except the existing account-deletion foreign-key actor-reference cleanup), and migration `202610102000` adds a statement trigger that rejects `TRUNCATE` on that table; a database superuser can still bypass database controls. External archive delivery is implemented, but immutable retention exists only when `AUDIT_ARCHIVE_DIR` is an approved WORM/object-lock mount or service.
 
 ### Copilot (conversational assistant)
 
@@ -154,6 +154,8 @@ only and does not meet immutable-retention acceptance.
 
 **Manual onboarding (`POST /api/cameras`).** camera_id and camera_number are assigned server-side, never supplied by the caller: camera_id is `manual-<n>`, guaranteed disjoint from any catalogue-sourced id so a later `POST /api/sync` can never collide with or silently overwrite a manually-registered row (Stage 1's disappeared-camera check also explicitly excludes `manual-*` ids for the same reason). `rtsp_url`/`hls_url`/`webrtc_url` are nullable on this table specifically to allow metadata-only registration -- a camera can be onboarded before its stream is wired up, and Stage 2/3 already skip cameras with no URL safely.
 
+**Registry field bounds and install date.** `POST /api/cameras` and `PUT /api/cameras/:id` answer `422` for a `latitude` outside -90..90, a `longitude` outside -180..180, or a `retention_days` below zero. `installed_on` is an optional install date, `YYYY-MM-DD` or null, on both requests and in `CameraOut` (migration `202610102000`). A date more than one day ahead of today in UTC gets `422`; the one day of slack is for an operator whose local date is ahead of UTC. The API enforces these bounds and the table has no CHECK constraint for them. Offline check: `backend/scripts/gap_analysis_validation_test.py`.
+
 **Bulk onboarding (`POST /api/cameras/bulk`).** The upload must be UTF-8 CSV and
 include a `camera_id` column. A known, nonblank `camera_id` updates the allowed
 operator metadata fields. A blank `camera_id` creates a metadata-first camera
@@ -163,7 +165,13 @@ catalogue-looking ID: leave it blank to create a manual record. Rows are
 validated independently, so a partial import commits valid rows and returns
 `total_rows`, `created`, `updated`, `failed`, and a per-row result. The current
 endpoint is super-admin-only and records a `camera.bulk_updated` audit event
-with those totals.
+with those totals and the `created_ids` and `updated_ids` of the cameras it
+touched. Each item in `results` has `row`, `camera_id`, `status` (`created`,
+`updated` or `error`) and `errors`. `row` is the line of the uploaded CSV the
+record is on, with the header as line 1; a record with a quoted line break
+reports the line it ends on. `installed_on` is an accepted column. A row that
+breaks a field bound fails with `<field>: <message>`, for example
+`latitude: Input should be less than or equal to 90`.
 
 **Registry search and export.** `GET /api/cameras` accepts case-insensitive
 `q` matching camera ID, name, location text, or department, in addition to
@@ -174,6 +182,16 @@ source endpoints. The export records a `camera_registry.exported` audit event
 with the filter values, row count, and `format`. CSV is the default; set
 `format=json` for a downloadable JSON array using the same public field
 allowlist. The request itself also receives the central metadata-read audit event.
+Both formats carry `installed_on` after `metadata_confidence`, as `YYYY-MM-DD`
+or empty/null.
+
+**Catalogue sync audit (`POST /api/sync`).** Every call appends a
+`catalogue.synced` audit event with `target_type` `camera_registry`. On success
+`details` is the sync result (`fetched`, `inserted`, `updated`, `disappeared`,
+`properties_missing`). On a `502` the event has `result` `failure` and
+`details` `{"error": "<exception class>"}`; the exception message is left out
+because it can carry the upstream URL. `backend/scripts/smoke_test.py` asserts
+the event for whichever outcome the sync had.
 
 **Stream properties and where they come from.** `codec`, `width`, `height`, `fps` and `bitrate_kbps` are read from the catalogue entry when it carries them. `POST /api/sync` and the per-source sync store what the entry gives and leave the rest alone, so a sync never erases a stored value. Neither sync opens a stream. Both report `properties_missing`: how many cameras in that catalogue still have no codec, width, height or frame rate. The current sandbox catalogue carries only `id` and `name`, so there every camera's properties are derived: `POST /api/probe?missing=true` runs ffprobe only on the cameras that have a stream and lack properties. `limit=N` bounds one call, least recently probed first; each probe opens a stream for a few seconds. `CameraOut.properties_source` says which it was: `"catalogue"` when the entry carried at least one property (a probe then fills only the ones it left out, and a catalogue value is never overwritten by a measured one), `"probe"` when all were measured, `null` when none is known yet (migration `202610101900`). A probe that cannot connect records the failure and leaves stored properties as they were. Stream URLs for the sandbox are the catalogue's camera id placed in the path templates from the integrator's guide (`parse_gov_feed_catalogue` in `backend/app/pipeline/catalogue.py`); no camera id is written in code. Offline check: `backend/scripts/camera_properties_test.py`.
 
@@ -195,7 +213,27 @@ Valid states are `open`, `in_progress`, `resolved`, and `cancelled`; resolved
 and cancelled records are immutable. Creation and each accepted update append
 `camera_maintenance.created` or `camera_maintenance.updated` audit events.
 
-**Named catalogue sources (`/api/catalogue-sources`).** The original single-source sync above (`POST /api/sync`, against `settings.sandbox_catalogue_url`) is untouched -- it's the one thing GOV-ING-001 actually requires, so nothing here risks it. This is a separate, additive path for onboarding an arbitrary *second* named catalogue (e.g. a department's own feed) without touching that env-configured source. Registering a source and triggering its sync are both super-admin-only; `auth_secret` is accepted on create/update but never returned by any response, and the request is SSRF-hardened -- the hostname is resolved and a loopback/private/link-local address is rejected unless the source's own `allow_private_host` opts in (needed for local/test catalogues). Each source declares an `adapter` validated against a small registry (`app/pipeline/catalogue_sources.py`; only `sentinel_default` -- the one catalogue shape this project has actually seen -- exists today). Cameras synced from a source are namespaced `src{source.id}-{raw_id}` (two different customer catalogues could easily reuse the same small integers) and carry `source_id` for provenance (`NULL` means the original sync or manual onboarding, unchanged); the disappeared-camera check is scoped per source so one source's absence list can never mention another's. A source with cameras still attached can't be deleted (`409`, matching the "registry is durable" philosophy Stage 1 already follows) -- deactivate it instead.
+**Gap-analysis report (`GET /api/gap-analysis`, `/api/gap-analysis/export`).**
+The JSON has `generated_at`, `total_cameras`, `scope`, `capability_gaps`,
+`coverage`, `ageing` and `health_gaps`. `scope` is `{all_departments,
+departments, note}`: a super admin gets `all_departments: true` and
+`departments: null`; anyone else gets the sorted list of departments whose
+cameras were counted, and a `note` saying the report is limited to them. A
+district listed as uncovered for a scoped viewer has no camera in those
+departments; the report does not show them whether another department has
+cameras there. `ageing` is `{threshold_years, ageing_cameras,
+age_unknown_cameras}` with `threshold_years` fixed at 7. A camera whose
+`installed_on` is seven or more years back is in `ageing_cameras`, oldest
+first; a camera with no install date is in `age_unknown_cameras` and its age is
+never guessed from its health. Each item carries `camera_id`, `camera_number`,
+`name`, `location_text`, `department`, `installed_on` and `age_years`.
+`health_gaps` (offline, stale, low resolution or bitrate) is unchanged.
+Coverage assigns each geocoded camera to its nearest district centroid; it does
+not test district boundaries. The HTML and PDF export carry a "Scope:" line and
+four sections: capability gaps, coverage gaps, ageing infrastructure (with an
+"Age unknown" list) and health gaps.
+
+**Named catalogue sources (`/api/catalogue-sources`).** The original single-source sync above (`POST /api/sync`, against `settings.sandbox_catalogue_url`) is untouched -- it's the one thing GOV-ING-001 actually requires, so nothing here risks it. This is a separate, additive path for onboarding an arbitrary *second* named catalogue (e.g. a department's own feed) without touching that env-configured source. Registering a source and triggering its sync are both super-admin-only; `auth_secret` is accepted on create/update but never returned by any response, and the request is SSRF-hardened -- the hostname is resolved and a loopback/private/link-local address is rejected unless the source's own `allow_private_host` opts in (needed for local/test catalogues). Each source declares an `adapter` validated against a small registry (`app/pipeline/catalogue_sources.py`). Two exist: `sentinel_default`, whose entries carry their own RTSP, WebRTC and HLS URLs, and since 2026-10-10 `gov_feed` (migration `202610102100`), a bare JSON list of `{id, name}` entries with optional `codec`, `width`, `height`, `fps`, `bitrate_kbps`, `live` and `location` and no media URLs. For `gov_feed` the HLS URL is built as `{browser_base_url}/{id}/index.m3u8`, and `rtsp_url` and `webrtc_url` stay empty because a named source has no stream-host column, so its cameras are HLS-only. `POST` and `PUT /api/catalogue-sources` answer `422` for an unknown adapter and for `gov_feed` without an http(s) `browser_base_url`. Both adapters read catalogue JSON; neither is a vendor VMS connector, and stream transport is still RTSP and HLS only. Cameras synced from a source are namespaced `src{source.id}-{raw_id}` (two different customer catalogues could easily reuse the same small integers) and carry `source_id` for provenance (`NULL` means the original sync or manual onboarding, unchanged); the disappeared-camera check is scoped per source so one source's absence list can never mention another's. A source with cameras still attached can't be deleted (`409`, matching the "registry is durable" philosophy Stage 1 already follows) -- deactivate it instead. `POST /api/catalogue-sources/:id/sync` appends a `catalogue_source.synced` audit event with `target_type` `catalogue_source` and the source name as `target_id`: on success `details` is the sync result, and on a `502` the event has `result` `failure` and `details` `{"error": "<exception class>"}`. `backend/scripts/catalogue_two_sources_test.py` registers one source per adapter against a local stub serving the synthetic fixtures `backend/fixtures/catalogue_sentinel_default.json` and `catalogue_gov_feed.json`, syncs both, and checks that all four cameras come back from `GET /api/cameras` under two `source_id`s; it also checks the `422` and the failure audit event. It needs a running backend, contacts nothing outside the machine and opens no stream. Known defect: `PUT /api/catalogue-sources/:id` with an invalid `base_url` answers `500`, because the update route does not catch `InvalidSourceUrl` the way the create route does. The downgrade of migration `202610102100` fails on purpose while a `gov_feed` source exists.
 
 **Model 2 vertical slice (`sightings`/`watchlist`/`alerts`/`analytics`).** See `docs/model2-build-spec.md` for the full design: why `seen_at` is anchored to the HLS playlist's `EXT-X-PROGRAM-DATE-TIME` rather than wall-clock-at-processing, the `epoch_id` discontinuity counter, why a sighting is only reported once a track's plate is `confirmed` (not per accepted OCR read), and the alert dedup window. `POST /api/sightings` is meant to be called by `multi-object-tracking/observation_worker.py`, not by browser clients.
 
@@ -252,7 +290,7 @@ The offer route remembers a failed RTSP relay. If the ffmpeg for an RTSP source 
 
 ### CameraSource - internal connector contract
 
-`CameraSource` is an internal, security-sensitive contract created from the current `/api/ingest` catalogue. It is not returned unchanged to ordinary browser clients.
+`CameraSource` is the target shape of an internal, security-sensitive connector contract. No class with this name exists in the code. The catalogue parsers in `backend/app/pipeline/catalogue.py` return `CatalogueCamera` records (id, number, name, location label, codec, live flag, resolution, frame rate, bitrate and three endpoint URLs), and the sync writes those onto `cameras` rows. `source_system`, `catalogue_observed_at` and coordinates are not part of `CatalogueCamera`. Nothing of this shape is returned to browser clients.
 
 ```json
 {
@@ -278,7 +316,7 @@ The offer route remembers a failed RTSP relay. If the ffmpeg for an RTSP source 
 
 Rules:
 
-- Refresh from the catalogue; do not construct URLs from a pattern.
+- Refresh from the catalogue; do not construct URLs from a pattern. (Not met for the id-and-name catalogue format today: it carries no URLs, so they are built from the integrator guide's path templates, as described under "Stream properties and where they come from" above.)
 - Preserve all available protocols and current source properties.
 - Treat empty strings and zero-valued media properties as unknown until a successful stream probe supplies authoritative values.
 - Preserve a source location label separately from registry coordinates. The observed catalogue supplies a location label, not latitude/longitude; enrich coordinates through an authorised registry workflow and do not silently invent them.

@@ -52,7 +52,7 @@ Accepted Phase 1 implementation: PostgreSQL with PostGIS, a single FastAPI backe
 
 ### 2. Catalogue and source connectors
 
-The connector boundary converts a source-specific catalogue/stream description into a canonical CameraSource. The first connector targets the Sentinel `/api/ingest` catalogue. Later connectors can target ONVIF, vendor SDKs, or federation middleware.
+The connector boundary converts a source-specific catalogue/stream description into a canonical CameraSource (a target contract: the code has no class of that name, and its catalogue parsers return `CatalogueCamera` records, see [api.md](api.md)). The first connector targets the Sentinel `/api/ingest` catalogue. Later connectors can target ONVIF, vendor SDKs, or federation middleware.
 
 Connector requirements:
 
@@ -173,7 +173,7 @@ Accepted stack; exact package sources are recorded in ADR 0002:
 
 - Python/FastAPI backend and Python media workers;
 - OpenCV and FFmpeg/ffprobe for capture and probing;
-- YOLO11, ByteTrack, fast-alpr, and ONNX Runtime for the current ANPR baseline;
+- YOLO11, fast-alpr, and ONNX Runtime for the current ANPR baseline, with the vehicle tracker launched from the TrackTrack config `multi-object-tracking/trackers/fast.yaml` (ADR 0002 names ByteTrack, which is still the worker script's own default);
 - PostgreSQL/PostGIS;
 - React/Vite with React Leaflet (two frontend variants: `frontend-v3` for the baseline, `frontend-v3` for the Buildathon-reskinned operator console with GSAP animations); and
 - process-local worker supervision for the current bounded demo.
@@ -225,6 +225,7 @@ Scale assumptions must be quantified in the HLD:
 - Implemented security and state-changing operations append audit events; successful authenticated metadata reads and denied authorisation are audited too. A database trigger rejects application-role audit-row updates/deletes, except the foreign-key actor-reference cleanup on account deletion. A super-admin-only canonical NDJSON archive provides a SHA-256-verifiable external hand-off, but storage in an approved immutable destination remains an explicit `GOV-NFR-003` gap, and a database superuser can still alter database controls.
 - Development uses synthetic data or explicitly approved representative material only.
 - Evidence retention is selective, configurable, encrypted, and shorter than source video retention unless authorised.
+- As built in Phase 1, live source streams are not continuously recorded, but the backend host does keep some imagery: a JPEG vehicle crop per confirmed sighting (deleted after 72 hours by default), one survey still per camera, operator-uploaded recordings with their track thumbnails, and person-appearance embeddings from those recordings. The application does not encrypt these files, and survey stills and uploaded recordings have no expiry.
 - Biometric or person-identification features require explicit legal/organiser approval and a documented privacy assessment.
 
 ## Failure behaviour
