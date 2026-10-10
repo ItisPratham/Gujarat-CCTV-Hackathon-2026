@@ -366,13 +366,17 @@ export default function AdminView() {
                 onChange={(event) => setNewSource((c) => ({ ...c, adapter: event.target.value }))}
               >
                 <option value="sentinel_default">sentinel_default</option>
+                <option value="gov_feed">gov_feed</option>
               </select>
               <input
                 required type="url" placeholder="Catalogue base URL"
                 value={newSource.base_url} onChange={(event) => setNewSource((c) => ({ ...c, base_url: event.target.value }))}
               />
               <input
-                placeholder="Browser base URL (optional, resolves relative HLS paths)"
+                required={newSource.adapter === "gov_feed"}
+                placeholder={newSource.adapter === "gov_feed"
+                  ? "Browser base URL (required, HLS URLs are built on it)"
+                  : "Browser base URL (optional, resolves relative HLS paths)"}
                 value={newSource.browser_base_url}
                 onChange={(event) => setNewSource((c) => ({ ...c, browser_base_url: event.target.value }))}
               />

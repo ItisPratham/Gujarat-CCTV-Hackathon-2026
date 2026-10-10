@@ -1,16 +1,18 @@
 #!/usr/bin/env python3
 """Offline timing checks for camera_feeds: playlist date parsing, the TLS
-context, per-frame seen_at across a discontinuity, and playlist fetch pacing.
+context, per-frame seen_at across a discontinuity, the wall-clock anchor used
+when a feed carries no date tag, playlist fetch pacing, and reconnect backoff.
 
 Run from the repository root:
     multi-object-tracking/.venv/bin/python multi-object-tracking/camera_feeds_timing_test.py
 
-Nothing here touches the network: the playlists, the capture and the monotonic
-clock are fakes. `--parse-only` runs just the date-parsing checks and tolerates
+Nothing here touches the network: the playlists, the capture, the machine
+clock and the monotonic clock are fakes. `--parse-only` runs just the date-parsing checks and tolerates
 a missing OpenCV, so the parser can be checked on an interpreter that lacks the
 worker's packages (for example a bare python3.13).
 """
 
+import contextlib
 import importlib.util
 import io
 import ssl
@@ -116,13 +118,14 @@ def check_playlist_tag_selection():
     newest = at(2026, 10, 6, 10, 0, 10)
     assert parse(two_tags) == newest, parse(two_tags)
     assert parse(two_tags.replace("\n", "\r\n")) == newest
-    # A value that is not a date-time must leave the stream unanchored, not
-    # crash the reader thread or anchor it to something invented.
+    # A value that is not a date-time must not crash the reader thread or
+    # anchor the stream to something read out of it: the epoch falls back to
+    # the machine clock, and says so.
     for junk in ("yesterday", "2026-10-06", "2026-10-06T10:00:00+5", "2026-10-06T10:00:00Zzz",
                  "2026-10-06T10:00:00+05:75", "2026-10-06T10:00:00+24:00", "2026-10-06T25:00:00Z"):
         anchor = camera_feeds.ProgramDateTimeAnchor(MASTER)
         anchor._fetch = lambda url, junk=junk: (url, playlist(junk))
-        assert anchor.refresh(0) is False and anchor.anchor_wall is None, junk
+        assert anchor.refresh(0) is False and anchor.time_source == "epoch_wall_clock", junk
 
 
 # --------------------------------------------------------------------------
@@ -130,29 +133,18 @@ def check_playlist_tag_selection():
 # --------------------------------------------------------------------------
 
 def tls_contexts():
-    """The contexts camera_feeds hands urllib for its two HTTPS fetches, on an
+    """The context camera_feeds hands urllib for its HTTPS fetch, on an
     interpreter whose default trust store is empty (as the worker venv's is)."""
-    real_default, real_urlopen = ssl.create_default_context, urllib.request.urlopen
-    real_api_url = camera_feeds.API_URL
-    seen = {}
-
-    def fake_urlopen(req, timeout=None, context=None):
-        seen["context"] = context
-        return io.BytesIO(b'{"cameras": []}')
-
+    real_default = ssl.create_default_context
     ssl.create_default_context = lambda *a, **kw: ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
-    urllib.request.urlopen = fake_urlopen
-    camera_feeds.API_URL = "https://example.invalid/api/ingest"
     try:
         assert ssl.create_default_context().cert_store_stats()["x509_ca"] == 0
         anchor = camera_feeds.ProgramDateTimeAnchor(MASTER)
-        assert camera_feeds.fetch_cameras() == []
     finally:
-        ssl.create_default_context, urllib.request.urlopen = real_default, real_urlopen
-        camera_feeds.API_URL = real_api_url
+        ssl.create_default_context = real_default
     https = [h for h in anchor._opener.handlers
              if isinstance(h, urllib.request.HTTPSHandler)]
-    return {"playlist fetch": https[0]._context, "catalogue fetch": seen["context"]}
+    return {"playlist fetch": https[0]._context}
 
 
 def check_tls_context_falls_back_to_certifi():
@@ -188,11 +180,21 @@ def check_tls_context_still_verifies_without_certifi():
 # --------------------------------------------------------------------------
 
 LIVE_ZERO = at(2026, 10, 6, 10, 0, 0)
+# This machine's clock runs seven seconds behind the stream's, so a time taken
+# from one can never be mistaken for a time taken from the other.
+WALL_ZERO = LIVE_ZERO - timedelta(seconds=7)
+PDT, WALL = "program_date_time", "epoch_wall_clock"
+RTSP = "rtsp://example.invalid/stream/cam01"
 
 
 def live(clock_ms):
     """The stream's live edge when the fake clock reads clock_ms."""
     return LIVE_ZERO + timedelta(milliseconds=clock_ms)
+
+
+def wall(clock_ms, plus_ms=0):
+    """This machine's UTC clock when the fake clock reads clock_ms."""
+    return WALL_ZERO + timedelta(milliseconds=clock_ms + plus_ms)
 
 
 class Clock:
@@ -256,32 +258,49 @@ class ScriptedCapture(FakeCapture):
         return super().get(prop)
 
 
-def run_reader(frames, state=lambda clock_ms: "dated"):
-    """Decode scripted frames through LiveFrameReader._reader on this thread,
-    then poll every one of them back, so each frame is polled after everything
-    that followed it was decoded. Returns ([(pts_ms, epoch_id, seen_at)],
-    playlists)."""
-    clock = Clock()
-    playlists = Playlists(clock, state)
-    real_capture, real_monotonic = camera_feeds.cv2.VideoCapture, time.monotonic
-    camera_feeds.cv2.VideoCapture = (
-        lambda url, backend: ScriptedCapture(url, backend, frames, clock))
-    time.monotonic = clock
-    try:
-        # A buffer that holds every frame: nothing is dropped, and the
-        # end-of-stream marker has room without a consumer thread.
-        reader = camera_feeds.LiveFrameReader(MASTER, buffer=len(frames) + 1, reconnect=False)
-        reader._anchor._fetch = playlists
-        reader._reader()
-    finally:
-        camera_feeds.cv2.VideoCapture, time.monotonic = real_capture, real_monotonic
+def drain(reader):
+    """Poll back every frame a finished reader queued, as
+    [(pts_ms, epoch_id, seen_at, time_source)]."""
     polled = []
     while True:
         status, _frame = reader.poll(timeout=0)
         if status != "frame":
             break
-        polled.append((reader.last_pts_ms, reader.last_epoch_id, reader.last_seen_at))
-    assert status == "eos" and len(polled) == len(frames), (status, len(polled))
+        polled.append((reader.last_pts_ms, reader.last_epoch_id, reader.last_seen_at,
+                       reader.last_time_source))
+    assert status == "eos", status
+    return polled
+
+
+def run_reader(frames, state=lambda clock_ms: "dated", url=MASTER):
+    """Decode scripted frames through LiveFrameReader._reader on this thread,
+    then poll every one of them back, so each frame is polled after everything
+    that followed it was decoded. Returns ([(pts_ms, epoch_id, seen_at,
+    time_source)], playlists); playlists.wall_reads counts how often the
+    machine clock was read."""
+    clock = Clock()
+    playlists = Playlists(clock, state)
+    playlists.wall_reads = 0
+
+    def utc_now():
+        playlists.wall_reads += 1
+        return wall(clock.ms)
+
+    real = camera_feeds.cv2.VideoCapture, time.monotonic, camera_feeds._utc_now
+    camera_feeds.cv2.VideoCapture = (
+        lambda url, backend: ScriptedCapture(url, backend, frames, clock))
+    time.monotonic, camera_feeds._utc_now = clock, utc_now
+    try:
+        # A buffer that holds every frame: nothing is dropped, and the
+        # end-of-stream marker has room without a consumer thread.
+        reader = camera_feeds.LiveFrameReader(url, buffer=len(frames) + 1, reconnect=False)
+        reader._anchor._fetch = playlists
+        with contextlib.redirect_stdout(io.StringIO()):
+            reader._reader()
+    finally:
+        camera_feeds.cv2.VideoCapture, time.monotonic, camera_feeds._utc_now = real
+    polled = drain(reader)
+    assert len(polled) == len(frames), len(polled)
     return polled, playlists
 
 
@@ -297,49 +316,58 @@ def check_frame_keeps_its_own_seen_at_across_loop_restart():
     # restarts (pts back to 0) before either of them has been polled.
     polled, _ = run_reader([(600000, 600000), (600040, 600040), (0, 600080), (40, 600120)])
     assert_frames(polled, [
-        (600000, 0, live(600000)),
-        (600040, 0, live(600040)),
-        (0, 1, live(600080)),
-        (40, 1, live(600120)),
+        (600000, 0, live(600000), PDT),
+        (600040, 0, live(600040), PDT),
+        (0, 1, live(600080), PDT),
+        (40, 1, live(600120), PDT),
     ])
 
 
-def check_frame_decoded_before_first_anchor_has_no_seen_at():
-    # The playlist carries no date tag for the first second, so two frames are
-    # decoded unanchored. A later retry anchors the stream; that must not
-    # reach back and date the frames already queued.
-    polled, _ = run_reader(
-        [(0, 0), (40, 40), (10000, 10000), (10040, 10040)],
-        state=lambda clock_ms: "dated" if clock_ms >= 1000 else "undated",
-    )
+def check_feed_without_date_tag_is_anchored_to_one_clock_reading_per_epoch():
+    # The playlist has no date tag when the stream starts and gains one a
+    # second later. Frames arrive late and in bursts (the clock column), and
+    # 50 seconds in the feed's loop restarts (pts back to 0).
+    frames = [(0, 500), (40, 500), (10000, 13000), (40000, 47000),  # epoch 0
+              (0, 50000), (40, 50900)]                               # epoch 1
+    polled, playlists = run_reader(
+        frames, state=lambda clock_ms: "dated" if clock_ms >= 1000 else "undated")
     assert_frames(polled, [
-        (0, 0, None),
-        (40, 0, None),
-        (10000, 0, live(10000)),
-        (10040, 0, live(10040)),
+        # The first frame takes the machine clock; every later time in the
+        # epoch is that one reading plus the PTS delta, not when the frame
+        # arrived, and the date tag that appears later does not re-anchor it.
+        (0, 0, wall(500), WALL),
+        (40, 0, wall(500, 40), WALL),
+        (10000, 0, wall(500, 10000), WALL),
+        (40000, 0, wall(500, 40000), WALL),
+        # A new epoch anchors afresh, and this time the tag is there.
+        (0, 1, live(50000), PDT),
+        (40, 1, live(50040), PDT),
     ])
+    assert playlists.wall_reads == 2, f"{playlists.wall_reads} clock readings for 2 epochs"
+    assert playlists.media_fetches == 2, f"{playlists.media_fetches} playlist fetches for 2 epochs"
+
+    # An RTSP source has no playlist to ask: no fetch at all, one clock
+    # reading per epoch.
+    polled, playlists = run_reader([(0, 0), (40, 900), (0, 5000), (80, 5010)], url=RTSP)
+    assert_frames(polled, [
+        (0, 0, wall(0), WALL),
+        (40, 0, wall(0, 40), WALL),
+        (0, 1, wall(5000), WALL),
+        (80, 1, wall(5000, 80), WALL),
+    ])
+    assert (playlists.fetches, playlists.wall_reads) == (0, 2), (playlists.fetches, playlists.wall_reads)
 
 
-def check_unanchored_stream_fetches_at_a_bounded_rate():
-    def undated(clock_ms):
-        return "undated"
-
-    # Ten simulated seconds at 25 fps of a playlist that never has a date tag.
+def check_playlist_that_never_dates_is_asked_once_per_epoch():
+    # Ten simulated seconds at 25 fps of a playlist that never has a date tag,
+    # then of a gateway that refuses every fetch.
     frames = [(ms, ms) for ms in range(0, 10000, 40)]
-    polled, playlists = run_reader(frames, state=undated)
-    assert all(seen_at is None for _pts, _epoch, seen_at in polled)
-    # It does retry (anchoring soon after startup matters) but never more than
-    # once a second, plus the one fetch that resolves the master playlist.
-    assert 2 <= playlists.media_fetches <= 10, (
-        f"{playlists.media_fetches} media playlist fetches for {len(frames)} frames in 10s")
-    assert playlists.fetches == playlists.media_fetches + 1, playlists.fetches
-
-    # Paced by the clock, not by frame count: the same 250 frames decoded in
-    # one instant are a single attempt, and three frames a minute apart are three.
-    _, playlists = run_reader([(ms, 0) for ms in range(0, 10000, 40)], state=undated)
-    assert playlists.media_fetches == 1, f"{playlists.media_fetches} fetches for one burst"
-    _, playlists = run_reader([(0, 0), (40, 60000), (80, 120000)], state=undated)
-    assert playlists.media_fetches == 3, f"{playlists.media_fetches} fetches for 3 sparse frames"
+    for state in ("undated", "down"):
+        polled, playlists = run_reader(frames, state=lambda clock_ms, state=state: state)
+        assert_frames(polled, [(pts, 0, wall(0, pts), WALL) for pts, _clock in frames])
+        # The master playlist and the media playlist, once each.
+        assert playlists.fetches == 2, f"{state}: {playlists.fetches} fetches in 10s"
+        assert playlists.wall_reads == 1, f"{state}: {playlists.wall_reads} clock readings"
 
 
 def check_anchored_stream_refreshes_every_30s():
@@ -347,7 +375,8 @@ def check_anchored_stream_refreshes_every_30s():
     polled, playlists = run_reader(frames)
     # Anchored on the first frame, then at 30s, 60s and 90s.
     assert playlists.media_fetches == 4, f"{playlists.media_fetches} fetches in 95s"
-    assert_frames(polled, [(pts, 0, live(pts)) for pts, _clock in frames])
+    assert_frames(polled, [(pts, 0, live(pts), PDT) for pts, _clock in frames])
+    assert playlists.wall_reads == 1  # read once in case the tag was missing, then unused
 
 
 def check_failed_refresh_on_anchored_stream_is_not_retried_every_frame():
@@ -358,7 +387,67 @@ def check_failed_refresh_on_anchored_stream_is_not_retried_every_frame():
     polled, playlists = run_reader(
         frames, state=lambda clock_ms: "down" if 25000 <= clock_ms < 65000 else "dated")
     assert playlists.media_fetches == 4, f"{playlists.media_fetches} fetches in 95s"
-    assert_frames(polled, [(pts, 0, live(pts)) for pts, _clock in frames])
+    assert_frames(polled, [(pts, 0, live(pts), PDT) for pts, _clock in frames])
+
+
+# --------------------------------------------------------------------------
+# Reconnect backoff
+# --------------------------------------------------------------------------
+
+class Stop:
+    """Stands in for LiveFrameReader.stopped: each backoff wait is recorded and
+    moves the fake clock instead of sleeping, and the wait after the script's
+    last connection is the one that stops the reader."""
+
+    def __init__(self, clock, script):
+        self.clock = clock
+        self.script = script
+        self.waits = []
+
+    def is_set(self):
+        return False
+
+    def wait(self, seconds):
+        self.waits.append(seconds)
+        self.clock.ms += int(seconds * 1000)
+        return not self.script
+
+
+def check_reconnect_backoff_doubles_to_a_cap_and_resets_after_a_stable_connection():
+    # None: the open fails. A number: the open works, frames flow for that
+    # many seconds, then the stream drops.
+    script = [None, None, None, 2, None, None, None, 12, None]
+    connections = len(script)
+    clock = Clock()
+
+    def capture(url, backend):
+        lasts = script.pop(0)
+        if lasts is None:
+            return ScriptedCapture("rtsp://offline/camera", backend, [], clock)
+        frames = [(ms, clock.ms + ms) for ms in range(0, lasts * 1000 + 1, 500)]
+        return ScriptedCapture(url, backend, frames, clock)
+
+    real = camera_feeds.cv2.VideoCapture, time.monotonic
+    camera_feeds.cv2.VideoCapture, time.monotonic = capture, clock
+    out = io.StringIO()
+    try:
+        reader = camera_feeds.LiveFrameReader(RTSP, buffer=100)
+        reader.stopped = Stop(clock, script)
+        with contextlib.redirect_stdout(out):
+            reader._reader()
+    finally:
+        camera_feeds.cv2.VideoCapture, time.monotonic = real
+    # 2, 4, 8 while it will not open; a connection that drops after 2s is not
+    # a recovery, so the wait keeps doubling up to the cap; one that held for
+    # 12s is, so the next run of failures starts from 2s again.
+    assert reader.stopped.waits == [2, 4, 8, 16, 30, 30, 30, 2, 4], reader.stopped.waits
+    assert list(reader.backoff_waits) == reader.stopped.waits
+    assert reader.reconnects == connections - 1, reader.reconnects
+    assert {epoch for _pts, epoch, _seen_at, _source in drain(reader)} == {0, 1}
+    log = out.getvalue()
+    assert log.count("[feed] stream did not open; reconnecting in") == 7, log
+    assert log.count("[feed] stream dropped; reconnecting in") == 2, log
+    assert "://" not in log, log
 
 
 PARSE_CHECKS = [
@@ -370,10 +459,11 @@ OTHER_CHECKS = [
     check_tls_context_falls_back_to_certifi,
     check_tls_context_still_verifies_without_certifi,
     check_frame_keeps_its_own_seen_at_across_loop_restart,
-    check_frame_decoded_before_first_anchor_has_no_seen_at,
-    check_unanchored_stream_fetches_at_a_bounded_rate,
+    check_feed_without_date_tag_is_anchored_to_one_clock_reading_per_epoch,
+    check_playlist_that_never_dates_is_asked_once_per_epoch,
     check_anchored_stream_refreshes_every_30s,
     check_failed_refresh_on_anchored_stream_is_not_retried_every_frame,
+    check_reconnect_backoff_doubles_to_a_cap_and_resets_after_a_stable_connection,
 ]
 
 
@@ -391,7 +481,8 @@ def main():
     if failed:
         print(f"FAILED: {failed} of {len(checks)} checks (Python {sys.version.split()[0]})")
         return 1
-    scope = "date parsing" if PARSE_ONLY else "date parsing, TLS context, frame timing and fetch pacing"
+    scope = ("date parsing" if PARSE_ONLY
+             else "date parsing, TLS context, frame timing, wall-clock anchor, fetch pacing and reconnect backoff")
     print(f"PASS: camera_feeds {scope} ({len(checks)} checks, Python {sys.version.split()[0]})")
     return 0
 

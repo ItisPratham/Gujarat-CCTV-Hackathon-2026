@@ -25,6 +25,7 @@
       "storage_location": "Synthetic regional archive A",
       "retention_days": 30,
       "metadata_confidence": "confirmed",
+      "installed_on": "2022-03-14",
       "is_live": true,
       "last_successful_connect": "2026-08-31T10:00:00+00:00",
       "health_reason": null
@@ -52,6 +53,7 @@
       "storage_location": "Synthetic regional archive B",
       "retention_days": 14,
       "metadata_confidence": "confirmed",
+      "installed_on": "2017-06-01",
       "is_live": false,
       "last_successful_connect": "2026-08-29T09:00:00+00:00",
       "health_reason": "Synthetic fixture: no endpoint is configured"
@@ -79,6 +81,7 @@
       "storage_location": "Synthetic regional archive A",
       "retention_days": 30,
       "metadata_confidence": "confirmed",
+      "installed_on": "2023-11-20",
       "is_live": true,
       "last_successful_connect": "2026-08-31T10:15:00+00:00",
       "health_reason": null
@@ -106,6 +109,7 @@
       "storage_location": "Synthetic municipal archive",
       "retention_days": 7,
       "metadata_confidence": "confirmed",
+      "installed_on": "2014-09-10",
       "is_live": true,
       "last_successful_connect": "2026-08-31T10:20:00+00:00",
       "health_reason": null
@@ -133,6 +137,7 @@
       "storage_location": "Synthetic unassigned archive",
       "retention_days": 0,
       "metadata_confidence": "confirmed",
+      "installed_on": null,
       "is_live": null,
       "last_successful_connect": null,
       "health_reason": "Synthetic fixture: awaiting first survey"

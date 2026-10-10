@@ -100,6 +100,10 @@ jobs:
       - run: python scripts/hls_proxy_path_test.py
       - run: python scripts/sandbox_login_test.py
       - run: python scripts/logs_access_test.py
+      - run: python scripts/webrtc_rtsp_down_test.py
+      - run: python scripts/webrtc_relay_budget_test.py
+      - run: python scripts/analytics_shared_relay_test.py
+      - run: python scripts/camera_properties_test.py
       # No database or model key needed: the Copilot suite runs against fakes.
       - run: python -m pytest -q
       # investigate_smoke_test.py needs the multi-object-tracking ML venv for

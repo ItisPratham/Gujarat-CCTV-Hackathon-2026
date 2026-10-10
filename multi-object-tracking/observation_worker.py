@@ -13,16 +13,20 @@ every intermediate read would let unvalidated OCR output masquerade as a
 settled fact in the registry -- exactly what plates.py's confirmed/tentative
 split exists to prevent.
 
-seen_at/frame_pts_ms/epoch_id come from camera_feeds.LiveFrameReader's
-ProgramDateTimeAnchor (see camera_feeds.py for why this is anchored PTS, not
-datetime.now()). Until a stream is anchored (no playlist fetch has succeeded
-yet), a confirmed plate is not reported at all: the loop logs "skipping
-report" once for the track and tries again on every later frame rather than
-inventing a timestamp. A stream that never anchors therefore reports nothing.
+seen_at/frame_pts_ms/epoch_id/time_source come from
+camera_feeds.LiveFrameReader's ProgramDateTimeAnchor (see camera_feeds.py for
+why this is anchored PTS, not datetime.now() per frame). time_source says
+whether the anchor is the playlist's date tag or one machine-clock reading
+for the epoch. A frame with no time at all is never reported: the loop logs
+"skipping report" once for the track and tries again on every later frame.
+
+On a new stream epoch (a reconnect, or the feed's loop restarting) the
+tracker, the plate votes and the reported-track set are reset: the scene
+after the cut is not the scene before it.
 
 Usage:
-    python observation_worker.py --camera-id 21 --report-to http://127.0.0.1:8000
-    python observation_worker.py --camera-id 21 --report-to http://127.0.0.1:8000 --duration 300
+    python observation_worker.py --camera-id 21 --url <stream> --report-to http://127.0.0.1:8000
+    python observation_worker.py --camera-id 21 --url <stream> --report-to http://127.0.0.1:8000 --duration 300
 """
 
 import argparse
@@ -77,8 +81,8 @@ def parse_args():
     parser = argparse.ArgumentParser(description="Headless ANPR observation worker")
     parser.add_argument("--camera-id", type=str, required=True,
                         help="Camera id from the ingest API")
-    parser.add_argument("--url", type=str, default=None,
-                        help="Stream URL to use directly, bypassing the API")
+    parser.add_argument("--url", type=str, required=True,
+                        help="Stream URL; the backend passes the camera's registered source")
     parser.add_argument("--fallback-url", type=str, default=None,
                         help="Fallback stream endpoint if the primary cannot open")
     parser.add_argument("--timestamp-url", type=str, default=None,
@@ -189,20 +193,8 @@ def main():
     args = parse_args()
     feeds.quiet_ffmpeg()
 
-    if args.url:
-        url, camera = args.url, None
-        print("[Worker] Stream: explicitly supplied endpoint (redacted)")
-    else:
-        try:
-            url, camera = feeds.resolve_source(args.camera_id)
-        except LookupError as e:
-            print(f"Error: {e}")
-            return
-        except Exception as e:
-            print(f"Error: could not reach the ingest API ({e})")
-            return
-        print(f"[Worker] {feeds.describe_camera(camera)}")
-        print("[Worker] Stream: catalogue endpoint resolved (redacted)")
+    url = args.url
+    print("[Worker] Stream: explicitly supplied endpoint (redacted)")
 
     device = tc.resolve_device(args.device)
     quantize, half = tc.resolve_quantize(args.no_half, device)
@@ -231,7 +223,7 @@ def main():
         reader.open(timeout=args.open_timeout)
     except TimeoutError as e:
         print(f"Error: {e}")
-        print("       This camera may be offline. Try: python camera_feeds.py --probe")
+        print("       This camera may be offline.")
         return
 
     print(f"[Worker] Connected over {reader.transport}: {reader.width}x{reader.height} @ {reader.fps:.1f} fps")
@@ -242,6 +234,8 @@ def main():
     # ponytail: one int per track for the worker's life, as reported_tracks is;
     # prune both when a track is lost if a days-long worker ever needs it.
     unanchored_logged = set()
+    plates_reported = 0
+    tracked_epoch = None  # stream epoch the tracker and plate votes belong to
 
     telemetry = TelemetryWriter(
         args.camera_id, args.telemetry_mode, args.telemetry_dir,
@@ -283,6 +277,17 @@ def main():
             timing.tick()
             pts_ms, epoch_id, seen_at = reader.last_pts_ms, reader.last_epoch_id, reader.last_seen_at
 
+            if epoch_id != tracked_epoch:
+                if tracked_epoch is not None:
+                    # A reconnect, or the feed's loop restarting: nothing
+                    # tracked or read before the cut carries across it.
+                    tc.reset_trackers(model)
+                    plate_reader.reset_tracks()
+                    reported_tracks.clear()
+                    unanchored_logged.clear()
+                    print(f"[Worker] Stream epoch {epoch_id}: tracker and plate votes reset")
+                tracked_epoch = epoch_id
+
             with timing:
                 results = model.track(
                     frame, persist=True, tracker=args.tracker, conf=args.conf,
@@ -316,7 +321,7 @@ def main():
                     # rather than because the stream dropped -- distinguishes
                     # "this camera is flaky" from "this camera outruns us".
                     "resyncs": reader.resyncs,
-                    "plates_reported": len(reported_tracks),
+                    "plates_reported": plates_reported,
                     # Vehicles whose plate is being read right now but has not
                     # been confirmed: on a camera that never confirms, this is
                     # the difference between "working on it" and "idle".
@@ -334,6 +339,9 @@ def main():
                     ),
                     "alerts_raised": accepted_alerts,
                     "time_anchored": seen_at is not None,
+                    # "program_date_time" or "epoch_wall_clock": what the
+                    # absolute time of this frame rests on.
+                    "time_source": reader.last_time_source,
                     "source_transport": reader.transport,
                     # How many already-decoded frames are queued waiting for
                     # inference right now -- the honest "how far behind live
@@ -346,9 +354,10 @@ def main():
                     # How far behind real time the frame just processed is,
                     # measured the same way the browser player measures
                     # itself (hls.js `.latency`): distance from the live
-                    # edge. seen_at comes from the stream's own
-                    # EXT-X-PROGRAM-DATE-TIME anchor, so this is the
-                    # stream's clock, not a guess. Comparing this against
+                    # edge. With a program_date_time anchor seen_at is the
+                    # stream's own clock, not a guess; with an
+                    # epoch_wall_clock anchor this is only how far processing
+                    # has slipped since the epoch began. Comparing this against
                     # the player's "live -Ns" badge is what tells you
                     # whether the detector is behind because inference is
                     # slow or because its *reader* has drifted off the live
@@ -382,6 +391,7 @@ def main():
                 # meant the worker silently lost the only report for that
                 # vehicle even though later frames were correctly anchored.
                 reported_tracks.add(track_id)
+                plates_reported += 1
 
                 raw_text, _raw_conf, _raw_width = plate_reader.best_evidence(track_id)
                 bbox, crop = box_to_bbox_and_crop(frame, box)
@@ -395,6 +405,7 @@ def main():
                     "seen_at": seen_at.isoformat(),
                     "frame_pts_ms": int(pts_ms) if pts_ms is not None else None,
                     "epoch_id": epoch_id,
+                    "time_source": reader.last_time_source,
                     "raw_ocr_text": raw_text,
                     "bbox": bbox,
                     "model_version": args.model,
@@ -411,7 +422,7 @@ def main():
             if timing.frames % 100 == 0:
                 print(f"  {timing.frames} frames, {timing.infer_fps:.1f} FPS, "
                       f"{reader.dropped} dropped, {reader.reconnects} reconnects, "
-                      f"{len(reported_tracks)} plates reported, {accepted_alerts} alerts")
+                      f"{plates_reported} plates reported, {accepted_alerts} alerts")
     except KeyboardInterrupt:
         print("\n[Worker] Interrupted.")
     finally:
@@ -421,7 +432,7 @@ def main():
         telemetry.cleanup()
 
     timing.report("Worker")
-    print(f"  Plates reported: {len(reported_tracks)}")
+    print(f"  Plates reported: {plates_reported}")
     print(f"  Alerts raised:   {accepted_alerts}")
 
 

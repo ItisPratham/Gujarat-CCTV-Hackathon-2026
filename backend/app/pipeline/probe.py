@@ -13,14 +13,22 @@ import subprocess
 from datetime import datetime, timezone
 from fractions import Fraction
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
-from app.models.camera import Camera, CameraHealthObservation
+from app.models.camera import PROPERTY_COLUMNS, Camera, CameraHealthObservation
+from app.pipeline.catalogue import sandbox_rtsp_url
 from app.schemas import ProbeResult, ProbeRunResult
 
 logger = logging.getLogger("sentinel.pipeline.probe")
+
+# A camera whose properties still have to be derived: the catalogue did not
+# give them and no probe has measured them. Bitrate is not counted, because
+# ffprobe often cannot read one from an RTSP stream.
+LACKS_PROPERTIES = or_(
+    Camera.codec.is_(None), Camera.width.is_(None), Camera.height.is_(None), Camera.fps.is_(None)
+)
 
 
 def _parse_frame_rate(raw: str | None) -> float | None:
@@ -82,7 +90,7 @@ async def probe_camera(camera: Camera) -> ProbeResult:
     error = None
 
     if camera.rtsp_url:
-        stream = await _ffprobe(camera.rtsp_url, rtsp=True, timeout_seconds=timeout)
+        stream = await _ffprobe(sandbox_rtsp_url(camera.rtsp_url), rtsp=True, timeout_seconds=timeout)
         if stream is not None:
             transport_ok = "rtsp"
 
@@ -118,11 +126,42 @@ async def probe_camera(camera: Camera) -> ProbeResult:
     )
 
 
-async def run_stream_probe(session: AsyncSession, camera_id: str | None = None) -> ProbeRunResult:
+def apply_probe_result(cam: Camera, result: ProbeResult, now: datetime) -> None:
+    """Store one probe outcome on its camera. A failed probe measured
+    nothing, so it changes the health fields only and the stored properties
+    stay. A successful one fills them, except a value the catalogue gave,
+    which wins over a measured one."""
+    cam.transport_ok = result.transport_ok
+    cam.last_surveyed_at = now
+    cam.health_reason = result.error
+    if result.transport_ok == "none":
+        return
+    cam.last_successful_connect = now
+    from_catalogue = cam.properties_source == "catalogue"
+    for col in PROPERTY_COLUMNS:
+        if not (from_catalogue and getattr(cam, col) is not None):
+            setattr(cam, col, getattr(result, col))
+    if not from_catalogue:
+        cam.properties_source = "probe"
+
+
+async def run_stream_probe(
+    session: AsyncSession, camera_id: str | None = None, missing: bool = False, limit: int | None = None
+) -> ProbeRunResult:
+    """Probe every camera, one (`camera_id`), or with `missing` only the
+    cameras that have a stream and still lack properties, at most `limit` of
+    them, least recently probed first so a camera that keeps failing does not
+    use up every bounded run."""
     settings = get_settings()
     stmt = select(Camera)
     if camera_id is not None:
         stmt = stmt.where(Camera.camera_id == camera_id)
+    elif missing:
+        stmt = (
+            stmt.where(LACKS_PROPERTIES, or_(Camera.rtsp_url.is_not(None), Camera.hls_url.is_not(None)))
+            .order_by(Camera.last_surveyed_at.asc().nulls_first(), Camera.camera_id)
+            .limit(limit)
+        )
     cameras = (await session.execute(stmt)).scalars().all()
     if camera_id is not None and not cameras:
         raise ValueError(f"Camera {camera_id!r} not found")
@@ -139,16 +178,7 @@ async def run_stream_probe(session: AsyncSession, camera_id: str | None = None) 
     cameras_by_id = {c.camera_id: c for c in cameras}
     for result in results:
         cam = cameras_by_id[result.camera_id]
-        cam.transport_ok = result.transport_ok
-        cam.codec = result.codec
-        cam.width = result.width
-        cam.height = result.height
-        cam.fps = result.fps
-        cam.bitrate_kbps = result.bitrate_kbps
-        cam.last_surveyed_at = now
-        if result.transport_ok != "none":
-            cam.last_successful_connect = now
-        cam.health_reason = result.error
+        apply_probe_result(cam, result, now)
         session.add(
             CameraHealthObservation(
                 camera_id=cam.camera_id,

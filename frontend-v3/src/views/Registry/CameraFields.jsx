@@ -59,9 +59,15 @@ export default function CameraFields({ form, set, departmentDisabled, metadataHi
           placeholder="where footage actually lives"
         />
       </div>
-      <div className="field">
-        <label>Retention (days)</label>
-        <input type="number" min="0" value={form.retention_days} onChange={(e) => set("retention_days", e.target.value)} />
+      <div className="row2">
+        <div className="field">
+          <label>Retention (days)</label>
+          <input type="number" min="0" value={form.retention_days} onChange={(e) => set("retention_days", e.target.value)} />
+        </div>
+        <div className="field">
+          <label>Installed on</label>
+          <input type="date" value={form.installed_on} onChange={(e) => set("installed_on", e.target.value)} />
+        </div>
       </div>
       <div className="field">
         <label>Metadata confidence</label>

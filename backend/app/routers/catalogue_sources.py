@@ -22,9 +22,13 @@ from app.schemas import CatalogueSourceCreate, CatalogueSourceOut, CatalogueSour
 router = APIRouter()
 
 
-def _validate_adapter(adapter: str) -> None:
+def _validate_adapter(adapter: str, browser_base_url: str | None) -> None:
     if adapter not in ADAPTERS:
         raise HTTPException(status_code=422, detail=f"adapter must be one of {sorted(ADAPTERS)}")
+    # A gov_feed catalogue carries no media URLs: the HLS URL is built on
+    # this base, so without it every camera would get a URL with no host.
+    if adapter == "gov_feed" and not (browser_base_url or "").startswith(("http://", "https://")):
+        raise HTTPException(status_code=422, detail="the gov_feed adapter needs an http(s) browser_base_url")
 
 
 async def _get_source(session: AsyncSession, source_id: int) -> CatalogueSource:
@@ -41,7 +45,7 @@ async def create_catalogue_source(
     session: AsyncSession = Depends(get_session),
 ):
     require_super_admin(auth)
-    _validate_adapter(payload.adapter)
+    _validate_adapter(payload.adapter, payload.browser_base_url)
     try:
         validate_base_url(payload.base_url, payload.allow_private_host)
     except InvalidSourceUrl as exc:
@@ -105,8 +109,10 @@ async def update_catalogue_source(
     source = await _get_source(session, source_id)
     fields = payload.model_dump(exclude_unset=True)
 
-    if "adapter" in fields:
-        _validate_adapter(fields["adapter"])
+    if "adapter" in fields or "browser_base_url" in fields:
+        _validate_adapter(
+            fields.get("adapter", source.adapter), fields.get("browser_base_url", source.browser_base_url)
+        )
     if "base_url" in fields or "allow_private_host" in fields:
         validate_base_url(
             fields.get("base_url", source.base_url),
@@ -181,6 +187,20 @@ async def sync_catalogue_source(
     try:
         result = await run_source_sync(session, source)
     except httpx.HTTPError as exc:
+        # Same as POST /api/sync: a failed sync is still an attempted
+        # registry write, so audit it. Only the error class is stored -- the
+        # message can carry the source URL. The fetch and parse fail before
+        # any registry write, so there is nothing to roll back.
+        add_audit_event(
+            session,
+            actor=auth.user,
+            action="catalogue_source.synced",
+            target_type="catalogue_source",
+            target_id=source.name,
+            result="failure",
+            details={"error": type(exc).__name__},
+        )
+        await session.commit()
         raise HTTPException(status_code=502, detail=f"Catalogue source unreachable: {exc}") from exc
 
     add_audit_event(

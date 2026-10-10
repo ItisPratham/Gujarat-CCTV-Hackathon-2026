@@ -1,10 +1,11 @@
-from datetime import datetime
+from datetime import date, datetime
 
 from geoalchemy2 import Geography
 from sqlalchemy import (
     BigInteger,
     Boolean,
     CheckConstraint,
+    Date,
     DateTime,
     ForeignKey,
     Integer,
@@ -26,6 +27,10 @@ MAINTENANCE_STATUSES = ("open", "in_progress", "resolved", "cancelled")
 MAINTENANCE_EVENT_TYPES = ("created", "status_changed", "note_added")
 GEOCODE_CONFIDENCES = ("exact", "approximate", "failed")
 METADATA_CONFIDENCES = ("confirmed", "inferred")
+# The stream properties, and where a camera's stored ones came from: the
+# catalogue entry, or the ffprobe probe when the catalogue gave none.
+PROPERTY_COLUMNS = ("codec", "width", "height", "fps", "bitrate_kbps")
+PROPERTY_SOURCES = ("catalogue", "probe")
 
 
 class Camera(Base):
@@ -41,6 +46,10 @@ class Camera(Base):
         CheckConstraint(
             f"metadata_confidence IS NULL OR metadata_confidence IN {METADATA_CONFIDENCES}",
             name="ck_cameras_metadata_confidence",
+        ),
+        CheckConstraint(
+            f"properties_source IS NULL OR properties_source IN {PROPERTY_SOURCES}",
+            name="ck_cameras_properties_source",
         ),
     )
 
@@ -61,6 +70,10 @@ class Camera(Base):
     height: Mapped[int | None] = mapped_column(Integer)
     fps: Mapped[float | None] = mapped_column(Numeric)
     bitrate_kbps: Mapped[int | None] = mapped_column(Integer)
+    # "catalogue" when the catalogue entry carried any of the five properties
+    # above (a probe then fills only the ones it left out), "probe" when they
+    # were all measured, NULL when none is known yet.
+    properties_source: Mapped[str | None] = mapped_column(Text)
     transport_ok: Mapped[str | None] = mapped_column(Text)
 
     anpr_viable: Mapped[bool | None] = mapped_column(Boolean)
@@ -90,6 +103,9 @@ class Camera(Base):
     storage_location: Mapped[str | None] = mapped_column(Text)
     retention_days: Mapped[int | None] = mapped_column(Integer)
     metadata_confidence: Mapped[str | None] = mapped_column(Text)
+    # Operator-supplied; the gap report's ageing section measures age from
+    # it. NULL = not recorded, reported as "age unknown", never guessed.
+    installed_on: Mapped[date | None] = mapped_column(Date)
 
     is_live: Mapped[bool | None] = mapped_column(Boolean)
     last_successful_connect: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

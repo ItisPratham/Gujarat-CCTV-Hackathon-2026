@@ -153,6 +153,10 @@ def main() -> int:
         cameras = require(viewer.get("/api/cameras"), 200, "viewer camera list")
         assert cameras and all(camera["department"] == "Police" for camera in cameras)
         police_camera, health_camera = camera_ids
+        gap_scope = require(viewer.get("/api/gap-analysis"), 200, "viewer gap analysis")["scope"]
+        assert gap_scope["all_departments"] is False and gap_scope["departments"] == ["Police"], gap_scope
+        assert "Police" in gap_scope["note"]
+        assert "no camera in scope" in viewer.get("/api/gap-analysis/export").text
         scoped_export = viewer.get("/api/cameras/export", params={"q": "RBAC"})
         assert scoped_export.status_code == 200 and "text/csv" in scoped_export.headers.get("content-type", "")
         scoped_export_rows = list(csv.DictReader(io.StringIO(scoped_export.text)))
@@ -288,12 +292,19 @@ def main() -> int:
             for event in audit_page["events"][:new_event_count]
         )
         protected_audit_id = audit_page["events"][0]["id"]
-        for statement, label in (
-            ("UPDATE audit_events SET action = 'tampered' WHERE id = %s", "update"),
-            ("DELETE FROM audit_events WHERE id = %s", "delete"),
+        for statement, params, label in (
+            ("UPDATE audit_events SET action = 'tampered' WHERE id = %s", (protected_audit_id,), "update"),
+            ("DELETE FROM audit_events WHERE id = %s", (protected_audit_id,), "delete"),
+            # Raises either way, so a missing trigger fails this check
+            # without actually emptying the table.
+            (
+                "DO $$ BEGIN TRUNCATE audit_events; RAISE EXCEPTION 'truncate was not rejected'; END $$",
+                None,
+                "truncate",
+            ),
         ):
             try:
-                sql(statement, (protected_audit_id,))
+                sql(statement, params)
             except psycopg2.Error as exc:
                 assert "append-only" in str(exc), f"unexpected audit {label} failure: {exc}"
             else:

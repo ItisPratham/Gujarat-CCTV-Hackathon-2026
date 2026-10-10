@@ -1,0 +1,4 @@
+[
+  {"id": "cam01", "name": "SYNTHETIC Beta Junction"},
+  {"id": "cam02", "name": "SYNTHETIC Beta Depot", "codec": "h265", "width": 1280, "height": 720, "fps": 15}
+]

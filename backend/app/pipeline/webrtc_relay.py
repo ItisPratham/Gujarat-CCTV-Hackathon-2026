@@ -12,6 +12,13 @@ file, its own tick, deliberately not merged with either. Two kinds of
 process share one manifest here: exactly one MediaMTX instance, and up to
 `max_concurrent_webrtc_relays` per-camera ffmpeg relays.
 
+One relay serves every viewer of its camera (the focused player and a wall
+tile read the same MediaMTX path) and the camera's analytics workers, which
+read that path over RTSP, so a camera that is watched and analysed opens the
+gateway once. A relay that someone is watching is never evicted for a wall
+tile: at the cap the tile is refused and plays HLS. A relay a worker reads is
+never evicted at all (see set_worker_streams).
+
 Everything MediaMTX exposes (RTSP ingest, WHEP, its control API) is bound to
 127.0.0.1 only. That is enough for this project's current same-machine
 dev/demo topology, but it means the WebRTC *media* plane (unlike the
@@ -25,8 +32,10 @@ import contextlib
 import json
 import logging
 import os
+import re
 import signal
 import subprocess
+import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -34,6 +43,7 @@ from pathlib import Path
 import httpx
 
 from app.config import get_settings
+from app.log_stream import redact_urls
 
 logger = logging.getLogger("sentinel.webrtc_relay")
 
@@ -48,6 +58,29 @@ _MEDIAMTX_CONFIG_PATH = _LOG_DIR / "mediamtx.yml"
 
 SUPERVISOR_INTERVAL_SECONDS = 15.0
 _SHUTDOWN_GRACE_SECONDS = 3.0
+# A relay counts as watched from the offer that asked for it until its reader
+# shows up in MediaMTX: the start timeout, plus this for the answer and ICE.
+_ATTACH_GRACE_SECONDS = 7.0
+# ffmpeg's socket timeout for an RTSP source. A source that goes silent ends
+# the relay (about 30 s later, measured) instead of leaving a live process
+# with no video; with no timeout ffmpeg waits on it for good.
+_RTSP_IO_TIMEOUT_MICROSECONDS = 15_000_000
+# What ffmpeg says when a copied packet's time is behind the one before it
+# (older builds say "Non-monotonous"), and the RTSP muxer's video clock.
+_BACKWARDS_DTS = re.compile(rb"Non-monoton(?:ic|ous) DTS[^;]*; previous: (-?\d+), current: (-?\d+)")
+_RELAY_TICKS_PER_SECOND = 90_000
+
+# A wall of tiles and the analytics supervisor ask for relays together. Two
+# start at a time, so the gateway is not opened by all of them in one instant.
+relay_starts = asyncio.Semaphore(2)
+
+
+class RelayBudgetFull(RuntimeError):
+    """Every relay slot is being watched; the caller should play HLS."""
+
+
+class MediaMtxDown(RuntimeError):
+    """No relay was tried, so this says nothing about the RTSP source."""
 
 
 def _mediamtx_config(settings) -> str:
@@ -95,6 +128,15 @@ class _RelayHandle:
 
 _mediamtx_proc: subprocess.Popen | None = None
 _relays: dict[str, _RelayHandle] = {}
+# What the analytics workers read, kept current by routers/analytics.py.
+# A camera in `_worker_cameras` has a worker on its relay path: that relay is
+# never evicted or reaped, whoever asks. `_direct_worker_streams` counts
+# workers holding an RTSP connection of their own; each takes a slot, so
+# relays and direct worker streams together stay at the cap.
+_worker_cameras: set[str] = set()
+_direct_worker_streams = 0
+# The cap check reads MediaMTX's API between counting relays and starting one.
+_start_lock = asyncio.Lock()
 
 
 def _save_manifest() -> None:
@@ -176,15 +218,62 @@ async def ensure_mediamtx_running() -> None:
     raise RuntimeError(f"mediamtx did not become ready within {settings.webrtc_relay_start_timeout_seconds}s")
 
 
-def _relay_alive(camera_id: str) -> bool:
+def set_worker_streams(cameras: set[str], direct: int) -> None:
+    global _worker_cameras, _direct_worker_streams
+    _worker_cameras, _direct_worker_streams = set(cameras), direct
+
+
+def local_rtsp_url(camera_id: str) -> str:
+    """Where MediaMTX serves a camera's relay: its ffmpeg publishes here and
+    an analytics worker reads here. Loopback only, and no credentials."""
+    return f"rtsp://127.0.0.1:{get_settings().mediamtx_rtsp_port}/{camera_id}"
+
+
+def relay_alive(camera_id: str) -> bool:
     handle = _relays.get(camera_id)
     return handle is not None and handle.proc.poll() is None
+
+
+def _watch_relay_log(proc: subprocess.Popen, log_path: Path) -> None:
+    """Read the relay's ffmpeg log for as long as it runs (its own thread).
+
+    ffmpeg cannot copy a timestamp that goes backwards: it rewrites every
+    packet after the jump to one tick past the last, so readers see a clock
+    that has stopped and never learn that the source started over (measured:
+    15 fps frames 0.011 ms apart). When the source goes back a second or more,
+    which is its loop restarting, the relay is stopped instead. Every reader
+    then sees a drop; a worker reconnects into a new stream epoch and the
+    analytics supervisor starts the relay again. A smaller step back is left
+    to ffmpeg and costs at most that much time.
+
+    Only `[fatal]` lines reach the log file, as before: lower levels name the
+    input URL, which carries the sign-in pair for a sandbox camera.
+    """
+    stopped = False
+    try:
+        with open(log_path, "ab") as log_file:
+            for line in proc.stderr:
+                if b"[fatal]" in line:
+                    log_file.write(redact_urls(line.decode("utf-8", errors="replace")).encode())
+                    log_file.flush()
+                jump = _BACKWARDS_DTS.search(line)
+                if jump and not stopped and int(jump[1]) - int(jump[2]) >= _RELAY_TICKS_PER_SECOND:
+                    stopped = True  # ffmpeg repeats the warning until it has exited
+                    log_file.write(b"source timestamps went backwards; relay stopped so its readers reconnect\n")
+                    log_file.flush()
+                    with contextlib.suppress(OSError):
+                        proc.terminate()
+    finally:
+        # If the log file cannot be written, keep emptying the pipe: ffmpeg
+        # blocks on a full one and the relay would stop sending video.
+        for _line in proc.stderr:
+            pass
 
 
 def _relay_input_args(source_url: str, source_transport: str) -> list[str]:
     """FFmpeg input arguments for one private source endpoint."""
     if source_transport == "rtsp":
-        return ["-rtsp_transport", "tcp", "-i", source_url]
+        return ["-rtsp_transport", "tcp", "-timeout", str(_RTSP_IO_TIMEOUT_MICROSECONDS), "-i", source_url]
     if source_transport == "hls":
         return ["-re", "-i", source_url]
     raise ValueError("WebRTC relay source transport must be rtsp or hls")
@@ -200,7 +289,28 @@ def _evict(camera_id: str, reason: str) -> None:
     _save_manifest()
 
 
-async def ensure_relay_running(camera_id: str, source_url: str, source_transport: str) -> None:
+async def _pick_eviction(priority: bool) -> str:
+    """The relay to stop for a new camera at the cap: the least recently
+    offered one that nobody is watching. With every relay watched, only a
+    `priority` caller (the focused player, or a worker) may take the least
+    recently offered one; a wall tile is refused and plays HLS. A relay a
+    worker reads is never taken, by anyone."""
+    settings = get_settings()
+    cutoff = time.time() - settings.webrtc_relay_start_timeout_seconds - _ATTACH_GRACE_SECONDS
+    free = [cid for cid in _relays if cid not in _worker_cameras]
+    async with httpx.AsyncClient(timeout=2.0) as client:
+        unwatched = [
+            cid for cid in free
+            if _relays[cid].last_active < cutoff and not await _has_readers(client, cid)
+        ]
+    if unwatched or (priority and free):
+        return min(unwatched or free, key=lambda cid: _relays[cid].last_active)
+    raise RelayBudgetFull("every relay slot is being watched or feeds a worker")
+
+
+async def ensure_relay_running(
+    camera_id: str, source_url: str, source_transport: str, priority: bool = False
+) -> None:
     """Ensure one ffmpeg source-to-MediaMTX relay for this camera.
 
     Deliberately no restart-with-backoff loop here, unlike analytics.py's
@@ -210,30 +320,43 @@ async def ensure_relay_running(camera_id: str, source_url: str, source_transport
     retrying -- so there is no risk of this being hammered in a tight loop
     the way an always-desired analytics worker could be.
     """
-    if _relay_alive(camera_id):
+    async with _start_lock:
+        await _ensure_relay_running(camera_id, source_url, source_transport, priority)
+
+
+async def _ensure_relay_running(camera_id: str, source_url: str, source_transport: str, priority: bool) -> None:
+    # Before ffmpeg starts: with nowhere to publish it would still open the
+    # source, which costs seconds and gateway watch time for nothing.
+    if _mediamtx_proc is None or _mediamtx_proc.poll() is not None:
+        raise MediaMtxDown("mediamtx is not running")
+    if relay_alive(camera_id):
         _relays[camera_id].last_active = time.time()
         return
-    _relays.pop(camera_id, None)  # drop a dead handle, if any
+    for dead_id in [cid for cid, h in _relays.items() if h.proc.poll() is not None]:
+        _relays.pop(dead_id, None)  # a dead handle holds no slot
 
     settings = get_settings()
-    if camera_id not in _relays and len(_relays) >= settings.max_concurrent_webrtc_relays:
-        lru_id = min(_relays, key=lambda cid: _relays[cid].last_active)
-        _evict(lru_id, "concurrency cap reached for a new camera")
+    if len(_relays) + _direct_worker_streams >= settings.max_concurrent_webrtc_relays:
+        _evict(await _pick_eviction(priority), "concurrency cap reached for a new camera")
 
     _LOG_DIR.mkdir(parents=True, exist_ok=True)
     log_path = _LOG_DIR / f"webrtc-relay-{camera_id}.log"
-    log_file = open(log_path, "ab")  # noqa: SIM115 - lives for the subprocess's lifetime
     proc = subprocess.Popen(
         [
-            "ffmpeg", "-nostdin", "-loglevel", "warning",
+            # Warnings go to _watch_relay_log through a pipe, never straight
+            # to a file: below fatal ffmpeg names its input URL when the open
+            # fails, and a sandbox URL carries the sign-in pair
+            # (catalogue.sandbox_rtsp_url). Only its fatal lines are written.
+            "ffmpeg", "-nostdin", "-loglevel", "level+warning",
             *_relay_input_args(source_url, source_transport),
             "-c", "copy",
             "-f", "rtsp", "-rtsp_transport", "tcp",
-            f"rtsp://127.0.0.1:{settings.mediamtx_rtsp_port}/{camera_id}",
+            local_rtsp_url(camera_id),
         ],
-        stdout=log_file,
-        stderr=subprocess.STDOUT,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.PIPE,
     )
+    threading.Thread(target=_watch_relay_log, args=(proc, log_path), daemon=True).start()
     _relays[camera_id] = _RelayHandle(camera_id=camera_id, proc=proc, last_active=time.time())
     _save_manifest()
     logger.info(
@@ -261,6 +384,9 @@ async def wait_path_ready(camera_id: str, timeout: float) -> None:
             except httpx.HTTPError:
                 pass
             await asyncio.sleep(0.2)
+    # A relay still running with no stream is hung on its source. Stop it so
+    # the next offer starts a fresh one instead of waiting on this one again.
+    _evict(camera_id, "not ready in time")
     raise RuntimeError(f"Relay for camera {camera_id} did not become ready within {timeout}s")
 
 
@@ -291,7 +417,10 @@ async def _has_readers(client: httpx.AsyncClient, camera_id: str) -> bool:
 async def reap_idle_relays() -> None:
     settings = get_settings()
     now = time.time()
-    candidates = [cid for cid, h in _relays.items() if now - h.last_active > settings.webrtc_relay_idle_timeout_seconds]
+    candidates = [
+        cid for cid, h in _relays.items()
+        if cid not in _worker_cameras and now - h.last_active > settings.webrtc_relay_idle_timeout_seconds
+    ]
     if not candidates:
         return
     async with httpx.AsyncClient(timeout=2.0) as client:
@@ -302,9 +431,23 @@ async def reap_idle_relays() -> None:
             _evict(camera_id, "idle")
 
 
+async def restart_dead_mediamtx() -> None:
+    """Start MediaMTX again if the one this process started has exited. Its
+    relays lost their publish target, so they go too; players already fell
+    back to HLS when their session dropped. Never started (binary missing)
+    stays that way."""
+    if _mediamtx_proc is None or _mediamtx_proc.poll() is None:
+        return
+    logger.warning("mediamtx exited (code %s); restarting it", _mediamtx_proc.returncode)
+    for camera_id in list(_relays):
+        _evict(camera_id, "mediamtx exited")
+    await ensure_mediamtx_running()
+
+
 async def webrtc_supervisor_loop() -> None:
     while True:
         try:
+            await restart_dead_mediamtx()
             await reap_idle_relays()
             # A relay that crashed on its own (source stall, ffmpeg error)
             # is still worth dropping promptly rather than waiting for the

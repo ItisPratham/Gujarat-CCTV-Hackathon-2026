@@ -17,15 +17,19 @@ import WorkspaceDock from "./WorkspaceDock.jsx";
 // GOV-ING-012: every connected player is a separate stream copy on the
 // gateway, and each live tile is its own hls.js instance + MSE decoder, so
 // this bounds both gateway and browser cost (tiles past the budget show a
-// crisp captured still and play on hover/focus). The default stays at 9:
+// crisp captured still and play on hover/focus). The default is 3: the sandbox
+// gateway gave one client about 2 Mbps for all its HLS tiles together
+// (2026-10-08), which is three average cameras. Above 9:
 // the recorded-feed relay behind government mode (demo-mode branch) serves 1s
 // HLS segments, and at that segment length a 12-tile wall issues more
 // requests than a browser's ~6-connection-per-origin limit can serve, so
 // every player perpetually re-buffers. 12 and Infinity ("All") stay
 // selectable as opt-ins for lighter feeds or a stronger machine.
 const STREAM_LIMITS = [1, 3, 6, 9, 12, Infinity];
-const DEFAULT_STREAM_LIMIT = 9;
-const STREAM_LIMIT_STORAGE_KEY = "sentinel-live-stream-limit";
+const DEFAULT_STREAM_LIMIT = 3;
+// "-v2": the old key was written on every visit, so every browser that had
+// opened this page held the old default of 9 as if an operator had chosen it.
+const STREAM_LIMIT_STORAGE_KEY = "sentinel-live-stream-limit-v2";
 const VIEW_MODE_STORAGE_KEY = "sentinel-live-view-mode";
 const VIEW_MODES = ["grid", "list", "compact"];
 // Other cameras playing live under a focused one: enough that the strip reads
@@ -237,10 +241,6 @@ export default function LiveView() {
   const aiRunningCount = analyticsStatus.filter((entry) => entry.state === "running").length;
 
   useEffect(() => {
-    window.localStorage.setItem(STREAM_LIMIT_STORAGE_KEY, String(streamLimit));
-  }, [streamLimit]);
-
-  useEffect(() => {
     window.localStorage.setItem(VIEW_MODE_STORAGE_KEY, viewMode);
   }, [viewMode]);
 
@@ -416,7 +416,15 @@ export default function LiveView() {
                 title="Maximum browser live-preview connections. Lower this if the sandbox gateway becomes unstable."
               >
                 <span>Live previews</span>
-                <select value={streamLimit} onChange={(e) => setStreamLimit(Number(e.target.value))}>
+                <select
+            value={streamLimit}
+            onChange={(e) => {
+              // Stored only when an operator picks it, so a later change of
+              // the default reaches everyone who never chose.
+              setStreamLimit(Number(e.target.value));
+              window.localStorage.setItem(STREAM_LIMIT_STORAGE_KEY, e.target.value);
+            }}
+          >
                   {STREAM_LIMITS.map((limit) => (
                     <option key={limit} value={limit}>{Number.isFinite(limit) ? limit : "All"}</option>
                   ))}

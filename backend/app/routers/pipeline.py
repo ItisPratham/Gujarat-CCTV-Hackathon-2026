@@ -1,7 +1,7 @@
 import os
 
 import httpx
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import FileResponse
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -25,8 +25,21 @@ async def sync_catalogue(
 ):
     require_super_admin(auth)
     try:
-        return await run_catalogue_sync(session)
+        result = await run_catalogue_sync(session)
     except httpx.HTTPError as exc:
+        # A failed sync is still an attempted registry write: audit it. Only
+        # the error class is stored -- the message can carry the upstream URL.
+        # The fetch fails before any registry write, so there is nothing to
+        # roll back (and a rollback would expire auth.user).
+        add_audit_event(
+            session,
+            actor=auth.user,
+            action="catalogue.synced",
+            target_type="camera_registry",
+            result="failure",
+            details={"error": type(exc).__name__},
+        )
+        await session.commit()
         # The sandbox catalogue being down is an upstream dependency
         # failure, not a fault in this service. Reporting it as our own
         # opaque 500 sent an operator looking for a bug on our side; 502
@@ -35,11 +48,26 @@ async def sync_catalogue(
             status_code=502,
             detail=f"Sandbox catalogue API unavailable: {exc}",
         ) from exc
+    add_audit_event(
+        session,
+        actor=auth.user,
+        action="catalogue.synced",
+        target_type="camera_registry",
+        result="success",
+        details=result.model_dump(),
+    )
+    await session.commit()
+    return result
 
 
 @router.post("/probe", response_model=ProbeRunResult)
 async def probe_streams(
     camera_id: str | None = None,
+    # Only the cameras the catalogue gave no properties for and no probe has
+    # measured, at most `limit` of them: each probe opens a stream for a few
+    # seconds, and the sandbox account's watch time is limited.
+    missing: bool = False,
+    limit: int | None = Query(default=None, ge=1),
     auth: AuthContext = Depends(get_current_auth),
     session: AsyncSession = Depends(get_session),
 ):
@@ -48,7 +76,7 @@ async def probe_streams(
     else:
         await get_authorised_camera(session, auth, camera_id, "operator")
     try:
-        result = await run_stream_probe(session, camera_id=camera_id)
+        result = await run_stream_probe(session, camera_id=camera_id, missing=missing, limit=limit)
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc))
     add_audit_event(

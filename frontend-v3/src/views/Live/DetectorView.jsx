@@ -49,7 +49,9 @@ export default function DetectorView({ cameraId, mode, restartKey }) {
       // 404 simply means no worker has published for this camera yet
       setMissing(true);
     }
-  }, 500);
+    // With no worker the poll is only a 404 per tick, so it slows to a
+    // heartbeat that still notices one starting (client/ does the same).
+  }, missing ? 3000 : 500);
 
   if (missing || !telemetry) {
     return <p className="hint">No detector output yet — start {mode} analytics to see detections.</p>;

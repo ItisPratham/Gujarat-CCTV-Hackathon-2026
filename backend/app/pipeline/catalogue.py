@@ -12,6 +12,7 @@ bypassing it.
 import html
 import re
 from dataclasses import dataclass
+from urllib.parse import quote, urlparse
 
 import httpx
 
@@ -43,10 +44,23 @@ def _resolve_hls(path_or_url: str | None, browser_base_url: str) -> str:
     return f"{browser_base_url}{path_or_url}"
 
 
-def _empty_to_none(value):
-    if value in ("", 0, 0.0, None):
+def _text(value) -> str | None:
+    """A catalogue string, or None when the entry carries none (absent,
+    blank, or not a string)."""
+    return (value.strip() or None) if isinstance(value, str) else None
+
+
+def _positive(value, cast):
+    """A catalogue number as `cast` (int or float), or None when the entry
+    carries none: absent, empty, zero, negative, or not a number. The
+    registry columns are typed, so a wrong type must not reach the sync."""
+    if isinstance(value, bool):
         return None
-    return value
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    return cast(number) if 0 < number < float("inf") else None
 
 
 def parse_sentinel_default(data: dict | list, browser_base_url: str) -> list[CatalogueCamera]:
@@ -64,12 +78,12 @@ def parse_sentinel_default(data: dict | list, browser_base_url: str) -> list[Cat
                 camera_number=int(raw["number"]),
                 name=raw.get("name") or f"Camera {raw['number']}",
                 location=raw.get("location") or "",
-                codec=_empty_to_none(raw.get("codec")),
+                codec=_text(raw.get("codec")),
                 live=bool(raw.get("live")),
-                width=_empty_to_none(raw.get("width")),
-                height=_empty_to_none(raw.get("height")),
-                fps=_empty_to_none(raw.get("fps")),
-                bitrate_kbps=_empty_to_none(raw.get("bitrate_kbps")),
+                width=_positive(raw.get("width"), int),
+                height=_positive(raw.get("height"), int),
+                fps=_positive(raw.get("fps"), float),
+                bitrate_kbps=_positive(raw.get("bitrate_kbps"), int),
                 rtsp_url=raw.get("rtsp_url") or "",
                 webrtc_url=raw.get("webrtc_url") or "",
                 hls_url=_resolve_hls(raw.get("hls_live_url"), browser_base_url),
@@ -90,9 +104,23 @@ def parse_gov_feed_catalogue(data: list[dict], settings) -> list[CatalogueCamera
     therefore taken from the id's own numeric suffix, which the guide
     documents as stable (`cam01`..`cam30`) and every observed row matched.
 
-    RTSP and WHEP are served unauthenticated directly off
-    `sandbox_stream_host` (confirmed by a real, unauthenticated `ffprobe`
-    against two separate cameras); HLS stays on the CDN/browser host and
+    Every property an entry does carry is read: `codec`, `width`, `height`,
+    `fps`, `bitrate_kbps`, `live` and `location`, under the field names the
+    earlier catalogue used (parse_sentinel_default above). One that is
+    absent or of the wrong type stays None, and the stream probe derives it
+    (app/pipeline/probe.py). `live` defaults to True and `location` to the
+    name, as before.
+
+    Stream URLs: the camera id comes from the catalogue, and nothing else
+    about a URL does. The path templates (`/stream/<id>` for RTSP,
+    `/stream/<id>/whep` for WHEP, `/<id>/index.m3u8` for HLS) come from the
+    integrator's guide, and the hosts and ports from settings. No camera id
+    is written in this code.
+
+    RTSP and WHEP are served directly off `sandbox_stream_host`. They took
+    no credentials on 2026-09-01; since 2026-10-08 RTSP answers 401 without
+    the sign-in pair, which sandbox_rtsp_url() below adds when a URL is
+    used. The URL stored here stays bare. HLS stays on the CDN/browser host and
     needs the session cookie `fetch_catalogue` already obtained to fetch
     even the catalogue itself -- so unlike RTSP, playback of this hls_url
     outside an already-authenticated client (i.e. hls_proxy.py) will fail.
@@ -115,19 +143,39 @@ def parse_gov_feed_catalogue(data: list[dict], settings) -> list[CatalogueCamera
                 camera_id=camera_id,
                 camera_number=camera_number,
                 name=raw.get("name") or camera_id,
-                location=raw.get("name") or "",
-                codec=None,
-                live=True,
-                width=None,
-                height=None,
-                fps=None,
-                bitrate_kbps=None,
+                location=_text(raw.get("location")) or raw.get("name") or "",
+                codec=_text(raw.get("codec")),
+                live=raw["live"] if isinstance(raw.get("live"), bool) else True,
+                width=_positive(raw.get("width"), int),
+                height=_positive(raw.get("height"), int),
+                fps=_positive(raw.get("fps"), float),
+                bitrate_kbps=_positive(raw.get("bitrate_kbps"), int),
                 rtsp_url=rtsp_url,
                 webrtc_url=webrtc_url,
                 hls_url=f"{settings.sandbox_browser_base_url}/{camera_id}/index.m3u8",
             )
         )
     return cameras
+
+
+def sandbox_rtsp_url(url: str, settings=None) -> str:
+    """`url` with the sandbox sign-in pair as RTSP userinfo, when it points at
+    the sandbox stream host. The gateway answers 401 without it (seen
+    2026-10-08; it took no credentials on 2026-09-01).
+
+    Called where a URL is handed to ffmpeg, ffprobe or a worker, and never
+    stored: the registry, exports and API responses keep the bare URL. Any
+    other camera's URL, and one that already names a user, comes back
+    unchanged.
+    """
+    settings = settings or get_settings()
+    parts = urlparse(url)
+    email, password = settings.sandbox_access_email, settings.sandbox_access_password
+    if not (email and password and settings.sandbox_stream_host):
+        return url
+    if parts.hostname != settings.sandbox_stream_host.lower() or parts.username:
+        return url
+    return parts._replace(netloc=f"{quote(email, safe='')}:{quote(password, safe='')}@{parts.netloc}").geturl()
 
 
 def parse_catalogue_response(resp: httpx.Response, parser, *parser_args) -> list[CatalogueCamera]:

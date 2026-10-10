@@ -590,6 +590,12 @@ class PlateReader:
                                  sharpness=sharpness, fingerprint=fingerprint)
         return text, conf, width
 
+    def reset_tracks(self):
+        """Drop every track's votes and last-seen plate. For a stream epoch
+        change: reads from before the cut must not confirm a plate after it."""
+        self.votes.clear()
+        self.seen.clear()
+
     def consensus(self, track_id):
         """Best-known plate for a track, or (None, 0, 0)."""
         if track_id not in self.votes:

@@ -7,17 +7,25 @@ Run from the repository root:
 No database, source endpoint, model, or worker subprocess is required. The
 test keeps the custom-stream regression covered: inference prefers RTSP/TCP,
 retains HLS as a bounded fallback/time anchor, and focused browser preview
-selects an RTSP/TCP-to-WHEP relay without exposing the raw endpoint.
+selects an RTSP/TCP-to-WHEP relay without exposing the raw endpoint. It also
+pins down which weights live "vehicle" mode loads with and without the
+fine-tuned file, and that Investigate ingest stays on stock yolo11x.
 """
 
 import sys
+import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
+from types import SimpleNamespace
+from urllib.parse import urlparse
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from app.models.camera import Camera  # noqa: E402
+from app.pipeline import catalogue, webrtc_relay  # noqa: E402
+from app.pipeline.catalogue import sandbox_rtsp_url  # noqa: E402
 from app.pipeline.webrtc_relay import _relay_input_args  # noqa: E402
+from app.routers import analytics, investigate  # noqa: E402
 from app.routers.analytics import (  # noqa: E402
     _analytics_source,
     _analytics_worker_source_args,
@@ -73,10 +81,88 @@ def main() -> int:
     assert "timeout;60000000" in options and "rtsp_transport;tcp" in options
     assert _rtsp_capture_options(options).count("rtsp_transport;tcp") == 1
     assert _relay_input_args(rtsp.rtsp_url, "rtsp") == [
-        "-rtsp_transport", "tcp", "-i", rtsp.rtsp_url,
+        "-rtsp_transport", "tcp", "-timeout", "15000000", "-i", rtsp.rtsp_url,
     ]
     assert _relay_input_args(both.hls_url, "hls") == ["-re", "-i", both.hls_url]
-    print("PASS: RTSP-first inference/WHEP selection, HLS fallback, and TCP enforcement")
+    # Sandbox RTSP takes the sign-in pair as userinfo, added at use time only.
+    signed_in = SimpleNamespace(
+        sandbox_stream_host="stream.example.invalid",
+        sandbox_access_email="officer@example.invalid",
+        sandbox_access_password="p@ss/word:1",
+        sandbox_browser_base_url="https://grid.example.invalid",
+    )
+    bare = "rtsp://stream.example.invalid:8554/stream/cam01"
+    authed = sandbox_rtsp_url(bare, signed_in)
+    assert authed == "rtsp://officer%40example.invalid:p%40ss%2Fword%3A1@stream.example.invalid:8554/stream/cam01"
+    assert urlparse(authed).hostname == "stream.example.invalid" and urlparse(authed).port == 8554
+    assert sandbox_rtsp_url(authed, signed_in) == authed, "a URL that already names a user is left alone"
+    assert sandbox_rtsp_url(rtsp.rtsp_url, signed_in) == rtsp.rtsp_url, "another camera's host never gets the pair"
+    for missing in ("sandbox_access_email", "sandbox_access_password", "sandbox_stream_host"):
+        partial = SimpleNamespace(**{**vars(signed_in), missing: None})
+        assert sandbox_rtsp_url(bare, partial) == bare, f"no {missing}: the URL is unchanged"
+
+    # The call sites use it: a worker, the WHEP relay and the probe get the
+    # signed URL, while the registry row keeps the bare one.
+    sandbox = camera("sandbox", rtsp_url=bare)
+    real_settings, catalogue.get_settings = catalogue.get_settings, lambda: signed_in
+    try:
+        assert _analytics_source(sandbox) == (authed, "rtsp")
+        assert _analytics_worker_source_args(sandbox)[0] == ["--url", authed]
+        assert _preview_source(sandbox) == (authed, "rtsp")
+        assert sandbox.rtsp_url == bare
+    finally:
+        catalogue.get_settings = real_settings
+
+    # The sandbox's HLS host serves playlists only to the backend's signed-in
+    # session, so a worker gets neither a fallback nor a timestamp URL there
+    # and never polls it. HLS on any other host is still passed, and so is the
+    # sandbox's own when no sign-in is configured.
+    gated = camera("gated", rtsp_url=bare, hls_url="https://grid.example.invalid/cam01/index.m3u8")
+    elsewhere = camera("elsewhere", rtsp_url=bare, hls_url=both.hls_url)
+    hls_args = ["--fallback-url", gated.hls_url, "--timestamp-url", gated.hls_url]
+    real = catalogue.get_settings, analytics.get_settings
+    try:
+        catalogue.get_settings = analytics.get_settings = lambda: signed_in
+        assert _analytics_worker_source_args(gated)[0] == ["--url", authed]
+        assert _analytics_worker_source_args(elsewhere)[0] == [
+            "--url", authed, "--fallback-url", both.hls_url, "--timestamp-url", both.hls_url,
+        ]
+        # With the camera's relay up the worker reads its loopback path, which
+        # carries no sign-in pair. The HLS rule is the same either way.
+        relay_settings, webrtc_relay.get_settings = webrtc_relay.get_settings, lambda: SimpleNamespace(mediamtx_rtsp_port=8554)
+        try:
+            assert _analytics_worker_source_args(gated, relayed=True) == (["--url", "rtsp://127.0.0.1:8554/gated"], "rtsp")
+            assert _analytics_worker_source_args(elsewhere, relayed=True)[0] == [
+                "--url", "rtsp://127.0.0.1:8554/elsewhere", "--fallback-url", both.hls_url, "--timestamp-url", both.hls_url,
+            ]
+        finally:
+            webrtc_relay.get_settings = relay_settings
+        no_sign_in = SimpleNamespace(**{**vars(signed_in), "sandbox_access_password": None})
+        catalogue.get_settings = analytics.get_settings = lambda: no_sign_in
+        assert _analytics_worker_source_args(gated)[0] == ["--url", bare, *hls_args]
+    finally:
+        catalogue.get_settings, analytics.get_settings = real
+
+    # Live "vehicle" (ANPR) loads the newest fine-tuned file when one is next
+    # to the workers and stock yolo11x when none is. "vehicle_finetuned" names
+    # the fine-tuned file either way, and Investigate ingest stays on stock.
+    real_dir = analytics._WORKER_DIR
+    with tempfile.TemporaryDirectory() as tmp:
+        analytics._WORKER_DIR = Path(tmp)
+        try:
+            assert analytics._vehicle_model() == "yolo11x.pt", "no fine-tuned file: stock weights"
+            assert analytics._finetuned_vehicle_model() == analytics._FINETUNED_VEHICLE_MODEL
+            for stamp in ("20260913-232921", "20260101-000000"):
+                (Path(tmp) / f"yolo11x-veh5-960-{stamp}_best.pt").touch()
+            newest = "yolo11x-veh5-960-20260913-232921_best.pt"
+            assert analytics._vehicle_model() == analytics._finetuned_vehicle_model() == newest
+        finally:
+            analytics._WORKER_DIR = real_dir
+    assert analytics._DEFAULT_MODEL["vehicle"] == analytics._vehicle_model()
+    assert investigate._INGEST_MODEL == {**analytics._DEFAULT_MODEL, "vehicle": "yolo11x.pt"}
+
+    print("PASS: RTSP-first inference/WHEP selection, HLS fallback, TCP enforcement, sandbox RTSP sign-in, "
+          "no worker HLS on the gated sandbox host, and fine-tuned weights for vehicle mode when present")
     return 0
 
 
