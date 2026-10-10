@@ -17,8 +17,10 @@ import FocusedPlayer from "./FocusedPlayer.jsx";
 // gateway. Keep the operator choice bounded; this is a preview budget, not
 // the separate, GPU-bound analytics-worker limit.
 const STREAM_LIMITS = [1, 3, 6, 9];
-const DEFAULT_STREAM_LIMIT = 9;
-const STREAM_LIMIT_STORAGE_KEY = "sentinel-live-stream-limit";
+const DEFAULT_STREAM_LIMIT = 3;
+// "-v2": the old key was written on every visit, so every browser that had
+// opened this page held the old default of 9 as if an operator had chosen it.
+const STREAM_LIMIT_STORAGE_KEY = "sentinel-live-stream-limit-v2";
 
 function initialStreamLimit() {
   const stored = Number(window.localStorage.getItem(STREAM_LIMIT_STORAGE_KEY));
@@ -129,10 +131,6 @@ export default function LiveView() {
   const vehicleRunningCount = analyticsStatus.filter((e) => e.mode === "vehicle" && e.state === "running").length;
   const vehicleQueuedCount = analyticsStatus.filter((e) => e.mode === "vehicle" && e.state === "queued").length;
 
-  useEffect(() => {
-    window.localStorage.setItem(STREAM_LIMIT_STORAGE_KEY, String(streamLimit));
-  }, [streamLimit]);
-
   // Which tiles hold a player is sticky, not recomputed from scratch each
   // time: a tile that is already playing keeps its slot for as long as it
   // stays visible, and only loses it when the cap forces an eviction. An
@@ -225,7 +223,15 @@ export default function LiveView() {
         </select>
         <label className="stream-limit-control" title="Maximum browser live-preview connections. Lower this if the sandbox gateway becomes unstable.">
           Preview limit
-          <select value={streamLimit} onChange={(e) => setStreamLimit(Number(e.target.value))}>
+          <select
+            value={streamLimit}
+            onChange={(e) => {
+              // Stored only when an operator picks it, so a later change of
+              // the default reaches everyone who never chose.
+              setStreamLimit(Number(e.target.value));
+              window.localStorage.setItem(STREAM_LIMIT_STORAGE_KEY, e.target.value);
+            }}
+          >
             {STREAM_LIMITS.map((limit) => (
               <option key={limit} value={limit}>{limit}</option>
             ))}
