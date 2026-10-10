@@ -73,3 +73,38 @@ The current password/session mechanism is for a trusted demo, not production SSO
 ## Design system
 
 The visual and interaction direction is documented in [`/DESIGN.md`](../DESIGN.md). One consequence worth knowing when editing: thumbnails in the Investigate results grid use `object-fit: contain`, not `cover`. A track crop is already cut tight to its detection box, so `cover` would crop it a second time and a tall subject would lose its head and wheels.
+
+## Cooperative ANPR proof of concept (`/live/wow`)
+
+A self-running demo page, reachable only by URL: `http://localhost:5175/live/wow`. It is not in the navigation, renders outside the console shell, and calls no API, so it opens whether or not the backend is running or anyone is signed in.
+
+The idea it demonstrates: instead of reading plates on every camera all the time, a camera that confirms a watched vehicle alerts only the cameras one link away, and only those switch ANPR on. The page replays one vehicle passing seven cameras and shows, side by side, the footage, the vehicle on a map, and what every camera in the network is doing.
+
+What is real and what is staged, so nobody has to guess:
+
+- **Real:** the footage, and every box and plate read drawn on it. They come from this project's own detector and plate reader (`multi-object-tracking/plates.py`), run over the clips beforehand by `multi-object-tracking/wow_bake.py`. The plate text shown is what was read, including the reads that came up one character short.
+- **Staged:** the camera network. Only the numbered cameras have footage; the rest are stand-ins that show how a sighting's neighbours behave. Nothing is inferred live, and no worker is started or stopped.
+
+### Footage and data
+
+The clips and the baked detections are **not in Git**: the footage shows bystanders and the data carries a real registration number. They live in `client/public/wow/` (ignored). To produce them from locally recorded clips:
+
+```bash
+cd multi-object-tracking
+python wow_bake.py --plate <the watched plate>
+```
+
+Which clips are used, and which seconds of each, is the `STOPS` table at the top of that script. Without the baked folder the page explains what to run instead of playing.
+
+### Camera positions
+
+The positions the page ships with are placeholders. Press **E** on the page (or use *Edit network*) to drag the cameras to where they really are, add or remove stand-ins, and link neighbours. Edits save in the browser's `localStorage`; *Export* writes a `network.json`, which the page also reads from `client/public/wow/` when the browser has nothing saved.
+
+### Keys
+
+`Space` pause, `R` restart, `←` `→` previous and next camera, `F` full screen, `E` edit the network. For rehearsing one moment, `?t=<seconds>` starts there and `&paused` holds it.
+
+### Limits
+
+- The road-following route comes from the Mapbox Directions API, fetched once per set of positions and then cached; without a network it is drawn as straight segments, and the maps fall back to a plain dark ground.
+- It is laid out for a landscape display of 1280 pixels or wider.

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { Navigate, NavLink, Route, Routes, useLocation } from "react-router-dom";
 import {
   Activity,
@@ -43,6 +43,10 @@ import LandingView from "./views/Landing/LandingView.jsx";
 import LiveView from "./views/Live/LiveView.jsx";
 import RegistryView from "./views/Registry/RegistryView.jsx";
 import WatchlistView from "./views/Watchlist/WatchlistView.jsx";
+
+// The cooperative-ANPR proof of concept. Loaded only when its URL is opened,
+// so nothing it brings in reaches the console's own bundle.
+const WowView = lazy(() => import("./views/Wow/WowView.jsx"));
 
 function navClass({ isActive }) {
   return isActive ? "nav-btn active" : "nav-btn";
@@ -440,7 +444,20 @@ function PublicRoutes() {
 
 function RootApp() {
   const { user, loading } = useAuth();
+  const { pathname } = useLocation();
   useFormValidationTheme(useToast());
+
+  // /live/wow is a self-running demo page that calls no API and has no place
+  // in the console's navigation: it renders on its own, signed in or not,
+  // ahead of the /live/:cameraId route that would otherwise read "wow" as a
+  // camera id.
+  if (pathname === "/live/wow") {
+    return (
+      <Suspense fallback={<LoadingScreen />}>
+        <WowView />
+      </Suspense>
+    );
+  }
 
   if (loading) return <LoadingScreen />;
   if (!user) return <PublicRoutes />;

@@ -22,3 +22,8 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+
+# Cooperative-ANPR proof of concept (/live/wow): baked footage and detections.
+# Local only -- the clips show bystanders and the data carries a real plate.
+# Regenerate with multi-object-tracking/wow_bake.py.
+public/wow/
