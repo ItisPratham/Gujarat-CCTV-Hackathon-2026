@@ -10,5 +10,6 @@ export function matchesCameraFilters(c, { dept, cameraType, anpr, live }) {
   if (anpr === "null" && c.anpr_viable !== null) return false;
   if (live === "true" && c.is_live !== true) return false;
   if (live === "false" && c.is_live !== false) return false;
+  if (live === "null" && c.is_live != null) return false;
   return true;
 }

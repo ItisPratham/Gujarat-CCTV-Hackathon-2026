@@ -66,6 +66,7 @@ export default function MapView() {
           <option value="">Any live status</option>
           <option value="true">Live</option>
           <option value="false">Offline</option>
+          <option value="null">Unknown</option>
         </select>
         <label className="coverage-toggle">
           <input
@@ -126,6 +127,8 @@ export default function MapView() {
                 Health: {c.is_live === true ? "live" : c.is_live === false ? "offline" : "unknown"}
                 <br />
                 Geocode: {c.geocode_confidence ?? "pending"}
+                <br />
+                Installed: {c.installed_on ?? "—"}
               </Popup>
             </CircleMarker>
           ))}
