@@ -14,7 +14,7 @@ import argparse
 import asyncio
 import json
 import sys
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
 
 from geoalchemy2.elements import WKTElement
@@ -59,6 +59,8 @@ def _camera_values(camera: dict) -> dict:
     timestamp = values.get("last_successful_connect")
     if timestamp is not None:
         values["last_successful_connect"] = datetime.fromisoformat(timestamp)
+    if values.get("installed_on") is not None:
+        values["installed_on"] = date.fromisoformat(values["installed_on"])
     # Raw source endpoints are intentionally omitted from the fixture. The
     # nullable model defaults keep the records metadata-only and safe.
     values.update({"rtsp_url": None, "hls_url": None, "webrtc_url": None})

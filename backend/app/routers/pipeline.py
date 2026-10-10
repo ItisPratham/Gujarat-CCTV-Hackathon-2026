@@ -25,8 +25,21 @@ async def sync_catalogue(
 ):
     require_super_admin(auth)
     try:
-        return await run_catalogue_sync(session)
+        result = await run_catalogue_sync(session)
     except httpx.HTTPError as exc:
+        # A failed sync is still an attempted registry write: audit it. Only
+        # the error class is stored -- the message can carry the upstream URL.
+        # The fetch fails before any registry write, so there is nothing to
+        # roll back (and a rollback would expire auth.user).
+        add_audit_event(
+            session,
+            actor=auth.user,
+            action="catalogue.synced",
+            target_type="camera_registry",
+            result="failure",
+            details={"error": type(exc).__name__},
+        )
+        await session.commit()
         # The sandbox catalogue being down is an upstream dependency
         # failure, not a fault in this service. Reporting it as our own
         # opaque 500 sent an operator looking for a bug on our side; 502
@@ -35,6 +48,16 @@ async def sync_catalogue(
             status_code=502,
             detail=f"Sandbox catalogue API unavailable: {exc}",
         ) from exc
+    add_audit_event(
+        session,
+        actor=auth.user,
+        action="catalogue.synced",
+        target_type="camera_registry",
+        result="success",
+        details=result.model_dump(),
+    )
+    await session.commit()
+    return result
 
 
 @router.post("/probe", response_model=ProbeRunResult)

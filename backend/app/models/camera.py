@@ -1,10 +1,11 @@
-from datetime import datetime
+from datetime import date, datetime
 
 from geoalchemy2 import Geography
 from sqlalchemy import (
     BigInteger,
     Boolean,
     CheckConstraint,
+    Date,
     DateTime,
     ForeignKey,
     Integer,
@@ -102,6 +103,9 @@ class Camera(Base):
     storage_location: Mapped[str | None] = mapped_column(Text)
     retention_days: Mapped[int | None] = mapped_column(Integer)
     metadata_confidence: Mapped[str | None] = mapped_column(Text)
+    # Operator-supplied; the gap report's ageing section measures age from
+    # it. NULL = not recorded, reported as "age unknown", never guessed.
+    installed_on: Mapped[date | None] = mapped_column(Date)
 
     is_live: Mapped[bool | None] = mapped_column(Boolean)
     last_successful_connect: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

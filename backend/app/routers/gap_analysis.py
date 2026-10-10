@@ -18,7 +18,7 @@ async def _load_report(session: AsyncSession, auth: AuthContext):
     if allowed is not None:
         stmt = stmt.where(Camera.department.in_(allowed))
     cameras = (await session.execute(stmt.order_by(Camera.camera_number))).scalars().all()
-    return build_gap_analysis_report(cameras)
+    return build_gap_analysis_report(cameras, allowed)
 
 
 @router.get("/gap-analysis")
@@ -29,11 +29,21 @@ async def gap_analysis_json(
     return {
         "generated_at": report.generated_at,
         "total_cameras": report.total_cameras,
+        "scope": {
+            "all_departments": report.scope_departments is None,
+            "departments": report.scope_departments,
+            "note": report.scope_note,
+        },
         "capability_gaps": report.capability_gaps,
         "coverage": {
             "covered_districts": report.coverage_covered,
             "uncovered_districts": report.coverage_uncovered_districts,
             "unplaced_camera_count": report.unplaced_camera_count,
+        },
+        "ageing": {
+            "threshold_years": report.ageing_threshold_years,
+            "ageing_cameras": report.ageing_cameras,
+            "age_unknown_cameras": report.age_unknown_cameras,
         },
         "health_gaps": report.health_gaps,
     }

@@ -1,0 +1,34 @@
+{
+  "cameras": [
+    {
+      "id": "101",
+      "number": 101,
+      "name": "SYNTHETIC Alpha Gate",
+      "location": "SYNTHETIC Alpha Gate, invented site",
+      "codec": "h264",
+      "live": true,
+      "width": 1920,
+      "height": 1080,
+      "fps": 25,
+      "bitrate_kbps": 2500,
+      "rtsp_url": "rtsp://source-a.example:8554/synthetic/101",
+      "webrtc_url": "http://source-a.example:8889/synthetic/101/whep",
+      "hls_live_url": "/synthetic/101/index.m3u8"
+    },
+    {
+      "id": "102",
+      "number": 102,
+      "name": "SYNTHETIC Alpha Yard",
+      "location": "SYNTHETIC Alpha Yard, invented site",
+      "codec": "",
+      "live": false,
+      "width": 0,
+      "height": 0,
+      "fps": 0,
+      "bitrate_kbps": 0,
+      "rtsp_url": "rtsp://source-a.example:8554/synthetic/102",
+      "webrtc_url": "",
+      "hls_live_url": "/synthetic/102/index.m3u8"
+    }
+  ]
+}

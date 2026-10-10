@@ -17,6 +17,7 @@ import ipaddress
 import logging
 import socket
 from datetime import datetime, timezone
+from types import SimpleNamespace
 from urllib.parse import urlparse
 
 import httpx
@@ -25,7 +26,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.camera import Camera
 from app.models.catalogue_source import CatalogueSource
-from app.pipeline.catalogue import parse_catalogue_response, parse_sentinel_default
+from app.pipeline.catalogue import parse_catalogue_response, parse_gov_feed_catalogue, parse_sentinel_default
 from app.pipeline.sync import catalogue_values, count_lacking_properties, upsert_catalogue_camera
 from app.schemas import SyncResult
 
@@ -35,8 +36,24 @@ logger = logging.getLogger("sentinel.pipeline.catalogue_sources")
 # list[CatalogueCamera]. Extend this and CatalogueSource.ADAPTERS (and the
 # DB check constraint) together -- never accept an adapter string that
 # isn't a real, tested parser.
+def _parse_gov_feed(data, browser_base_url: str):
+    """The id-and-name catalogue format (parse_gov_feed_catalogue) for a
+    named source. That parser reads its URL bases from settings; a named
+    source has only browser_base_url, so it gets that as the HLS base and
+    no stream host, which makes the parser leave rtsp_url and webrtc_url
+    empty: cameras from this adapter are HLS-only.
+
+    ponytail: add a stream-host column to catalogue_sources and pass it
+    here when a source of this format has to serve RTSP or WHEP.
+    """
+    return parse_gov_feed_catalogue(
+        data, SimpleNamespace(sandbox_stream_host=None, sandbox_browser_base_url=browser_base_url.rstrip("/"))
+    )
+
+
 ADAPTERS = {
     "sentinel_default": parse_sentinel_default,
+    "gov_feed": _parse_gov_feed,
 }
 
 

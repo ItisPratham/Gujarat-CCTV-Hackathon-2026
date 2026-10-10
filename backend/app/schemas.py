@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import date, datetime, timedelta, timezone
 from pathlib import PurePosixPath
 from typing import Annotated
 
@@ -27,6 +27,23 @@ def _stored_relative_path(value: str | None) -> str | None:
 # evidence_dir / recordings_dir. Rejected here so a path that leaves that
 # folder is never stored; app.security.file_inside re-checks when serving.
 StoredRelativePath = Annotated[str | None, AfterValidator(_stored_relative_path)]
+
+
+def _not_in_future(value: date | None) -> date | None:
+    # One day of slack: the server compares in UTC, an operator in IST is up
+    # to a calendar day ahead of it.
+    if value is not None and value > datetime.now(timezone.utc).date() + timedelta(days=1):
+        raise ValueError("must not be in the future")
+    return value
+
+
+# Operator-supplied registry values, bounded where they enter (JSON body and
+# CSV row both build CameraOperatorUpdate) so an impossible coordinate or a
+# negative retention is a 422 / row error, never a stored value.
+Latitude = Annotated[float | None, Field(ge=-90, le=90)]
+Longitude = Annotated[float | None, Field(ge=-180, le=180)]
+RetentionDays = Annotated[int | None, Field(ge=0)]
+InstalledOn = Annotated[date | None, AfterValidator(_not_in_future)]
 
 
 class CameraOut(BaseModel):
@@ -73,6 +90,7 @@ class CameraOut(BaseModel):
     storage_location: str | None
     retention_days: int | None
     metadata_confidence: str | None
+    installed_on: date | None
 
     is_live: bool | None
     last_successful_connect: datetime | None
@@ -119,11 +137,12 @@ class CameraOperatorUpdate(BaseModel):
     camera_type: str | None = Field(default=None, description=f"One of {CAMERA_TYPES}")
     connectivity: str | None = None
     storage_location: str | None = None
-    retention_days: int | None = None
+    retention_days: RetentionDays = None
+    installed_on: InstalledOn = Field(default=None, description="Install date, YYYY-MM-DD")
     metadata_confidence: str | None = Field(default=None, description=f"One of {METADATA_CONFIDENCES}")
 
-    latitude: float | None = None
-    longitude: float | None = None
+    latitude: Latitude = None
+    longitude: Longitude = None
     geocode_confidence: str | None = Field(default=None, description=f"One of {GEOCODE_CONFIDENCES}")
 
     anpr_viable: bool | None = None
@@ -162,11 +181,12 @@ class CameraCreate(BaseModel):
     camera_type: str | None = Field(default=None, description=f"One of {CAMERA_TYPES}")
     connectivity: str | None = None
     storage_location: str | None = None
-    retention_days: int | None = None
+    retention_days: RetentionDays = None
+    installed_on: InstalledOn = Field(default=None, description="Install date, YYYY-MM-DD")
     metadata_confidence: str | None = Field(default=None, description=f"One of {METADATA_CONFIDENCES}")
 
-    latitude: float | None = None
-    longitude: float | None = None
+    latitude: Latitude = None
+    longitude: Longitude = None
     geocode_confidence: str | None = Field(default=None, description=f"One of {GEOCODE_CONFIDENCES}")
 
     def validate_choices(self) -> list[str]:
@@ -185,6 +205,9 @@ class CameraCreate(BaseModel):
 
 
 class BulkImportRowResult(BaseModel):
+    # The line of the uploaded CSV this record is on (the header is line 1;
+    # a record with a quoted line break reports the line it ends on).
+    row: int
     camera_id: str
     status: str  # "created" | "updated" | "error"
     errors: list[str] = []
