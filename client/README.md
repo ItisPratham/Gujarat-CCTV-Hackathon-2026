@@ -173,3 +173,15 @@ The stand-in cameras and the links between cameras are not drawn: they are gener
 
 - The maps need a network connection for their imagery. Without one they fall back to a plain dark ground after a few seconds; the route, cameras and alerts still draw.
 - It is laid out for a landscape display of 1280 pixels or wider.
+
+## Live vehicle-path demo near L.D. College (`seed_ldce_demo.py`)
+
+Unlike `/live/wow`, this one is live: the real ANPR worker, watchlist match, alerts and journey run on streams. `backend/scripts/seed_ldce_demo.py` serves the local clip `recorded-streams/cam7.mp4` as four cameras, A to D, along University Road to i-Hub (KCG campus, opposite PRL), plus `cam8.mp4` and `cam9.mp4` as two cameras nearby. Each of A to D plays its own lighter copy of the clip (1920 wide, 15 fps), rotated 9 s further in than the next, so a vehicle reaches A, then B, C and D. Each copy is the clip eight times over (about 5 minutes, about 210 MB): where a file loops, the WebRTC relay a worker reads stops so readers resync, and once every 37 s left the worker no time to confirm a plate. The copies and sidecars go to `recorded-streams/ldce-demo/` (ignored) and `government_feed_relay.py` serves them. The positions are illustrative; the footage was not shot there.
+
+```bash
+cd backend
+.venv/bin/python scripts/seed_ldce_demo.py --plate <a plate the reader confirms in cam7>
+.venv/bin/python scripts/seed_ldce_demo.py --drive
+```
+
+`--drive` clears A to D's earlier sightings and alerts, then hands ANPR along the route one camera at a time: A runs until it raises the plate's alert, then B, C and D. It uses the fine-tuned ANPR mode, the one the camera page's ANPR panel opens on, so that page shows the worker's overlay. It runs one worker at a time because four at once on an Apple M5 managed about 5 FPS each and confirmed no plate. The worker shares the GPU with the browser: with a Mapbox page (the landing page, Journey) or the full Live wall open it fell to about 1 FPS and confirmed nothing, while with one camera page open it ran at 16 FPS and the four alerts came in about 5 minutes (2026-10-12). Open the journey after the drive. Keep government mode off while it runs: it hides `manual-` cameras from the wall. `--teardown` removes the cameras, their sightings and alerts, the watchlist entry and the sidecars; `government_feed_relay.py stop` stops the streams.
