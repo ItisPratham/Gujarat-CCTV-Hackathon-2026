@@ -14,6 +14,12 @@ sidecar (written only once a clip finishes, so a still-in-progress
 guess. If more than one completed recording exists for the same camera,
 the most recently recorded one wins.
 
+The clips are copied to the stream, never transcoded, so they must already be
+H.264 with no B-frames and a keyframe every 2 seconds: MediaMTX closes a
+WebRTC reader of a stream with B-frames, and HLS segments are cut at
+keyframes. See "Footage that government mode can play" in
+docs/webrtc-relay-testing.md.
+
 Runs its own MediaMTX instance on ports distinct from both the live-test
 fixture's (8567 RTSP / 8898 HLS / 10008 API) and the WebRTC preview relay's
 (8554 RTSP / 8889 WebRTC / 9997 API by default, see app/config.py), so all
@@ -146,6 +152,8 @@ hlsAllowOrigins: ["*"]
 hlsVariant: mpegts
 hlsSegmentCount: 7
 hlsSegmentDuration: 1s
+# Build HLS from the moment a clip is published, so the first viewer of a camera does not wait for a segment to fill.
+hlsAlwaysRemux: yes
 
 api: yes
 apiAddress: 127.0.0.1:{API_PORT}
