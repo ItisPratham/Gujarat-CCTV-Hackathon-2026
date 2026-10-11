@@ -7,13 +7,11 @@ import anyio
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import Response, StreamingResponse
-from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth_service import AuthContext, get_authorised_camera, get_current_auth
 from app.config import get_settings
 from app.db import get_session
-from app.models.camera import Camera
 from app.pipeline.catalogue import sandbox_login
 
 router = APIRouter()
@@ -39,11 +37,6 @@ _UPSTREAM_TIMEOUT = 45.0
 # (_abs_uris) is forgotten when it goes idle, and the session is closed when
 # no viewer is left.
 _last_used: dict[tuple[str, str], float] = {}
-
-# hls_url is effectively static per camera and this endpoint is hit for
-# every segment, so a DB round trip per request is latency the live window
-# can't spare.
-_hls_url_cache: dict[str, str] = {}
 
 # Longer than one request may run: the player lets a segment take 120s
 # (maxLoadTimeMs in useHlsPlayer.js), and a viewer is only stamped when a
@@ -212,14 +205,12 @@ async def hls_proxy(
     parameter would be dropped the moment the master playlist points at
     `video1_stream.m3u8?session=...`.
     """
-    await get_authorised_camera(session, auth, camera_id, "viewer")
-    hls_url = _hls_url_cache.get(camera_id)
-    if hls_url is None:
-        result = await session.execute(select(Camera.hls_url).where(Camera.camera_id == camera_id))
-        hls_url = result.scalar_one_or_none()
-        if not hls_url:
-            raise HTTPException(status_code=404, detail="Camera has no stream URL")
-        _hls_url_cache[camera_id] = hls_url
+    # Taken from the row on every request and never remembered: government
+    # mode and demo mode rewrite a camera's hls_url while the backend runs.
+    # The authorisation check loads the row anyway, so this costs no query.
+    hls_url = (await get_authorised_camera(session, auth, camera_id, "viewer")).hls_url
+    if not hls_url:
+        raise HTTPException(status_code=404, detail="Camera has no stream URL")
 
     upstream_url = _upstream_url(hls_url, filename, _abs_uris.get((camera_id, viewer), set()))
     if upstream_url is None:

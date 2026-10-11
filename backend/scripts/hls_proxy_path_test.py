@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Fast offline checks of the HLS proxy: it only fetches a camera's own
-stream, keeps complete playlists and keys briefly, and streams segments.
+stream, keeps complete playlists and keys briefly, streams segments, and
+follows a camera whose stream address changes while the backend runs.
 
 Run from the repository root:
     backend/.venv/bin/python backend/scripts/hls_proxy_path_test.py
@@ -125,7 +126,7 @@ async def relay_checks() -> None:
             return httpx.Response(200, text="<html>sign in</html>", headers={"content-type": "text/html"})
         if request.url.path == "/live/cam-a/index.m3u8":
             return httpx.Response(200, text=VOD, headers={"content-type": "application/vnd.apple.mpegurl"})
-        if request.url.path == "/live/cam-b/index.m3u8":
+        if request.url.path in ("/live/cam-b/index.m3u8", "/gov-camera-cam-b/index.m3u8"):
             return httpx.Response(200, text=LIVE, headers={"content-type": "application/vnd.apple.mpegurl"})
         if request.url.path == "/enc.key":
             return httpx.Response(200, content=b"k" * 16, headers={"content-type": "application/octet-stream"})
@@ -135,15 +136,18 @@ async def relay_checks() -> None:
         async def close(self):
             order.append("db released")
 
-    async def allow(*_args):
-        return None
+    # What the registry holds for each camera. The handler reads it from the
+    # row the authorisation check returns, on every request.
+    sources: dict[str, str | None] = {"cam-a": HLS_URL, "cam-b": HLS_URL.replace("cam-a", "cam-b"), "cam-none": None}
+
+    async def allow(_session, _auth, camera_id, *_args):
+        return SimpleNamespace(hls_url=sources[camera_id])
 
     async def no_sign_in(*_args):
         raise AssertionError("an offline check must not sign in to the gateway")
 
     hls_proxy.get_authorised_camera = allow
     hls_proxy.sandbox_login = no_sign_in
-    hls_proxy._hls_url_cache.update({"cam-a": HLS_URL, "cam-b": HLS_URL.replace("cam-a", "cam-b")})
     hls_proxy._client = httpx.AsyncClient(transport=httpx.MockTransport(gateway))
     hls_proxy._signed_in_at = time.time()
     # An idle proxy closes its client on the next request; a viewer already
@@ -177,6 +181,21 @@ async def relay_checks() -> None:
     await get("cam-b", "v1", "index.m3u8")
     await get("cam-b", "v1", "index.m3u8")
     assert hits.count("/live/cam-b/index.m3u8") == 2, "a live playlist must never be kept"
+
+    # A camera whose stream address changes between two requests (government
+    # mode and demo mode do this) is fetched from the new address at once.
+    sources["cam-b"] = "https://relay.example.invalid/gov-camera-cam-b/index.m3u8"
+    await get("cam-b", "v1", "index.m3u8")
+    assert hits[-1] == "/gov-camera-cam-b/index.m3u8", "the proxy must not remember a camera's old address"
+    assert hits.count("/live/cam-b/index.m3u8") == 2
+    await get("cam-b", "v1", "seg00042.ts")
+    assert hits[-1] == "/gov-camera-cam-b/seg00042.ts", "segments follow the new address too"
+    try:
+        await get("cam-none", "v1", "index.m3u8")
+    except HTTPException as exc:
+        assert exc.status_code == 404
+    else:
+        raise AssertionError("a camera without a stream address has nothing to relay")
 
     # Segments are streamed through and never kept.
     for _ in range(2):
