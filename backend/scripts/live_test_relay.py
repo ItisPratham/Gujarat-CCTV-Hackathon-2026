@@ -32,12 +32,13 @@ import argparse
 import contextlib
 import json
 import os
-import signal
 import subprocess
 import sys
 import time
 
 import httpx
+
+import relay_processes
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 _REPO_ROOT = os.path.abspath(os.path.join(_HERE, "..", ".."))
@@ -46,10 +47,31 @@ _STATE_DIR = os.path.join(_FIXTURE_DIR, "relay")
 _MANIFEST_PATH = os.path.join(_FIXTURE_DIR, "manifest.json")
 _PID_PATH = os.path.join(_STATE_DIR, "pids.json")
 _CONFIG_PATH = os.path.join(_STATE_DIR, "mediamtx.yml")
+# mediamtx and each ffmpeg publisher are meant to outlive this script (that's
+# the whole point of PID-file tracking) and outlive whatever spawned this
+# script too -- without this, Windows kills them the instant their parent
+# console gets Ctrl+C or closes, since a plain Popen child shares its
+# parent's console by default. CREATE_NEW_PROCESS_GROUP detaches them from
+# that console's control-event delivery; an explicit stop still works, since
+# it targets the process directly rather than relying on console signals.
+_DETACHED = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == "nt" else {}
+# Same env var app/config.py's Settings.mediamtx_bin reads (see
+# webrtc_relay.py) -- this standalone script doesn't import pydantic-settings,
+# so it reads the var directly rather than hardcoding "mediamtx", which is
+# never on PATH on a machine that only has a project-local Windows binary.
+_MEDIAMTX_BIN = os.environ.get("MEDIAMTX_BIN", "mediamtx")
 
-RTSP_PORT = 8554
-HLS_PORT = 8888
-API_PORT = 9997
+
+# Deliberately NOT 8554/9997: those are app/pipeline/webrtc_relay.py's own
+# mediamtx ports (config.py's mediamtx_rtsp_port/mediamtx_api_port), started
+# unconditionally at every backend boot. Sharing them meant this relay could
+# never bind at all once a real mediamtx binary was actually installed --
+# the collision was previously silent only because that binary was missing.
+# Also not 8557/8888/9998, which a sibling checkout's copy of this relay uses:
+# these are this repository's own, so the two never serve each other's clips.
+RTSP_PORT = 8567
+HLS_PORT = 8898
+API_PORT = 10008
 
 # camera_id -> role, so a caller can address a camera the way the rest of
 # this fixture (seed_live_test.py, run_live_test.py) already does.
@@ -118,9 +140,17 @@ def _save_pids(pids: dict) -> None:
         json.dump(pids, f)
 
 
-def _kill(pid: int) -> None:
-    with contextlib.suppress(OSError):
-        os.kill(pid, signal.SIGTERM)
+def _marker(name: str) -> str:
+    """Text only this relay's own process has in its command line: mediamtx is
+    started with this checkout's generated config, each ffmpeg publisher with
+    this relay's own RTSP URL."""
+    return _CONFIG_PATH if name == "mediamtx" else rtsp_url(name)
+
+
+def _running(pids: dict) -> set[str]:
+    """Names in the pid file whose process is up and is still this relay's --
+    see relay_processes.py for why a bare PID is never trusted."""
+    return relay_processes.still_ours(pids, _marker)
 
 
 def _spawn_publisher(role: str, clip_path: str) -> int:
@@ -133,7 +163,7 @@ def _spawn_publisher(role: str, clip_path: str) -> int:
             "-c", "copy", "-f", "rtsp", "-rtsp_transport", "tcp",
             rtsp_url(role),
         ],
-        stdout=log_file, stderr=subprocess.STDOUT,
+        stdout=log_file, stderr=subprocess.STDOUT, **_DETACHED,
     )
     return proc.pid
 
@@ -142,23 +172,24 @@ def cmd_start(_args) -> int:
     os.makedirs(_STATE_DIR, exist_ok=True)
     manifest = _load_manifest()
     pids = _load_pids()
+    running = _running(pids)
 
-    if "mediamtx" in pids and _alive(pids["mediamtx"]):
+    if "mediamtx" in running:
         print("mediamtx already running")
     else:
         with open(_CONFIG_PATH, "w") as f:
             f.write(_mediamtx_config())
         log_path = os.path.join(_STATE_DIR, "mediamtx.stdout.log")
         log_file = open(log_path, "ab")  # noqa: SIM115
-        proc = subprocess.Popen(["mediamtx", _CONFIG_PATH], stdout=log_file, stderr=subprocess.STDOUT)
+        proc = subprocess.Popen([_MEDIAMTX_BIN, _CONFIG_PATH], stdout=log_file, stderr=subprocess.STDOUT, **_DETACHED)
         pids["mediamtx"] = proc.pid
         _save_pids(pids)
         print(f"mediamtx started (pid={proc.pid})")
-        _wait_for_api()
+        relay_processes.wait_for_mediamtx(proc, API_PORT, f"{RTSP_PORT}/{HLS_PORT}/{API_PORT}", log_path)
 
     for cam in manifest["cameras"]:
         role = cam["role"]
-        if role in pids and _alive(pids[role]):
+        if role in running:
             print(f"[{role}] already publishing")
             continue
         pid = _spawn_publisher(role, cam["clip_path"])
@@ -180,26 +211,6 @@ def cmd_start(_args) -> int:
     return 1
 
 
-def _alive(pid: int) -> bool:
-    try:
-        os.kill(pid, 0)
-        return True
-    except OSError:
-        return False
-
-
-def _wait_for_api(timeout: float = 10.0) -> None:
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        try:
-            if httpx.get(f"http://127.0.0.1:{API_PORT}/v3/paths/list", timeout=1.0).status_code == 200:
-                return
-        except httpx.HTTPError:
-            pass
-        time.sleep(0.3)
-    raise SystemExit("mediamtx did not become ready")
-
-
 def _path_ready(path_name: str) -> bool:
     try:
         resp = httpx.get(f"http://127.0.0.1:{API_PORT}/v3/paths/get/{path_name}", timeout=2.0)
@@ -211,10 +222,11 @@ def _path_ready(path_name: str) -> bool:
 def cmd_status(_args) -> int:
     manifest = _load_manifest()
     pids = _load_pids()
+    running = _running(pids)
     for cam in manifest["cameras"]:
         role = cam["role"]
         pid = pids.get(role)
-        alive = pid is not None and _alive(pid)
+        alive = role in running
         ready = _path_ready(camera_id(role)) if alive else False
         print(f"{camera_id(role):24s} pid={pid} alive={alive} ready={ready} plate={cam['plate']}")
     return 0
@@ -231,7 +243,10 @@ def cmd_kill(args) -> int:
     if not pid:
         print(f"no known publisher for role {role!r}", file=sys.stderr)
         return 1
-    _kill(pid)
+    if role not in _running(pids):
+        print(f"[{role}] publisher (pid={pid}) is not running", file=sys.stderr)
+        return 1
+    relay_processes.terminate(pid)
     print(f"killed [{role}] publisher (pid={pid}) -- source is now down")
     return 0
 
@@ -245,8 +260,8 @@ def cmd_restart(args) -> int:
         print(f"no such role {role!r} in manifest", file=sys.stderr)
         return 1
     old_pid = pids.get(role)
-    if old_pid and _alive(old_pid):
-        _kill(old_pid)
+    if old_pid and role in _running(pids):
+        relay_processes.terminate(old_pid)
         time.sleep(0.5)
     pid = _spawn_publisher(role, cam["clip_path"])
     pids[role] = pid
@@ -257,9 +272,13 @@ def cmd_restart(args) -> int:
 
 def cmd_stop(_args) -> int:
     pids = _load_pids()
+    running = _running(pids)
     for name, pid in pids.items():
-        _kill(pid)
-        print(f"stopped {name} (pid={pid})")
+        if name in running:
+            relay_processes.terminate(pid)
+            print(f"stopped {name} (pid={pid})")
+        else:
+            print(f"{name} (pid={pid}) is no longer this relay's process; left alone")
     with contextlib.suppress(OSError):
         os.remove(_PID_PATH)
     return 0
