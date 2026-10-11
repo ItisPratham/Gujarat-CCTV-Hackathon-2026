@@ -271,19 +271,6 @@ export default function AdminView() {
               : `Approve employees and set clearance inside ${user.home_department}.`}
           </p>
         </div>
-        {superAdmin && demoMode && (
-          <div className="toolbar">
-            <button
-              type="button" className="primary" disabled={demoBusy}
-              onClick={() => toggleDemoMode(!demoMode.enabled)}
-            >
-              {demoBusy
-                ? (demoMode.enabled ? "Stopping demo cameras…" : "Starting demo cameras…")
-                : (demoMode.enabled ? "Turn demo cameras off" : "Turn demo cameras on")}
-            </button>
-            {demoMode.enabled && <span className="hint">Demo: {demoMode.camera_count} cameras, plate {demoMode.plate}</span>}
-          </div>
-        )}
         {superAdmin && (
           <form className="toolbar" onSubmit={createDepartment}>
             <input
