@@ -30,6 +30,7 @@ from app.models.camera import Camera
 from app.pipeline import webrtc_relay
 from app.pipeline.catalogue import sandbox_rtsp_url
 from app.pipeline.webrtc_relay import MediaMtxDown, RelayBudgetFull
+from app.security import require_stream_url
 
 logger = logging.getLogger("sentinel.webrtc")
 
@@ -68,7 +69,10 @@ def _preview_source(camera: Camera) -> tuple[str, str]:
             raise HTTPException(status_code=422, detail="Camera RTSP endpoint has an unsupported URL scheme")
         return sandbox_rtsp_url(camera.rtsp_url), "rtsp"
     if camera.hls_url:
-        return camera.hls_url, "hls"
+        try:
+            return require_stream_url(camera.hls_url), "hls"
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
     raise HTTPException(status_code=404, detail="Camera has no RTSP or HLS preview source")
 
 

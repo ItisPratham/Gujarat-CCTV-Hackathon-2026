@@ -44,6 +44,7 @@ import httpx
 
 from app.config import get_settings
 from app.log_stream import redact_urls
+from app.security import require_stream_url
 
 logger = logging.getLogger("sentinel.webrtc_relay")
 
@@ -275,6 +276,7 @@ def _watch_relay_log(proc: subprocess.Popen, log_path: Path) -> None:
 
 def _relay_input_args(source_url: str, source_transport: str) -> list[str]:
     """FFmpeg input arguments for one private source endpoint."""
+    require_stream_url(source_url)
     if source_transport == "rtsp":
         return ["-rtsp_transport", "tcp", "-timeout", str(_RTSP_IO_TIMEOUT_MICROSECONDS), "-i", source_url]
     if source_transport == "hls":

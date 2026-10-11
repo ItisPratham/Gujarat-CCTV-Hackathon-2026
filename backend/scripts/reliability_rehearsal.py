@@ -226,7 +226,7 @@ def scenario_latency_distribution(reh: Rehearsal, samples: int, per_sample_timeo
         f"at-cap for {at_cap_fraction if at_cap_fraction is not None else 'n/a'} of samples",
     )
 
-    # alerts has no plate column directly -- dedup_key is "{plate}:{watchlist_entry_id}".
+    # alerts has no plate column directly -- dedup_key is "{plate}:{watchlist_entry_id}:{camera_id}".
     total_alerts = reh.sql("SELECT count(*) FROM alerts WHERE dedup_key LIKE %s", (f"{reh.plate}:%",))[0][0]
     total_sightings = reh.sql("SELECT count(*) FROM sightings WHERE plate = %s", (reh.plate,))[0][0]
     storm_ok = total_alerts <= total_sightings

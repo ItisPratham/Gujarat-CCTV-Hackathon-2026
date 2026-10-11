@@ -62,6 +62,7 @@ from app.routers.analytics import (
     _TRACKER_CONFIG,
     _WORKER_DIR,
     _resolve_worker_python,
+    require_allowed_model,
 )
 from app.schemas import (
     IngestChunkPayload,
@@ -509,6 +510,11 @@ async def create_ingest_run(
     errors = payload.validate_choices()
     if errors:
         raise HTTPException(status_code=422, detail=errors)
+    if payload.model:
+        try:
+            require_allowed_model(payload.model)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=[str(exc)]) from exc
 
     recording = await _get_authorised_recording(session, auth, recording_id, "operator")
     if recording.status != "ready":
@@ -1064,6 +1070,7 @@ SUPERVISOR_INTERVAL_SECONDS = 10.0
 
 
 async def _spawn_ingest_worker(run: IngestRun, recording: Recording) -> None:
+    require_allowed_model(run.model)  # a run stored before the check existed
     if not _WORKER_PYTHON.exists() or not _INGEST_SCRIPT.exists():
         raise RuntimeError(f"Ingest worker not found at {_INGEST_SCRIPT} using {_WORKER_PYTHON}")
 

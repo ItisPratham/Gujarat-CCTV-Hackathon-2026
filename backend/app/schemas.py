@@ -13,6 +13,7 @@ from app.models.camera import (
 )
 from app.models.recording import INGEST_KINDS
 from app.models.watchlist import SEVERITIES
+from app.security import require_stream_url
 
 
 def _stored_relative_path(value: str | None) -> str | None:
@@ -44,6 +45,9 @@ Latitude = Annotated[float | None, Field(ge=-90, le=90)]
 Longitude = Annotated[float | None, Field(ge=-180, le=180)]
 RetentionDays = Annotated[int | None, Field(ge=0)]
 InstalledOn = Annotated[date | None, AfterValidator(_not_in_future)]
+# A camera URL that ffmpeg, ffprobe or a worker will open. Checked again at
+# every use, since rows also arrive by catalogue sync.
+StreamUrl = Annotated[str | None, AfterValidator(lambda url: require_stream_url(url) if url else url)]
 
 
 class CameraOut(BaseModel):
@@ -172,8 +176,8 @@ class CameraCreate(BaseModel):
     name: str
     location_text: str
 
-    rtsp_url: str | None = None
-    hls_url: str | None = None
+    rtsp_url: StreamUrl = None
+    hls_url: StreamUrl = None
     webrtc_url: str | None = None
 
     department: str | None = Field(default=None, description="Existing department name")
@@ -413,6 +417,12 @@ class SightingCreate(BaseModel):
     bbox: dict | None = None
     model_version: str | None = None
     evidence_path: StoredRelativePath = None
+
+    # Optional idempotency key, unique per sighting the worker builds (it
+    # sends a UUID). A second POST carrying a client_ref already stored
+    # creates nothing and answers 200 with the first POST's result. Omit it
+    # and every POST creates a sighting, as before the field existed.
+    client_ref: str | None = Field(default=None, min_length=1, max_length=64)
 
 
 class SightingOut(BaseModel):

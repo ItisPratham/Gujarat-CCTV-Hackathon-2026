@@ -12,11 +12,17 @@ import subprocess
 
 from app.config import get_settings
 from app.models.camera import Camera
+from app.security import require_stream_url
 
 logger = logging.getLogger("sentinel.pipeline.capture")
 
 
 async def _ffmpeg_grab(url: str, out_path: str, *, rtsp: bool, timeout_seconds: float) -> bool:
+    try:
+        require_stream_url(url)
+    except ValueError as exc:
+        logger.info("ffmpeg frame capture skipped for %s transport: %s", "RTSP" if rtsp else "HLS", exc)
+        return False
     args = ["ffmpeg", "-y"]
     if rtsp:
         args += ["-rtsp_transport", "tcp"]

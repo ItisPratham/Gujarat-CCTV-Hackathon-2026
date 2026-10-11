@@ -2,13 +2,15 @@
 
 Uses only Python's standard library: scrypt for passwords, random opaque
 session tokens, SHA-256 for stored token digests, and constant-time compares.
-Also holds file_inside, the containment check for serving stored files.
+Also holds file_inside, the containment check for serving stored files, and
+require_stream_url, the scheme check for a camera URL before it is opened.
 """
 
 import base64
 import hashlib
 import hmac
 import os
+import re
 import secrets
 from pathlib import Path
 
@@ -30,6 +32,22 @@ def file_inside(root: str, relative: str) -> Path | None:
     base = Path(root).resolve()
     path = (base / relative).resolve()
     return path if path.is_relative_to(base) and path.is_file() else None
+
+
+_STREAM_URL = re.compile(r"(?:https?|rtsps?)://\S", re.IGNORECASE)
+
+
+def require_stream_url(url: str | None) -> str:
+    """`url`, or ValueError unless it is an http, https, rtsp or rtsps URL.
+
+    Call it wherever a stored camera URL is handed to ffmpeg, ffprobe or an
+    OpenCV worker: those open a bare path, file:, concat: or data: as readily
+    as a network stream. The host is deliberately not checked, since local
+    MediaMTX relays are loopback. The message never repeats the URL, which
+    may carry credentials."""
+    if not url or not _STREAM_URL.match(url):
+        raise ValueError("Camera stream URL must start with http://, https://, rtsp:// or rtsps://")
+    return url
 
 
 def hash_password(password: str) -> str:

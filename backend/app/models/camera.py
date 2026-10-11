@@ -262,6 +262,11 @@ class Sighting(Base):
     # nulled on expiry, only the bytes disappear. Mirrors Track.thumb_path's
     # same split in Investigate.
     evidence_path: Mapped[str | None] = mapped_column(Text)
+    # Idempotency key chosen by the reporting worker, one per sighting it
+    # builds, so a POST it resends after a lost response is recognised
+    # instead of stored twice (see create_sighting). NULL for a sighting
+    # reported without one; uq_sightings_client_ref ignores NULLs.
+    client_ref: Mapped[str | None] = mapped_column(Text)
 
     @property
     def has_evidence(self) -> bool:

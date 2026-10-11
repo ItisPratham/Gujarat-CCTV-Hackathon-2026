@@ -66,6 +66,7 @@ from app.models.camera import Camera
 from app.pipeline import webrtc_relay
 from app.pipeline.catalogue import sandbox_rtsp_url
 from app.schemas import AnalyticsCountCreate, AnalyticsCountOut
+from app.security import require_stream_url
 
 logger = logging.getLogger("sentinel.analytics")
 
@@ -173,6 +174,20 @@ _DEFAULT_MODEL = {
     # person). Lives next to the worker; the worker's cwd is _WORKER_DIR.
     "suspicious": "best.pt",
 }
+# The only weights a worker may be told to load. Ultralytics unpickles the
+# file and downloads a URL, so a caller's own path or URL would be code
+# execution. Covers investigate.py's _INGEST_MODEL too.
+_ALLOWED_MODELS = frozenset(_DEFAULT_MODEL.values()) | {_STOCK_VEHICLE_MODEL}
+
+
+def require_allowed_model(model: str) -> str:
+    """`model`, or ValueError unless the server itself would pick it. Called
+    where a worker command line is built, so every caller is covered."""
+    if model not in _ALLOWED_MODELS:
+        raise ValueError(f"model must be one of {sorted(_ALLOWED_MODELS)}")
+    return model
+
+
 # NOTE (deliberately left as a warning): an earlier revision raised the
 # worker's frame queue to 150 frames (~6s) to "stop missing vehicles" after
 # sandbox stream stalls. That was wrong and is not coming back. The queue
@@ -314,7 +329,7 @@ def _analytics_source(camera: Camera) -> tuple[str, str]:
             raise RuntimeError("Camera RTSP endpoint has an unsupported URL scheme")
         return sandbox_rtsp_url(camera.rtsp_url), "rtsp"
     if camera.hls_url:
-        return camera.hls_url, "hls"
+        return require_stream_url(camera.hls_url), "hls"
     raise RuntimeError("Camera has no HLS or RTSP stream configured for analytics")
 
 
@@ -347,7 +362,7 @@ def _analytics_worker_source_args(camera: Camera, relayed: bool = False) -> tupl
     source_url, source_transport = _analytics_source(camera)
     args = ["--url", webrtc_relay.local_rtsp_url(camera.camera_id) if relayed else source_url]
     if source_transport == "rtsp" and camera.hls_url and not _hls_needs_sandbox_session(camera.hls_url):
-        args += ["--fallback-url", camera.hls_url, "--timestamp-url", camera.hls_url]
+        args += ["--fallback-url", require_stream_url(camera.hls_url), "--timestamp-url", camera.hls_url]
     return args, source_transport
 
 
@@ -520,6 +535,7 @@ async def _start_worker_locked(camera_id: str, mode: str, model: str, session: A
     global _starting_on_relay
     if mode not in _MODES:
         raise ValueError(f"mode must be one of {_MODES}")
+    require_allowed_model(model)
 
     camera = await session.get(Camera, camera_id)
     if camera is None:

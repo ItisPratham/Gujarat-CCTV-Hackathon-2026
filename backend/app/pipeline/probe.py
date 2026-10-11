@@ -20,6 +20,7 @@ from app.config import get_settings
 from app.models.camera import PROPERTY_COLUMNS, Camera, CameraHealthObservation
 from app.pipeline.catalogue import sandbox_rtsp_url
 from app.schemas import ProbeResult, ProbeRunResult
+from app.security import require_stream_url
 
 logger = logging.getLogger("sentinel.pipeline.probe")
 
@@ -41,6 +42,11 @@ def _parse_frame_rate(raw: str | None) -> float | None:
 
 
 async def _ffprobe(url: str, *, rtsp: bool, timeout_seconds: float) -> dict | None:
+    try:
+        require_stream_url(url)
+    except ValueError as exc:
+        logger.info("ffprobe skipped for %s transport: %s", "RTSP" if rtsp else "HLS", exc)
+        return None
     args = ["ffprobe", "-v", "error", "-select_streams", "v:0",
             "-show_entries", "stream=codec_name,width,height,r_frame_rate,bit_rate",
             "-of", "json"]

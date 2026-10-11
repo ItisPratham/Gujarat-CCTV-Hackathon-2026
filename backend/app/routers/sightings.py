@@ -8,6 +8,7 @@ from pathlib import Path
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import FileResponse, HTMLResponse, Response
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import plate_format
@@ -43,23 +44,53 @@ logger = logging.getLogger(__name__)
 
 EVIDENCE_RETENTION_SWEEP_SECONDS = 3600.0
 
-# How long an OPEN alert for the same (plate, watchlist entry) suppresses a
-# new one. Not specified anywhere in the spec; chosen as a reasonable default
+# How long an OPEN alert for the same (plate, watchlist entry, camera)
+# suppresses a new one. The camera is part of the key because alerts are
+# listed per camera department: one keyed on the plate alone would let an
+# open alert at one department's camera hide the same vehicle from another's. Not specified anywhere in the spec; chosen as a reasonable default
 # and easy to tune here. A resolved/acknowledged alert never suppresses --
 # only a still-open one does, so a plate seen again long after review still
 # raises fresh attention.
 ALERT_DEDUP_WINDOW = timedelta(minutes=15)
 
 
+async def _stored_result(session: AsyncSession, client_ref: str | None) -> SightingIngestResult | None:
+    """What the POST that stored this client_ref answered, or None if no
+    sighting carries it. alert_id is the newest alert on the sighting, the
+    same "last match wins" create_sighting returns the first time."""
+    if client_ref is None:
+        return None
+    sighting_id = (
+        await session.execute(select(Sighting.id).where(Sighting.client_ref == client_ref))
+    ).scalar_one_or_none()
+    if sighting_id is None:
+        return None
+    alert_id = (
+        await session.execute(
+            select(Alert.id).where(Alert.sighting_id == sighting_id).order_by(Alert.id.desc()).limit(1)
+        )
+    ).scalar_one_or_none()
+    return SightingIngestResult(sighting_id=sighting_id, matched=alert_id is not None, alert_id=alert_id)
+
+
 @router.post("/sightings", response_model=SightingIngestResult, status_code=201)
 async def create_sighting(
     payload: SightingCreate,
+    response: Response,
     _worker: None = Depends(require_worker_token),
     session: AsyncSession = Depends(get_session),
 ):
     camera = await session.get(Camera, payload.camera_id)
     if camera is None:
         raise HTTPException(status_code=404, detail=f"Camera {payload.camera_id!r} not found")
+
+    # A worker resends a sighting whose response it never received. The
+    # client_ref it carries is then already stored: answer 200 with the
+    # first result and create nothing, neither a sighting nor an alert.
+    repeat = await _stored_result(session, payload.client_ref)
+    if repeat is not None:
+        response.status_code = 200
+        return repeat
 
     normalised = plate_format.normalise(payload.plate) if payload.plate else None
 
@@ -76,9 +107,20 @@ async def create_sighting(
         bbox=payload.bbox,
         model_version=payload.model_version,
         evidence_path=payload.evidence_path,
+        client_ref=payload.client_ref,
     )
     session.add(sighting)
-    await session.flush()  # assigns sighting.id without ending the transaction
+    try:
+        await session.flush()  # assigns sighting.id without ending the transaction
+    except IntegrityError:
+        # The resend arrived while the first POST was still in flight: both
+        # passed the check above, and uq_sightings_client_ref let one in.
+        await session.rollback()
+        repeat = await _stored_result(session, payload.client_ref)
+        if repeat is None:
+            raise
+        response.status_code = 200
+        return repeat
 
     # Watchlist matching policy (Section 5 live-test Phase 4), deterministic
     # and fully documented here -- this is the one place a sighting becomes
@@ -110,7 +152,7 @@ async def create_sighting(
         ).scalars().all()
 
         for entry in entries:
-            dedup_key = f"{normalised}:{entry.id}"
+            dedup_key = f"{normalised}:{entry.id}:{payload.camera_id}"
             recent_cutoff = payload.seen_at - ALERT_DEDUP_WINDOW
             if await find_open_alert(session, dedup_key, recent_cutoff) is not None:
                 continue
