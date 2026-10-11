@@ -20,6 +20,11 @@ whether the anchor is the playlist's date tag or one machine-clock reading
 for the epoch. A frame with no time at all is never reported: the loop logs
 "skipping report" once for the track and tries again on every later frame.
 
+A sighting the backend did not take (unreachable, 5xx, 401) waits in
+PendingSightings and is sent again, unchanged, on later frames. It carries a
+client_ref, so one the backend did store before the response was lost is
+answered with the stored row, not stored twice.
+
 On a new stream epoch (a reconnect, or the feed's loop restarting) the
 tracker, the plate votes and the reported-track set are reset: the scene
 after the cut is not the scene before it.
@@ -35,6 +40,7 @@ import os
 import time
 import urllib.error
 import urllib.request
+import uuid
 from pathlib import Path
 
 import cv2
@@ -119,10 +125,15 @@ def parse_args():
     return args
 
 
+RETRY = object()  # post_sighting: not delivered, and worth sending again
+
+
 def post_sighting(report_to, payload):
-    """POST one sighting to the backend. Returns the parsed response dict, or
-    None on failure (logged, never raised -- a dropped report should not kill
-    a worker that is otherwise tracking fine)."""
+    """POST one sighting to the backend. Returns the parsed response dict;
+    RETRY when the backend could not be reached or answered 5xx or 401 (the
+    same payload may be taken later); None when it refused the payload for
+    good (any other 4xx). Failures are logged, never raised -- a dropped
+    report should not kill a worker that is otherwise tracking fine."""
     data = json.dumps(payload).encode("utf-8")
     worker_token = os.environ.get("SENTINEL_WORKER_API_TOKEN")
     headers = {"Content-Type": "application/json"}
@@ -142,9 +153,72 @@ def post_sighting(report_to, payload):
         # which would put the plate in the worker log. Print the errors'
         # loc/type from it if a rejection ever needs diagnosing from here.
         print(f"  [sightings] POST rejected: {e.code} {e.reason}")
+        return RETRY if e.code == 401 or e.code >= 500 else None
     except Exception as e:
         print(f"  [sightings] POST failed: {e}")
-    return None
+        return RETRY
+
+
+class PendingSightings:
+    """Sightings built but not yet settled with the backend, oldest first.
+
+    add() queues one; flush(), called once per frame, sends what is due and
+    returns the settled ones. Bounded three ways so a dead backend costs
+    neither memory nor the frame loop: at most MAX_PENDING wait (callers
+    check full() before building another), each is sent at most MAX_ATTEMPTS
+    times, and after a failed send nothing is sent until a backoff that
+    doubles from BACKOFF_START to BACKOFF_CAP seconds has passed.
+    """
+
+    MAX_PENDING = 200
+    MAX_ATTEMPTS = 20
+    BACKOFF_START = 2.0
+    BACKOFF_CAP = 60.0
+
+    def __init__(self, post, clock=time.monotonic):
+        self.post = post  # payload -> response dict, RETRY or None
+        self.clock = clock
+        self.items = {}  # key -> [payload, note, attempts]
+        self.retry_at = 0.0
+        self.backoff = self.BACKOFF_START
+
+    def __contains__(self, key):
+        return key in self.items
+
+    def full(self):
+        return len(self.items) >= self.MAX_PENDING
+
+    def add(self, key, payload, note=None):
+        self.items[key] = [payload, note, 0]
+
+    def flush(self):
+        """Send every waiting sighting, stopping at the first that has to be
+        retried. Returns [(key, note, response)] for those now settled:
+        response is the backend's dict, or None if it refused the sighting.
+        One given up on after MAX_ATTEMPTS is dropped and not returned."""
+        settled = []
+        if not self.items or self.clock() < self.retry_at:
+            return settled
+        for key in list(self.items):
+            item = self.items[key]
+            response = self.post(item[0])
+            if response is not RETRY:
+                del self.items[key]
+                self.backoff = self.BACKOFF_START
+                settled.append((key, item[1], response))
+                continue
+            item[2] += 1
+            del self.items[key]
+            if item[2] < self.MAX_ATTEMPTS:
+                # To the back, so one sighting the backend keeps failing on
+                # cannot hold up the ones behind it.
+                self.items[key] = item
+            else:
+                print(f"  [sightings] {key}: gave up after {item[2]} attempts")
+            self.retry_at = self.clock() + self.backoff
+            self.backoff = min(self.backoff * 2, self.BACKOFF_CAP)
+            break
+        return settled
 
 
 def confirmed_confidence(plate_reader, track_id, text):
@@ -229,7 +303,12 @@ def main():
     print(f"[Worker] Connected over {reader.transport}: {reader.width}x{reader.height} @ {reader.fps:.1f} fps")
 
     plate_reader = plates_mod.build_reader(args, device, "Worker")
-    reported_tracks = set()  # track_ids already POSTed, so a track reports once
+    # track_ids whose sighting the backend has answered (stored, or refused
+    # for good), so a track reports once.
+    reported_tracks = set()
+    # ponytail: in memory only, so sightings still waiting die with the
+    # worker; spool to disk as recording_ingest_worker does if that matters.
+    pending = PendingSightings(lambda payload: post_sighting(args.report_to, payload))
     # track_ids whose "skipping report" line was printed.
     # ponytail: one int per track for the worker's life, as reported_tracks is;
     # prune both when a track is lost if a days-long worker ever needs it.
@@ -369,7 +448,8 @@ def main():
             )
 
             for box, track_id, cls_id in zip(boxes, track_ids, class_ids):
-                if track_id in reported_tracks:
+                key = (epoch_id, track_id)  # a track id can recur after an epoch reset
+                if track_id in reported_tracks or key in pending:
                     continue
                 text, _score, votes = plate_reader.confirmed(track_id)
                 if text is None:
@@ -390,8 +470,10 @@ def main():
                 # first program-date-time fetch succeeds; marking it first
                 # meant the worker silently lost the only report for that
                 # vehicle even though later frames were correctly anchored.
-                reported_tracks.add(track_id)
-                plates_reported += 1
+                # Nor until the backend has answered: the sighting is built
+                # once, here, and waits in `pending` until it has.
+                if pending.full():
+                    continue  # backlog at its bound; this track waits for room
 
                 raw_text, _raw_conf, _raw_width = plate_reader.best_evidence(track_id)
                 bbox, crop = box_to_bbox_and_crop(frame, box)
@@ -410,9 +492,19 @@ def main():
                     "bbox": bbox,
                     "model_version": args.model,
                     "evidence_path": evidence_path,
+                    # Same on every resend of this sighting: the backend
+                    # stores it once however many times it arrives.
+                    "client_ref": uuid.uuid4().hex,
                 }
-                response = post_sighting(args.report_to, payload)
+                pending.add(key, payload, votes)
+
+            # Outside the per-box loop: sends the sightings just built and
+            # resends any earlier ones the backend has not taken yet.
+            for (sent_epoch, track_id), votes, response in pending.flush():
+                if sent_epoch == tracked_epoch:
+                    reported_tracks.add(track_id)
                 if response is not None:
+                    plates_reported += 1
                     tag = "ALERT" if response.get("alert_id") else "ok"
                     if response.get("alert_id"):
                         accepted_alerts += 1

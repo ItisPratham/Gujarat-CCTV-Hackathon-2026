@@ -67,6 +67,11 @@ TELEMETRY_COLORS = {
 # gate, the alerting analogue of the plate confirmed/tentative split.
 DANGER_CONFIRM_FRAMES = 3
 
+# After an alert POST fails, how long before any alert is tried again. The
+# track stays un-alerted meanwhile, so it is retried for as long as it is
+# still in frame and still classified dangerous.
+ALERT_RETRY_SECONDS = 5.0
+
 
 def parse_args():
     parser = argparse.ArgumentParser(description="Headless suspicious-activity observation worker")
@@ -195,6 +200,7 @@ def main():
     # alerts once, not once per frame).
     danger_streak = {}
     alerted_tracks = set()
+    alert_retry_at = 0.0  # time.monotonic() before which no alert is POSTed
     alerts_raised = 0
 
     def flush(end_seen_at):
@@ -290,7 +296,8 @@ def main():
                     # The backend refuses an alert without an event time, so
                     # a frame that has none waits for the next one that does.
                     if (danger_streak[track_id] >= DANGER_CONFIRM_FRAMES
-                            and track_id not in alerted_tracks and seen_at is not None):
+                            and track_id not in alerted_tracks and seen_at is not None
+                            and time.monotonic() >= alert_retry_at):
                         payload = {
                             "camera_id": args.camera_id,
                             "track_id": int(track_id),
@@ -301,11 +308,14 @@ def main():
                             "time_source": reader.last_time_source,
                         }
                         response = post_suspicious_alert(args.report_to, payload)
-                        # Mark reported regardless of the POST outcome: the
-                        # backend dedups too, and retrying every frame on a
-                        # transient failure would spam it.
-                        alerted_tracks.add(track_id)
-                        if response is not None:
+                        # Marked alerted only once the backend has the alert
+                        # (it dedups, so a resend is safe). After a failure
+                        # no alert is sent for ALERT_RETRY_SECONDS, so the
+                        # retry is not one POST per frame.
+                        if response is None:
+                            alert_retry_at = time.monotonic() + ALERT_RETRY_SECONDS
+                        else:
+                            alerted_tracks.add(track_id)
                             alerts_raised += 1
                             print(f"  [track {track_id}] DANGEROUS (conf={conf:.2f}) -> "
                                   f"alert {response.get('id')} [{response.get('status')}]")

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""Offline checks for what the workers send, what they log, when they cut a
-count window, and what they forget when the stream restarts.
+"""Offline checks for what the workers send, what they log, what they send
+again after a failed POST, when they cut a count window, and what they forget
+when the stream restarts.
 
 Run from the repository root:
     multi-object-tracking/.venv/bin/python multi-object-tracking/worker_payload_test.py
@@ -226,6 +227,162 @@ def check_live_worker_log():
     assert len(posted) == 1
 
 
+def unavailable(req, code=503):
+    raise urllib.error.HTTPError(req.full_url, code, "Unavailable", {}, io.BytesIO(b""))
+
+
+def unreachable(_req):
+    raise urllib.error.URLError("connection refused")
+
+
+def check_post_sighting_says_what_is_worth_sending_again():
+    w = observation_worker
+    answers = {}
+    for name, respond in [("accepted", accepted), ("unreachable", unreachable), ("422", rejected),
+                          *((str(code), lambda req, code=code: unavailable(req, code))
+                            for code in (401, 404, 409, 500, 503))]:
+        with mock.patch.object(w.urllib.request, "urlopen", lambda req, timeout=None: respond(req)), \
+                contextlib.redirect_stdout(io.StringIO()) as out:
+            answers[name] = w.post_sighting("http://backend.invalid", {"plate": PLATE})
+        assert PLATE not in out.getvalue(), out.getvalue()
+    assert answers.pop("accepted") == {"sighting_id": 7, "alert_id": None}
+    # A network error, a 5xx and a 401 may pass later; any other 4xx will not.
+    assert {name for name, answer in answers.items() if answer is w.RETRY} == {
+        "unreachable", "401", "500", "503"}, answers
+    assert all(answers[name] is None for name in ("404", "409", "422")), answers
+
+
+class FakeBackend:
+    """PendingSightings' `post`: answers from a script, then accepts."""
+
+    def __init__(self, *script):
+        self.script, self.seen = list(script), []
+
+    def __call__(self, payload):
+        self.seen.append(payload)
+        return self.script.pop(0) if self.script else {"sighting_id": len(self.seen)}
+
+
+def check_pending_sightings_are_resent_within_bounds():
+    w = observation_worker
+    retry, now = w.RETRY, [100.0]
+
+    def pending_with(*script):
+        backend = FakeBackend(*script)
+        return w.PendingSightings(backend, clock=lambda: now[0]), backend
+
+    # Not taken, then taken: held, left alone until the backoff has passed,
+    # then the very same payload is sent again and reported as settled.
+    pending, backend = pending_with(retry)
+    payload = {"client_ref": "a", "evidence_path": "cam/track-1.jpg"}
+    pending.add("t1", payload, note=5)
+    assert pending.flush() == [] and "t1" in pending
+    assert pending.flush() == [] and len(backend.seen) == 1, "resent before the backoff passed"
+    now[0] += w.PendingSightings.BACKOFF_START
+    assert pending.flush() == [("t1", 5, {"sighting_id": 2})]
+    assert backend.seen == [payload, payload] and backend.seen[1] is payload
+    assert "t1" not in pending and not pending.items
+
+    # Refused for good: settled with None after one send, never sent again.
+    pending, backend = pending_with(None)
+    pending.add("t1", payload)
+    assert pending.flush() == [("t1", None, None)]
+    assert pending.flush() == [] and len(backend.seen) == 1
+
+    # A dead backend: one send per backoff, the wait doubling to its cap, and
+    # the sighting dropped once it has been sent MAX_ATTEMPTS times.
+    attempts = w.PendingSightings.MAX_ATTEMPTS
+    pending, backend = pending_with(*[retry] * (attempts + 5))
+    pending.add("t1", payload)
+    waits, out = [], io.StringIO()
+    with contextlib.redirect_stdout(out):
+        for _ in range(attempts):
+            assert "t1" in pending
+            assert pending.flush() == []
+            waits.append(pending.retry_at - now[0])
+            now[0] = pending.retry_at
+    assert waits[:7] == [2.0, 4.0, 8.0, 16.0, 32.0, 60.0, 60.0] and max(waits) == 60.0, waits
+    assert "t1" not in pending and len(backend.seen) == attempts
+    assert f"gave up after {attempts} attempts" in out.getvalue(), out.getvalue()
+    now[0] += 1000
+    assert pending.flush() == [] and len(backend.seen) == attempts
+
+    # The backlog is bounded, and says so before another sighting is built.
+    pending, backend = pending_with()
+    for n in range(w.PendingSightings.MAX_PENDING):
+        assert not pending.full()
+        pending.add(n, {"client_ref": str(n)})
+    assert pending.full()
+    assert len(pending.flush()) == w.PendingSightings.MAX_PENDING and not pending.full()
+
+    # A flush stops at the first failure, and the sighting that failed goes
+    # to the back: it cannot hold up the ones behind it.
+    pending, backend = pending_with(retry)
+    pending.add("t1", {"client_ref": "a"})
+    pending.add("t2", {"client_ref": "b"})
+    assert pending.flush() == [] and len(backend.seen) == 1
+    now[0] = pending.retry_at
+    assert [key for key, _note, _response in pending.flush()] == ["t2", "t1"]
+    # A success puts the backoff back to its start.
+    assert pending.backoff == w.PendingSightings.BACKOFF_START
+
+
+def check_vehicle_worker_resends_a_sighting_the_backend_did_not_take():
+    w = observation_worker
+
+    def run(respond, backoff=None):
+        reader = reader_with([(PLATE, 0.97)] * 5)
+        with tempfile.TemporaryDirectory() as evidence, contextlib.ExitStack() as patches:
+            if backoff is not None:
+                patches.enter_context(mock.patch.object(w.PendingSightings, "BACKOFF_START", backoff))
+            out, posted, _model = run_main(w, ["--evidence-dir", evidence], respond=respond,
+                                           plate_reader=reader, anchored_from=1)
+            crops = [str(p.relative_to(evidence)) for p in Path(evidence).rglob("*.jpg")]
+        assert PLATE not in out, out
+        return out, [payload for _path, payload in posted], crops
+
+    # 503, then no answer at all, then accepted. The backoff is zero so the
+    # resends fall inside the eight frames: one per frame, not one per box.
+    answers = [unavailable, unreachable]
+    out, posted, crops = run(lambda req: answers.pop(0)(req) if answers else accepted(req), backoff=0.0)
+    assert len(posted) == 3, posted
+    # The same sighting each time: one client_ref, one seen_at, one crop.
+    assert posted[0] == posted[1] == posted[2], posted
+    assert posted[0]["client_ref"] and posted[0]["seen_at"] == seen_at(1).isoformat()
+    assert crops == [posted[0]["evidence_path"]], (crops, posted[0]["evidence_path"])
+    assert out.count(f"[track {TRACK_ID}] plate confirmed (votes=5) -> sighting 7 [ok]") == 1, out
+    assert "Plates reported: 1" in out, out
+
+    # A backend that is down for the whole run, at the real backoff: the
+    # eight frames pass within it, so it is asked once, not once per frame,
+    # and nothing is counted as reported.
+    out, posted, crops = run(unavailable)
+    assert len(posted) == 1 and len(crops) == 1, (posted, crops)
+    assert "Plates reported: 0" in out, out
+
+    # Two tracks of the same vehicle are two sightings: a client_ref is never reused.
+    refs = {run(accepted)[1][0]["client_ref"] for _ in range(2)}
+    assert len(refs) == 2, refs
+
+
+def check_suspicious_alert_is_retried_until_the_backend_has_it():
+    w = suspicious_observation_worker
+
+    def alerts(respond, retry_seconds):
+        with mock.patch.object(w, "ALERT_RETRY_SECONDS", retry_seconds):
+            _out, posted, _model = run_main(w, respond=respond, cls=w.DANGEROUS_CLASS_ID,
+                                            frames=8, anchored_from=1)
+        return [p for path, p in posted if path == "/api/alerts/suspicious"]
+
+    # Confirmed at frame 3. The first POST fails, the next frame's is taken,
+    # and the track is then alerted: nothing more in the frames that follow.
+    answers = [unavailable]
+    sent = alerts(lambda req: answers.pop(0)(req) if answers else accepted(req), 0.0)
+    assert [a["event_time"] for a in sent] == [seen_at(3).isoformat(), seen_at(4).isoformat()], sent
+    # A failing backend is not asked again on every frame.
+    assert len(alerts(unavailable, 5.0)) == 1
+
+
 def check_ingest_rejection_log():
     """A chunk the backend rejects is spooled, and the log line names no plate."""
     w = recording_ingest_worker
@@ -338,12 +495,17 @@ def check_suspicious_alert_carries_its_time_and_restarts_with_the_stream():
 def main():
     check_plate_confidence()
     check_live_worker_log()
+    check_post_sighting_says_what_is_worth_sending_again()
+    check_pending_sightings_are_resent_within_bounds()
+    check_vehicle_worker_resends_a_sighting_the_backend_did_not_take()
+    check_suspicious_alert_is_retried_until_the_backend_has_it()
     check_ingest_rejection_log()
     check_reset_trackers_forgets_tracks_but_never_reuses_an_id()
     check_vehicle_worker_forgets_tracks_on_a_new_epoch()
     check_count_windows_are_cut_on_stream_time()
     check_suspicious_alert_carries_its_time_and_restarts_with_the_stream()
     print("PASS: ingest plate_confidence is a 0..1 mean; worker logs carry no plate text; "
+          "a sighting or alert the backend did not take is sent again, within bounds; "
           "tracks, votes and alert state reset on a new epoch; count windows follow stream time")
     return 0
 
