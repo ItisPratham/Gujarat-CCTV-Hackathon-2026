@@ -8,7 +8,7 @@ A second operator console, alongside `frontend-v3/`. It provides the registry an
 
 | Path | Contents |
 |---|---|
-| `src/views/Live/` | Video wall, focused player, per-camera analytics toggles, detector view |
+| `src/views/Live/` | Video wall and its camera picker, focused player, per-camera analytics toggles, detector view |
 | `src/views/Registry/` | Camera list, GIS map, gap analysis, health and maintenance history, create/edit modals |
 | `src/views/Journey/` | Vehicle journey — plate search, chronological timeline, numbered route map |
 | `src/views/Alerts/` | Alert queue with acknowledge/resolve |
@@ -34,6 +34,29 @@ The registry and Admin pages match `frontend-v3` on the points below and use the
 Two things stay as this console already had them. A notice keeps its fixed lifetime, four seconds for the result of an action and paused while the pointer is on the card, where `frontend-v3` keeps a longer message on screen for longer. Journey and Live export through the `ExportMenu` links, where `frontend-v3` fetches the file and saves it.
 
 As of 2026-10-11 the five points above were checked by lint and build only, not in a browser.
+
+## Live view
+
+Since 2026-10-11 the Live view follows the same rules as `frontend-v3` ([docs/frontend-v3-design.md](../docs/frontend-v3-design.md), "Live view") on these points.
+
+- The focused player and every tile that holds a preview slot try the backend's WebRTC relay first (`POST /api/webrtc/<id>/whep`) and play HLS if the relay cannot serve the camera. A player leaves the relay when the offer is refused or fails, when no frame has decoded 12 seconds after the answer, when decoded frames stop for 8 seconds, or when the connection drops. A tile then stays on HLS until it is mounted again.
+- The focused player sends `?focus=1`. Its `hls (fallback)` badge is a button that asks for one more attempt with `?retry=1`.
+- A playing tile names its transport in its top row: `webrtc`, `hls (fallback)`, `hls (relay full)` when the backend answered `503` at the relay cap, or `hls`. In the list layout the same words follow the status text.
+- "Cameras: all" in the filter row opens a dialog with one checkbox per camera. With at least one ticked, the wall and the strip list only those cameras, the button reads "Cameras: N of M", and "Show all" clears the choice. The choice is stored in `localStorage` under `sentinel-live-wall-cameras`, the key `frontend-v3` uses. The two consoles run on different origins, so each keeps its own. Ids that are no longer in the camera list are dropped.
+- Search, the quick filters, the department filter, demo mode and government mode apply on top of that choice. A demo camera that is not ticked stays off the wall while a choice exists, as in `frontend-v3`.
+- `/live/<camera_id>` opens that camera whether it is ticked or not. An id that is not in the camera list once the list has loaded goes back to `/live`.
+- The preview limit defaults to 3 and is stored under `sentinel-live-stream-limit-v2` only when an operator picks a value. This console also offers 12 and All.
+
+What this console keeps of its own:
+
+- A tile that is not playing shows the camera's last still (`src/lib/posters.js`). Stills are now taken from relay video as well as HLS.
+- Under a focused camera at most three strip tiles play (`STRIP_LIVE_MAX`), and they start three seconds after the focused player. With the focused player that is four relays.
+- Any other strip tile plays while the pointer rests on it, and that preview uses HLS only. A relay keeps reading the gateway for about two minutes after its last viewer leaves, which is a lot of watch time for a glance.
+- The detector workbench shows the player's distance from the live edge only while the focused player is on HLS. WebRTC gives no such figure.
+
+The focused player was HLS only before this. The comment in the code said that a source with no WebRTC cost a negotiation timeout before HLS started. The backend relay now serves any RTSP or HLS source over WHEP and answers at once for a source it remembers as refused, so the attempt is back.
+
+Checked on 2026-10-11 by lint, build, and a run of the real `CameraTile` and `FocusedPlayer` against a scratch MediaMTX with synthetic streams ([handoff](../docs/handoffs/camera-scale-50.md)). Not checked: the Live page in a signed-in console, the camera dialog, and HLS after a fallback.
 
 ## Prerequisites
 

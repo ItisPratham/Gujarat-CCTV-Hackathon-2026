@@ -126,7 +126,7 @@ The project owner started the backend with MediaMTX installed, signed in, focuse
 
 ## Solution 3, built on 2026-10-10: wall tiles on the relay
 
-Built in `frontend-v3` and the backend. `client/` is unchanged: its focused player dropped WebRTC on purpose and its tiles have their own poster logic.
+Built in `frontend-v3` and the backend. `client/` got the console side on 2026-10-11; see "Ported to `client/` on 2026-10-11" below.
 
 - A wall tile that holds a player slot asks for the WebRTC relay first, as the focused player does, and plays HLS if the relay cannot serve it. The Preview limit, its default of 3, and viewport gating are unchanged.
 - A tile moves to HLS by itself when the offer is refused or fails, when no frame has decoded 12 seconds after the answer, when decoded frames stop for 8 seconds, or when the connection drops. It stays on HLS until it is mounted again. The frame check counts `framesDecoded`, so an HEVC camera the browser cannot decode falls back without a list of camera ids. The check lives in `useWebRtcPlayer.js`, so the focused player has it too. It pauses while the tab is hidden.
@@ -164,6 +164,32 @@ Not verified:
 - What the gateway does at its loop restart. If it closes the RTSP stream the relay ends, and the tile moves to HLS and stays there until it is mounted again.
 
 Known limits, left as they are: the RTSP-down switch is still one flag for the whole backend, so a camera whose RTSP will not open (`cam25` on 2026-10-08) sends new tiles to HLS for two minutes; a relay nobody watches keeps reading the gateway for up to about 135 seconds and spends watch time; the backend cannot tell two operators' focused players apart.
+
+## Ported to `client/` on 2026-10-11
+
+`client/` now has the Live view behaviour that `frontend-v3` got on 2026-10-10: relay first with HLS fallback in the focused player and in every tile that holds a preview slot, the transport chip, the retry badge, the camera picker, and the return to `/live` for an unknown `/live/<id>`. `client/src/hooks/useWebRtcPlayer.js` is the same file as `frontend-v3`'s. Nothing in `frontend-v3/` or `backend/` changed.
+
+It keeps its own stills, its strip cap of three, its layouts and its detector workbench. A strip tile played by resting the pointer on it stays on HLS, because a relay started for a glance would read the gateway for about two more minutes. `client/README.md` has the list. The preview limit default of 3, the slower telemetry poll with no worker, and `useHlsPlayer.js` were already the same in both consoles.
+
+The focused player in `client/` had been HLS only since the console was imported (`efacc86`). Its comment said a source with no WebRTC cost a negotiation timeout before HLS. The relay and the RTSP-down memory above remove that cost, and the owner saw WebRTC play through the proxy on 2026-10-10, so the attempt is back.
+
+Verified with synthetic sources only: a scratch MediaMTX 1.21.2 on spare ports, `testsrc2` at 640x360 and 25 frames a second published by ffmpeg, the Vite dev server on a spare port, and a `fetch` shim sending WHEP straight to MediaMTX. No backend, no relay processes, no sandbox connection. HLS requests were pointed at a closed port on purpose.
+
+| Check | Result |
+|---|---|
+| Three tiles with a slot: two H.264, one HEVC | Offers answered `201` in about 26 ms. Chips `webrtc`, badges `connected`, 1,163 frames decoded in about 46 seconds. |
+| A tile whose offer got `404`, one given `503`, one camera with no WebRTC flag | `hls (fallback)`, `hls (relay full)`, and `hls` with no offer sent. |
+| A playing relay tile switched off | Its session was deleted and the tile showed a still taken from the relay video. |
+| A strip tile with the pointer on it | HLS request 465 ms later, chip `hls`, no offer. |
+| A publisher killed | The tile showed `hls (fallback)` 10.3 s later. The HEVC tile kept playing. |
+| Focused player | Offer carried `?focus=1`, picture 0.4 s after focus. On a path with no stream the badge was the `hls (fallback)` button, and a click sent `?retry=1&focus=1` and came back to the button. |
+| Focused player on a stream with a keyframe every 30 seconds, joined 2 seconds after one | Left the relay 12.0 s after the answer. |
+| A 148-pixel strip tile with `hls (relay full)` and a `connected` badge | The chip shortens with an ellipsis and the badge stays inside the tile. |
+| `npm run lint` and `npm run build` in `client/` | Exit 0. |
+
+Not verified: the Live page in a signed-in console, the camera dialog and the `/live/<id>` redirect in a browser, WHEP through the backend proxy and the Vite proxy on port 5175, HLS playback after a fallback, and a wall of sandbox cameras.
+
+One thing to know before a demo, in both consoles: the camera picker applies before demo mode. If a selection is stored, switching demo mode on shows only the demo cameras that are ticked. "Show all" brings the rest back.
 
 ## Built on 2026-10-11: fine-tuned weights for ANPR, and one gateway stream per camera
 

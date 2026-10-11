@@ -96,7 +96,7 @@ All animations and transitions respect `prefers-reduced-motion: reduce` via a gl
 
 The focused camera is a route parameter, not component state. `App.jsx` maps `/live` and `/live/:cameraId` to `LiveView`, which reads the id with `useParams`. Clicking a tile navigates to `/live/<camera_id>` and "Back to grid" navigates to `/live`. Each change is a history entry, so the browser's Back and Forward buttons move between focus states, and a reload or a shared link opens the same camera. `client/` uses the same two routes.
 
-If the id is not in the camera list once the list has loaded, the view replaces the address with `/live` and shows the wall. That covers ids that do not exist and cameras outside the user's grants, because `GET /api/cameras` never returns those.
+If the id is not in the camera list once the list has loaded, the view replaces the address with `/live` and shows the wall. That covers ids that do not exist and cameras outside the user's grants, because `GET /api/cameras` never returns those. `client/` does the same since 2026-10-11.
 
 The backend serves `index.html` for `/live/<camera_id>` under the same fallback rule as `/journey/<plate>`. The rule skips any path whose last segment contains a dot, so a camera id with a dot in it would not survive a reload.
 
@@ -107,6 +107,10 @@ The toolbar button "Cameras: all" opens a dialog (the shared `Modal`) with one c
 The selection is stored in `localStorage` under `sentinel-live-wall-cameras` as a JSON array of camera ids. Like the Preview limit it belongs to the browser origin, not to an account. Ids that are no longer in the camera list are ignored, and they are removed from storage after the list loads. If none are left the wall shows every camera again.
 
 The selection only decides which tiles are listed. The department, ANPR and analytics filters apply on top of it. The Preview limit and viewport gating still decide which of the listed tiles play, and the selection adds no players. The focused camera is looked up in the full camera list, so a camera opened by URL is shown even when it is not in the selection.
+
+Demo mode and government mode also apply on top of the selection. While a selection exists, a demo camera that is not ticked stays off the wall when demo mode is switched on.
+
+`client/` has the same picker since 2026-10-11, in its filter row, with the same storage key. Its dev server is a different origin, so it keeps a selection of its own.
 
 ### Tile transport
 
@@ -128,7 +132,7 @@ A small chip in the tile's top left corner names the transport: `webrtc`, `hls (
 
 The focused player sends `?focus=1` with its offer, which gives it a relay ahead of the tiles when the budget is full ([api.md](api.md)). The focused camera is not also drawn as a tile, and the backend keeps one relay per camera in any case, so clicking a tile to focus it reuses the relay that tile was playing from.
 
-`client/` is left as it was. Its focused player dropped WebRTC on purpose and its tiles have their own poster logic.
+`client/` has the same transport rules since 2026-10-11, in its focused player and in every tile that holds a preview slot. Three things differ because of its own design. A strip tile that plays only while the pointer rests on it stays on HLS. The chip sits in the tile's top row beside the camera id, and after the status text in the list layout. Under a focused camera at most three strip tiles hold a relay. See [client/README.md](../client/README.md).
 
 ## Directory Structure
 

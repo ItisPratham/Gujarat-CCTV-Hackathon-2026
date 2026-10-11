@@ -17,9 +17,10 @@ player, unchanged. Since 2026-10-10 each playing wall tile in `frontend-v3`
 does the same (see "Wall tiles and the relay budget" below). Analytics has a
 separate worker concurrency budget and does not start or stop when focus
 changes. Since 2026-10-11 a camera's analytics workers read the same relay
-path as its viewers (see "Workers on the relay" below). `client/` is left
-alone: its focused player dropped WebRTC on
-purpose and its tiles have their own poster logic.
+path as its viewers (see "Workers on the relay" below). Also since 2026-10-11
+`client/` tries the relay first in its focused player and in every tile that
+holds a preview slot. A strip tile it plays only while the pointer rests on it
+stays on HLS (`client/README.md`).
 
 ## Setup
 
@@ -247,10 +248,18 @@ time, so keep it short.
 If H.264 tiles that play fine when focused turn to `hls (fallback)` about 12
 seconds after a `201`, the cameras' keyframes are further apart than the
 limit allows: raise `FIRST_FRAME_TIMEOUT_MS` in
-`frontend-v3/src/hooks/useWebRtcPlayer.js` and rebuild. If one camera that
+`frontend-v3/src/hooks/useWebRtcPlayer.js` and rebuild (`client/` has an
+identical copy of the file under `client/src/hooks/`). If one camera that
 cannot open turns every later tile to `hls (fallback)` with an instant `502`,
 that is the RTSP-down memory in `docs/api.md`; it clears after two minutes or
 with the focused player's badge.
+
+The same steps work on `client/` at `http://localhost:5175`, where the WHEP
+requests pass through the Vite proxy to the backend. Two things differ. The
+chip is in the tile's top row beside the camera id. With a camera focused, the
+strip starts at most three relay tiles about three seconds after the focused
+player, and a strip tile played by resting the pointer on it sends no WHEP
+request and reads `hls`.
 
 ### The synthetic multi-relay check (2026-10-10)
 
@@ -266,6 +275,11 @@ desktop Chromium, with a `fetch` shim sending the WHEP offer straight to the
 scratch mediamtx. That browser run did not pass through the backend's WHEP
 proxy, and HLS playback after a fallback was not exercised because no backend
 was running.
+
+On 2026-10-11 the browser part was repeated for `client/`: its `CameraTile`
+and `FocusedPlayer` against a scratch mediamtx with `testsrc2` streams and the
+same kind of `fetch` shim, with no relay processes and no backend. The numbers
+are in the same handoff.
 
 ## Automated check: `backend/scripts/webrtc_relay_smoke_test.py`
 
