@@ -1,8 +1,9 @@
 """Start/stop/status control for the analytics workers (ANPR "vehicle" mode,
 "vehicle_finetuned" for the fine-tuned veh5 checkpoint, and
 "person"/"suspicious" for their own bonus analytics), plus the auto-start
-supervisor. "vehicle" loads the fine-tuned checkpoint too when its file is on
-this machine and stock yolo11x.pt when it is not (see _vehicle_model).
+supervisor. "vehicle" always loads stock yolo11x.pt (the console's "Baseline"
+choice); "vehicle_finetuned" loads the fine-tuned file when it is on this
+machine and stock when it is not (see _vehicle_model).
 
 Workers live in multi-object-tracking/ (torch/ultralytics/fast-alpr -- heavy
 ML deps this backend deliberately does not carry) and are launched as
@@ -135,8 +136,8 @@ _TRACKER_CONFIG = {
 }
 # The fine-tuned veh5 checkpoint (adds auto_rickshaw; see
 # multi-object-tracking/finetune/v11x_fintune_comparison.md). The name the
-# team channel currently shares; also the name a start-up error reports when
-# no fine-tuned file is present at all.
+# team channel currently shares; also the name _finetuned_vehicle_model gives
+# when no fine-tuned file is present at all.
 _FINETUNED_VEHICLE_MODEL = "yolo11x-veh5-960-20260913-232921_best.pt"
 
 
@@ -156,19 +157,20 @@ _STOCK_VEHICLE_MODEL = "yolo11x.pt"
 
 
 def _vehicle_model() -> str:
-    """What live "vehicle" (ANPR) loads: the fine-tuned weights when the file
-    is on this machine, stock yolo11x when it is not (CI, a fresh clone)."""
+    """What "vehicle_finetuned" (ANPR wherever no model is chosen) loads: the
+    fine-tuned weights when the file is on this machine, stock yolo11x when it
+    is not (CI, a fresh clone)."""
     tuned = _finetuned_vehicle_model()
     return tuned if (_WORKER_DIR / tuned).exists() else _STOCK_VEHICLE_MODEL
 
 
 _DEFAULT_MODEL = {
-    # The console's ANPR switch turns this mode on, so it gets the fine-tuned
-    # weights whenever they are present. "vehicle_finetuned" then loads the
-    # same file; without the file it still fails with missing weights, while
-    # this mode falls back to stock.
-    "vehicle": _vehicle_model(),
-    "vehicle_finetuned": _finetuned_vehicle_model(),
+    # "vehicle" is the "Baseline" choice in client/'s model dropdown: always
+    # stock, or the two choices load the same file. Everything that offers no
+    # choice (frontend-v3's ANPR switch, the registry checkbox, Copilot)
+    # starts "vehicle_finetuned", which falls back to stock without the file.
+    "vehicle": _STOCK_VEHICLE_MODEL,
+    "vehicle_finetuned": _vehicle_model(),
     "person": "yolo11n.pt",
     # The purpose-trained two-class detector (normal vs potentially dangerous
     # person). Lives next to the worker; the worker's cwd is _WORKER_DIR.
@@ -1231,13 +1233,13 @@ async def supervisor_tick() -> None:
 
 
 async def supervisor_loop() -> None:
-    if _DEFAULT_MODEL["vehicle"] == _STOCK_VEHICLE_MODEL:
+    if _DEFAULT_MODEL["vehicle_finetuned"] == _STOCK_VEHICLE_MODEL:
         logger.warning(
-            "No fine-tuned vehicle weights (yolo11x-veh5-*_best.pt) in %s: ANPR (vehicle mode) runs stock %s",
+            "No fine-tuned vehicle weights (yolo11x-veh5-*_best.pt) in %s: ANPR (vehicle_finetuned mode) runs stock %s",
             _WORKER_DIR.name, _STOCK_VEHICLE_MODEL,
         )
     else:
-        logger.info("ANPR (vehicle mode) runs the fine-tuned weights %s", _DEFAULT_MODEL["vehicle"])
+        logger.info("ANPR (vehicle_finetuned mode) runs the fine-tuned weights %s", _DEFAULT_MODEL["vehicle_finetuned"])
     while True:
         try:
             await supervisor_tick()

@@ -143,9 +143,10 @@ def main() -> int:
     finally:
         catalogue.get_settings, analytics.get_settings = real
 
-    # Live "vehicle" (ANPR) loads the newest fine-tuned file when one is next
-    # to the workers and stock yolo11x when none is. "vehicle_finetuned" names
-    # the fine-tuned file either way, and Investigate ingest stays on stock.
+    # "vehicle_finetuned" (ANPR wherever no model is chosen) loads the newest
+    # fine-tuned file when one is next to the workers and stock yolo11x when
+    # none is. "vehicle" (the "Baseline" choice) and Investigate ingest are
+    # stock either way, and the allowlist is still the server's own files.
     real_dir = analytics._WORKER_DIR
     with tempfile.TemporaryDirectory() as tmp:
         analytics._WORKER_DIR = Path(tmp)
@@ -158,11 +159,20 @@ def main() -> int:
             assert analytics._vehicle_model() == analytics._finetuned_vehicle_model() == newest
         finally:
             analytics._WORKER_DIR = real_dir
-    assert analytics._DEFAULT_MODEL["vehicle"] == analytics._vehicle_model()
-    assert investigate._INGEST_MODEL == {**analytics._DEFAULT_MODEL, "vehicle": "yolo11x.pt"}
+    assert analytics._DEFAULT_MODEL["vehicle"] == investigate._INGEST_MODEL["vehicle"] == "yolo11x.pt"
+    assert analytics._DEFAULT_MODEL["vehicle_finetuned"] == analytics._vehicle_model()
+    for model in analytics._DEFAULT_MODEL.values():
+        assert analytics.require_allowed_model(model) == model
+    for model in ("/tmp/yolo11x.pt", "yolo11x-veh5-960-20990101-000000_best.pt"):
+        try:
+            analytics.require_allowed_model(model)
+        except ValueError:
+            continue
+        raise AssertionError(f"allowlist accepted {model!r}")
 
     print("PASS: RTSP-first inference/WHEP selection, HLS fallback, TCP enforcement, sandbox RTSP sign-in, "
-          "no worker HLS on the gated sandbox host, and fine-tuned weights for vehicle mode when present")
+          "no worker HLS on the gated sandbox host, stock weights for vehicle mode, and fine-tuned weights "
+          "for vehicle_finetuned when present")
     return 0
 
 
