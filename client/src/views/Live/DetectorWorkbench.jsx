@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import { Columns2, Cpu, Maximize2, ScanLine, Square } from "lucide-react";
+import { Columns2, Cpu, Maximize2, Square } from "lucide-react";
 
 import { api } from "../../api.js";
 import { AnprBadge } from "../../components/Badge.jsx";
@@ -554,9 +554,6 @@ function AiInferenceCard({ states, anprMode, onStart, blockedReason, busy }) {
   const running = TABS.some((tab) => states?.[modeForTab(tab.id, anprMode)]);
   return (
     <section className="ai-card" aria-labelledby="ai-card-title">
-      <span className="ai-card-icon" aria-hidden="true">
-        <ScanLine size={20} strokeWidth={1.75} />
-      </span>
       <h2 id="ai-card-title">AI inference</h2>
       <p className="ai-card-lead">
         Run the fine-tuned ANPR model on this feed, then add person and suspicious-activity

@@ -8,6 +8,8 @@ import {
   MapPinned,
   Moon,
   PanelLeft,
+  PanelLeftClose,
+  PanelLeftOpen,
   PanelTop,
   Route as RouteIcon,
   Search,
@@ -263,26 +265,43 @@ function AuthenticatedShell() {
 
   const isHorizontal = navLayout === "horizontal";
 
+  // The rail shrinks to its icons. Kept the same way as the layout above.
+  const [railCollapsed, setRailCollapsed] = useState(() => {
+    try {
+      return localStorage.getItem("citytrace-rail-collapsed") === "1";
+    } catch {
+      return false;
+    }
+  });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem("citytrace-rail-collapsed", railCollapsed ? "1" : "0");
+    } catch {
+      /* ignore */
+    }
+  }, [railCollapsed]);
+
   function toggleNavLayout() {
     setNavLayout((prev) => (prev === "vertical" ? "horizontal" : "vertical"));
   }
 
   const opsNav = (
     <>
-      <NavLink to="/live" className={navClass}>
+      <NavLink to="/live" className={navClass} title="Live">
         <Activity size={17} strokeWidth={1.75} className="rail-nav-icon" />
         <span>Live</span>
       </NavLink>
-      <NavLink to="/alerts" className={navClass}>
+      <NavLink to="/alerts" className={navClass} title="Alerts">
         <Bell size={17} strokeWidth={1.75} className="rail-nav-icon" />
         <span>Alerts</span>
         <AlertsNavBadge />
       </NavLink>
-      <NavLink to="/journey" className={navClass}>
+      <NavLink to="/journey" className={navClass} title="Journey">
         <RouteIcon size={17} strokeWidth={1.75} className="rail-nav-icon" />
         <span>{isHorizontal ? "Journeys" : "Journey"}</span>
       </NavLink>
-      <NavLink to="/investigate" className={navClass}>
+      <NavLink to="/investigate" className={navClass} title="Investigate">
         <Search size={17} strokeWidth={1.75} className="rail-nav-icon" />
         <span>Investigate</span>
       </NavLink>
@@ -291,16 +310,16 @@ function AuthenticatedShell() {
 
   const intelNav = (
     <>
-      <NavLink to="/watchlist" className={navClass}>
+      <NavLink to="/watchlist" className={navClass} title="Watchlist">
         <Shield size={17} strokeWidth={1.75} className="rail-nav-icon" />
         <span>Watchlist</span>
       </NavLink>
-      <NavLink to="/registry" className={navClass}>
+      <NavLink to="/registry" className={navClass} title="Registry">
         <MapPinned size={17} strokeWidth={1.75} className="rail-nav-icon" />
         <span>Registry</span>
       </NavLink>
       {canAdminister && (
-        <NavLink to="/admin" className={navClass}>
+        <NavLink to="/admin" className={navClass} title="Access admin">
           <Camera size={17} strokeWidth={1.75} className="rail-nav-icon" />
           <span>{isHorizontal ? "Admin" : "Access admin"}</span>
         </NavLink>
@@ -312,9 +331,8 @@ function AuthenticatedShell() {
     <DepartmentsProvider>
       <CamerasProvider>
         <AlertsProvider>
-          <div className={`app-shell layout-${navLayout}`}>
+          <div className={`app-shell layout-${navLayout}${railCollapsed && !isHorizontal ? " rail-collapsed" : ""}`}>
             <header className={isHorizontal ? "app-topbar" : "app-rail"}>
-              {!isHorizontal && <div className="rail-glow" aria-hidden="true" />}
               <h1 className="wordmark rail-brand">
                 <BrandMark size={isHorizontal ? 24 : 30} />
                 <span>
@@ -348,7 +366,7 @@ function AuthenticatedShell() {
               <div className={isHorizontal ? "topbar-end" : "session-summary"}>
                 {!isHorizontal && (
                   <>
-                    <div className="session-identity">
+                    <div className="session-identity" title={user?.full_name || user?.email || "Operator"}>
                       <span className="session-avatar" aria-hidden="true">
                         {userInitials(user)}
                       </span>
@@ -358,6 +376,20 @@ function AuthenticatedShell() {
                       </span>
                     </div>
                     <div className="session-actions">
+                      <button
+                        type="button"
+                        className="secondary theme-toggle"
+                        onClick={() => setRailCollapsed((collapsed) => !collapsed)}
+                        aria-expanded={!railCollapsed}
+                        title={railCollapsed ? "Expand sidebar" : "Collapse sidebar"}
+                        aria-label={railCollapsed ? "Expand sidebar" : "Collapse sidebar"}
+                      >
+                        {railCollapsed ? (
+                          <PanelLeftOpen size={16} strokeWidth={2} />
+                        ) : (
+                          <PanelLeftClose size={16} strokeWidth={2} />
+                        )}
+                      </button>
                       <button
                         type="button"
                         className="secondary theme-toggle layout-toggle"
@@ -371,7 +403,7 @@ function AuthenticatedShell() {
                       <SoundToggle />
                       <ThemeToggle />
                       <ColorSwitch />
-                      <button type="button" className="secondary rail-signout" onClick={logout} title="Sign out">
+                      <button type="button" className="secondary rail-signout" onClick={logout} title="Sign out" aria-label="Sign out">
                         <LogOut size={16} strokeWidth={2} />
                         <span className="theme-toggle-label">Sign out</span>
                       </button>
@@ -393,7 +425,7 @@ function AuthenticatedShell() {
                     </button>
                     <ThemeToggle />
                     <ColorSwitch />
-                    <button type="button" className="secondary rail-signout" onClick={logout} title="Sign out">
+                    <button type="button" className="secondary rail-signout" onClick={logout} title="Sign out" aria-label="Sign out">
                       <LogOut size={16} strokeWidth={2} />
                       <span className="theme-toggle-label">Sign out</span>
                     </button>
