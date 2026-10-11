@@ -10,7 +10,7 @@ import { CAMERA_TYPES, OWNERSHIPS } from "./constants.js";
 const emptyForm = {
   name: "", location_text: "", rtsp_url: "", hls_url: "", webrtc_url: "",
   department: "", ownership: "", camera_type: "", connectivity: "", storage_location: "",
-  retention_days: "", metadata_confidence: "", latitude: "", longitude: "",
+  retention_days: "", installed_on: "", metadata_confidence: "", latitude: "", longitude: "",
 };
 
 export default function CreateCameraModal({ open, onClose, onCreated }) {
@@ -145,9 +145,15 @@ export default function CreateCameraModal({ open, onClose, onCreated }) {
             placeholder="where footage actually lives"
           />
         </div>
-        <div className="field">
-          <label>Retention (days)</label>
-          <input type="number" min="0" value={form.retention_days} onChange={(e) => set("retention_days", e.target.value)} />
+        <div className="row2">
+          <div className="field">
+            <label>Retention (days)</label>
+            <input type="number" min="0" value={form.retention_days} onChange={(e) => set("retention_days", e.target.value)} />
+          </div>
+          <div className="field">
+            <label>Installed on</label>
+            <input type="date" value={form.installed_on} onChange={(e) => set("installed_on", e.target.value)} />
+          </div>
         </div>
         <div className="field">
           <label>Metadata confidence</label>

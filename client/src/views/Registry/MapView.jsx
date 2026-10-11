@@ -47,6 +47,7 @@ export default function MapView() {
     if (anpr === "false" && c.anpr_viable !== false) return false;
     if (live === "true" && c.is_live !== true) return false;
     if (live === "false" && c.is_live !== false) return false;
+    if (live === "null" && c.is_live != null) return false;
     return true;
   });
 
@@ -141,6 +142,7 @@ export default function MapView() {
               health:
                 c.is_live === true ? "live" : c.is_live === false ? "offline" : "unknown",
               geocode: c.geocode_confidence || "pending",
+              installed: c.installed_on || "—",
             },
           })),
         },
@@ -171,7 +173,8 @@ export default function MapView() {
              Type: ${escapeHtml(p.type)}<br/>
              ANPR: ${escapeHtml(p.anpr)}<br/>
              Health: ${escapeHtml(p.health)}<br/>
-             Geocode: ${escapeHtml(p.geocode)}`,
+             Geocode: ${escapeHtml(p.geocode)}<br/>
+             Installed: ${escapeHtml(p.installed)}`,
           )
           .addTo(map);
       });
@@ -239,6 +242,7 @@ export default function MapView() {
           <option value="">Any live status</option>
           <option value="true">Live</option>
           <option value="false">Offline</option>
+          <option value="null">Unknown</option>
         </select>
         <label className="coverage-toggle">
           <input

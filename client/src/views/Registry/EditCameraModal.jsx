@@ -11,7 +11,7 @@ import { CAMERA_TYPES, OWNERSHIPS } from "./constants.js";
 
 const emptyForm = {
   department: "", ownership: "", camera_type: "", connectivity: "", storage_location: "",
-  retention_days: "", metadata_confidence: "", latitude: "", longitude: "",
+  retention_days: "", installed_on: "", metadata_confidence: "", latitude: "", longitude: "",
   anpr_viable: "", anpr_notes: "", analytics_enabled: false,
 };
 
@@ -33,6 +33,7 @@ export default function EditCameraModal({ camera, onClose, onSaved }) {
       connectivity: camera.connectivity ?? "",
       storage_location: camera.storage_location ?? "",
       retention_days: camera.retention_days ?? "",
+      installed_on: camera.installed_on ?? "",
       metadata_confidence: camera.metadata_confidence ?? "",
       latitude: camera.latitude ?? "",
       longitude: camera.longitude ?? "",
@@ -60,6 +61,8 @@ export default function EditCameraModal({ camera, onClose, onSaved }) {
       else if (key === "anpr_viable") payload[key] = raw === "true";
       else payload[key] = raw;
     }
+    // Unlike the fields above, an emptied date is sent as null so it clears.
+    payload.installed_on = form.installed_on || null;
     setSaving(true);
     try {
       await api(`/cameras/${camera.camera_id}`, {
@@ -155,14 +158,24 @@ export default function EditCameraModal({ camera, onClose, onSaved }) {
                 placeholder="where footage actually lives"
               />
             </div>
-            <div className="field">
-              <label>Retention (days)</label>
-              <input
-                type="number"
-                min="0"
-                value={form.retention_days}
-                onChange={(e) => set("retention_days", e.target.value)}
-              />
+            <div className="row2">
+              <div className="field">
+                <label>Retention (days)</label>
+                <input
+                  type="number"
+                  min="0"
+                  value={form.retention_days}
+                  onChange={(e) => set("retention_days", e.target.value)}
+                />
+              </div>
+              <div className="field">
+                <label>Installed on</label>
+                <input
+                  type="date"
+                  value={form.installed_on}
+                  onChange={(e) => set("installed_on", e.target.value)}
+                />
+              </div>
             </div>
             <div className="field">
               <label>Metadata confidence</label>

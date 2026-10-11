@@ -4,6 +4,7 @@ import { Activity, LocateFixed, MapPin, Pencil, Plus, Radar, RefreshCw, Search, 
 
 import { API, api } from "../../api.js";
 import { AnprBadge, GeocodeBadge, LiveBadge } from "../../components/Badge.jsx";
+import Modal from "../../components/Modal.jsx";
 import { useToast } from "../../components/Toast.jsx";
 import { canAccessDepartment, isDepartmentAdmin, isSuperAdmin, useAuth } from "../../context/AuthContext.jsx";
 import { useCameras } from "../../context/CamerasContext.jsx";
@@ -26,6 +27,7 @@ export default function CameraListView() {
   const [editing, setEditing] = useState(null);
   const [creating, setCreating] = useState(false);
   const [busy, setBusy] = useState(null);
+  const [importErrors, setImportErrors] = useState([]);
   const navigate = useNavigate();
   const showToast = useToast();
 
@@ -72,6 +74,8 @@ export default function CameraListView() {
       showToast(
         `Import: ${result.created} created, ${result.updated} updated, ${result.failed} failed (of ${result.total_rows})`,
       );
+      // Each result carries `row`, its line in the uploaded CSV.
+      setImportErrors((result.results ?? []).filter((r) => r.status === "error"));
       await refresh();
     } catch (err) {
       showToast("Import failed: " + err.message);
@@ -341,6 +345,35 @@ export default function CameraListView() {
       {superAdmin && (
         <CreateCameraModal open={creating} onClose={() => setCreating(false)} onCreated={refresh} />
       )}
+      <Modal open={importErrors.length > 0} onClose={() => setImportErrors([])} wide>
+        <h2>Import: {importErrors.length} row(s) not applied</h2>
+        <div className="hint" style={{ marginBottom: 14 }}>
+          The other rows were imported. Row 1 is the CSV header.
+        </div>
+        <table>
+          <thead>
+            <tr>
+              <th>Row</th>
+              <th>Camera ID</th>
+              <th>Problem</th>
+            </tr>
+          </thead>
+          <tbody>
+            {importErrors.map((r) => (
+              <tr key={r.row}>
+                <td className="mono">{r.row}</td>
+                <td className="mono">{r.camera_id || "—"}</td>
+                <td>{r.errors.join("; ")}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        <div className="actions">
+          <button type="button" className="secondary" onClick={() => setImportErrors([])}>
+            Close
+          </button>
+        </div>
+      </Modal>
     </div>
   );
 }
