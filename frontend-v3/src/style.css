@@ -465,8 +465,11 @@ tr:hover td { background: hsl(35 70% 60% / 0.04); }
   outline-color: var(--critical);
 }
 
-#map { height: 620px; border-radius: var(--radius); border: 1px solid var(--border); }
-.map-layout { display: flex; gap: 16px; }
+/* Capped by the window so the whole map sits above the status strip on a
+   720px-tall screen; 220px is the shell and toolbars around it. Unchanged
+   (620px) from 840px tall upwards. */
+#map { height: var(--map-h); border-radius: var(--radius); border: 1px solid var(--border); }
+.map-layout { display: flex; gap: 16px; --map-h: clamp(320px, calc(100vh - 220px), 620px); }
 .map-layout #map { flex: 1; }
 .coverage-toggle { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: 13px; }
 .coverage-toggle input { accent-color: var(--nominal); }
@@ -498,7 +501,7 @@ tr:hover td { background: hsl(35 70% 60% / 0.04); }
   background: hsl(var(--ground-h) var(--ground-s) 0% / 0.7) !important; color: var(--haze-400);
 }
 .leaflet-control-attribution a { color: var(--haze-300); }
-.unplaced-panel { width: 280px; background: var(--surface-1); border: 1px solid var(--border); border-radius: var(--radius); padding: 12px; max-height: 620px; overflow-y: auto; box-shadow: var(--depth-1); }
+.unplaced-panel { width: 280px; background: var(--surface-1); border: 1px solid var(--border); border-radius: var(--radius); padding: 12px; max-height: var(--map-h); overflow-y: auto; box-shadow: var(--depth-1); }
 .unplaced-panel summary { cursor: pointer; user-select: none; }
 .unplaced-panel[open] summary { margin-bottom: 8px; }
 .unplaced-panel .cam-row { padding: 6px 0; border-bottom: 1px solid var(--border); font-size: 13px; }
@@ -567,7 +570,8 @@ dialog.modal::backdrop {
 .gap-actions { margin-bottom: 12px; display: flex; gap: 10px; }
 
 .toast {
-  position: fixed; bottom: 20px; right: 20px; background: var(--surface-2); color: var(--text);
+  /* Above the status strip, not on it. */
+  position: fixed; bottom: calc(var(--status-h) + 14px); right: 20px; background: var(--surface-2); color: var(--text);
   border: 1px solid var(--border); padding: 10px 16px; border-radius: var(--radius); font-size: 13px; opacity: 0;
   transition: opacity 0.2s; pointer-events: none; z-index: 2000; box-shadow: var(--depth-2);
 }
@@ -592,7 +596,7 @@ tr.row-flash td {
 .journey-layout { display: flex; gap: 16px; align-items: flex-start; }
 .journey-layout .timeline { flex: 1; max-width: 520px; }
 .journey-layout .route-map-container { flex: 1; }
-.route-map { height: 560px; width: 100%; border-radius: var(--radius); border: 1px solid var(--border); }
+.route-map { height: clamp(320px, calc(100vh - 200px), 560px); width: 100%; border-radius: var(--radius); border: 1px solid var(--border); }
 tr.row-hover td { background: var(--accent-bg); }
 
 /* Elapsed time between consecutive stops, in the gutter that was blank.
@@ -723,6 +727,12 @@ tr.row-hover td { background: var(--accent-bg); }
   position: absolute; top: 6px; left: 6px; background: hsl(var(--ground-h) 20% 2% / 0.65); color: var(--haze-300);
   font-family: var(--font-mono); font-size: 10.5px; padding: 2px 6px; border-radius: 8px; letter-spacing: 0.02em;
 }
+/* A strip tile is too narrow for "hls (fallback)" beside "reconnecting…":
+   the transport chip shortens instead of running under it (its title keeps
+   the full reason). 106px is the reconnecting chip, both margins and a gap. */
+.camera-tile:has(.tile-reconnecting) .tile-transport {
+  max-width: calc(100% - 106px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
 
 .analytics-toggle { margin-top: 10px; border-top: 1px solid var(--border); border-bottom: 1px solid var(--border); padding: 8px 0; }
 .analytics-row { display: flex; align-items: center; gap: 8px; padding: 4px 0; font-size: 13px; }
@@ -833,11 +843,15 @@ meter::-moz-meter-bar { border-radius: 4px; }
 /* -------------------------------------------------------------------------
    Live logs panel (floating icon + expandable, tabbed, scrollable stream)
    ------------------------------------------------------------------------- */
-.logs-root { position: fixed; right: 18px; bottom: 18px; z-index: 3000; }
+/* Docked in the status strip's right end; the second rule makes the strip
+   leave room for it. Floating at 18px it sat on the strip's "polled Ns ago"
+   text and, on a 720px-tall screen, on the last wall tile's badges. */
+.logs-root { position: fixed; right: 12px; bottom: 4px; z-index: 3000; }
+.app-shell:has(.logs-root) .status-strip { padding-right: 104px; }
 
 .logs-fab {
   display: inline-flex; align-items: center; gap: 8px;
-  padding: 9px 14px; border-radius: 999px; cursor: pointer;
+  padding: 3px 12px; border-radius: 999px; cursor: pointer;
   background: var(--panel); color: var(--text);
   border: 1px solid var(--border); box-shadow: 0 4px 16px rgba(0, 0, 0, 0.28);
   font-family: var(--font-mono); font-size: 12px; font-weight: 600;
@@ -1086,6 +1100,15 @@ dialog.modal::backdrop {
   border-radius: 3px;
 }
 ::-webkit-scrollbar-thumb:hover { background: hsl(35 10% 40% / 0.7); }
+
+/* --- Narrow windows ---------------------------------------------------- */
+/* A 1024px projector: a slimmer rail and tighter table cells keep the Alerts
+   and Registry action columns on screen. Below 900px the rail becomes a top
+   bar (auth.css), which overrides the column rule here. */
+@media (max-width: 1100px) {
+  .app-shell { grid-template-columns: 180px 1fr; }
+  th, td { padding-inline: 8px; }
+}
 
 /* --- Reduced motion ---------------------------------------------------- */
 @media (prefers-reduced-motion: reduce) {
