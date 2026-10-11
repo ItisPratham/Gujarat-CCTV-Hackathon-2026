@@ -55,8 +55,11 @@ export default function CameraListView() {
     showToast("Syncing catalogue…");
     try {
       const result = await api("/sync", { method: "POST" });
+      const lacking = result.properties_missing
+        ? `, ${result.properties_missing} need a probe for codec and resolution`
+        : "";
       showToast(
-        `Synced: ${result.fetched} fetched, ${result.inserted} new, ${result.updated} updated`,
+        `Synced: ${result.fetched} fetched, ${result.inserted} new, ${result.updated} updated${lacking}`,
       );
       await refresh();
     } catch (e) {
