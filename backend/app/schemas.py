@@ -903,6 +903,7 @@ class DemoModeStatus(BaseModel):
     activated_at: str | None
     camera_count: int
     plate: str | None
+    camera_ids: list[str] = []
 
 
 class DemoModeToggle(BaseModel):

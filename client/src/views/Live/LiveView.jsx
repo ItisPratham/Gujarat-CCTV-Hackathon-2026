@@ -70,6 +70,7 @@ export default function LiveView() {
   const [streamLimit, setStreamLimit] = useState(initialStreamLimit);
   const [viewMode, setViewMode] = useState(initialViewMode);
   const [demoModeOn, setDemoModeOn] = useState(false);
+  const [demoCameraIds, setDemoCameraIds] = useState(() => new Set());
   const [governmentModeOn, setGovernmentModeOn] = useState(false);
   const [governmentCameraIds, setGovernmentCameraIds] = useState(() => new Set());
   const [modesAvailable, setModesAvailable] = useState(true);
@@ -85,6 +86,7 @@ export default function LiveView() {
         setModesAvailable(false);
         return;
       }
+      setDemoCameraIds(new Set(demoStatus?.camera_ids ?? []));
       setDemoModeOn(!!demoStatus?.enabled);
       setGovernmentModeOn(!!governmentStatus?.enabled);
       setGovernmentCameraIds(new Set(governmentStatus?.camera_ids ?? []));
@@ -92,6 +94,25 @@ export default function LiveView() {
       // mode status is a nice-to-have here; a failed poll just leaves the grid as-is
     }
   }, 15000, modesAvailable);
+
+  // Alt+Shift+D (useDemoModeShortcut) announces the toggle: apply it now and
+  // reload the camera list so the demo rows appear without waiting for the poll.
+  useEffect(() => {
+    function onDemoMode(event) {
+      setDemoModeOn(!!event.detail?.enabled);
+      setDemoCameraIds(new Set(event.detail?.camera_ids ?? []));
+      refresh();
+    }
+    window.addEventListener("sentinel:demo-mode", onDemoMode);
+    return () => window.removeEventListener("sentinel:demo-mode", onDemoMode);
+  }, [refresh]);
+
+  // Only the ids demo mode created; an older backend sends none, so fall back
+  // to the manual- prefix (which also catches operator-added cameras).
+  const isDemoCamera = useCallback(
+    (c) => (demoCameraIds.size > 0 ? demoCameraIds.has(c.camera_id) : c.camera_id.startsWith("manual-")),
+    [demoCameraIds],
+  );
 
   const filtered = useMemo(() => {
     const needle = query.trim().toLowerCase();
@@ -114,7 +135,7 @@ export default function LiveView() {
       // never gets a manual-N id (see cameras.py's _next_manual_camera_id
       // comment), so this hides exactly the currently-unreachable real
       // cameras without touching demo mode's own or any operator-added one.
-      if (demoModeOn && !c.camera_id.startsWith("manual-")) return false;
+      if (demoModeOn && !isDemoCamera(c)) return false;
       // Government mode is the mirror image: only real catalogue-
       // provided cameras (see government_mode.py), so a manual/demo one
       // is hidden here instead.
@@ -134,7 +155,7 @@ export default function LiveView() {
       });
     }
     return result;
-  }, [cameras, query, dept, quickFilter, demoModeOn, governmentModeOn, governmentCameraIds]);
+  }, [cameras, query, dept, quickFilter, isDemoCamera, demoModeOn, governmentModeOn, governmentCameraIds]);
 
   // What the wall shows with no search or filters -- demo/government mode's
   // curation still applies. The empty state counts against this, not against
@@ -143,11 +164,11 @@ export default function LiveView() {
   const unfilteredCount = useMemo(
     () =>
       cameras.filter((c) => {
-        if (demoModeOn && !c.camera_id.startsWith("manual-")) return false;
+        if (demoModeOn && !isDemoCamera(c)) return false;
         if (governmentModeOn && c.camera_id.startsWith("manual-")) return false;
         return true;
       }).length,
-    [cameras, demoModeOn, governmentModeOn],
+    [cameras, isDemoCamera, demoModeOn, governmentModeOn],
   );
 
   const focusedCamera = cameras.find((c) => c.camera_id === focusedId) ?? null;

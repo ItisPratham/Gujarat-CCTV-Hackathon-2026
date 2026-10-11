@@ -128,6 +128,7 @@ def _status_from_state(state: dict | None) -> DemoModeStatus:
         activated_at=state["activated_at"],
         camera_count=len(state.get("camera_ids", [])),
         plate=state.get("plate"),
+        camera_ids=state.get("camera_ids", []),
     )
 
 
