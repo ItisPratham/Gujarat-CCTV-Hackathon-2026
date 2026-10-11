@@ -84,7 +84,7 @@ PR #5) a tile or worker that was already open stayed on the old source.
 The project owner saw government mode play on the Live wall after the fix.
 The mode relays run on their own ports (government 8566 RTSP, 8900 HLS;
 demo 8567 RTSP, 8898 HLS), apart from this relay's 8554/9997. The
-per-source RTSP-down cooldown in open PR #6 is not merged.
+per-source RTSP-down cooldown merged in PR #6 (`e0e5f76`).
 
 ## Wall tiles and the relay budget
 
