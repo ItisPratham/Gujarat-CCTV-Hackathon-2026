@@ -127,16 +127,7 @@ export default function LiveView() {
       if (dept && c.department !== dept) return false;
       if (quickFilter === "plate" && c.anpr_viable !== true) return false;
       if (quickFilter === "ai" && !c.analytics_enabled) return false;
-      // Only this view's own grid, not the shared CamerasContext -- the
-      // registry, GIS map, gap analysis, and the rail's own "N cameras
-      // live" count all read the unfiltered context and must keep
-      // showing the real full registry even while demo mode curates what
-      // the wall looks like. A catalogue/government-provided camera
-      // never gets a manual-N id (see cameras.py's _next_manual_camera_id
-      // comment), so this hides exactly the currently-unreachable real
-      // cameras without touching demo mode's own or any operator-added one.
-      if (demoModeOn && !isDemoCamera(c)) return false;
-      // Government mode is the mirror image: only real catalogue-
+      // Government mode: only real catalogue-
       // provided cameras (see government_mode.py), so a manual/demo one
       // is hidden here instead.
       if (governmentModeOn && c.camera_id.startsWith("manual-")) return false;
@@ -154,21 +145,25 @@ export default function LiveView() {
         return aLive - bLive;
       });
     }
+    // Demo mode only adds its cameras to the wall; none are hidden. They sort
+    // first (stable) so they fall inside the preview stream limit.
+    if (demoModeOn) {
+      return [...result].sort((a, b) => (isDemoCamera(a) ? 0 : 1) - (isDemoCamera(b) ? 0 : 1));
+    }
     return result;
   }, [cameras, query, dept, quickFilter, isDemoCamera, demoModeOn, governmentModeOn, governmentCameraIds]);
 
-  // What the wall shows with no search or filters -- demo/government mode's
+  // What the wall shows with no search or filters -- government mode's
   // curation still applies. The empty state counts against this, not against
   // the whole registry: a camera government mode hides is not one the
   // operator's search hid, and "Clear filters" will not bring it back.
   const unfilteredCount = useMemo(
     () =>
       cameras.filter((c) => {
-        if (demoModeOn && !isDemoCamera(c)) return false;
         if (governmentModeOn && c.camera_id.startsWith("manual-")) return false;
         return true;
       }).length,
-    [cameras, isDemoCamera, demoModeOn, governmentModeOn],
+    [cameras, governmentModeOn],
   );
 
   const focusedCamera = cameras.find((c) => c.camera_id === focusedId) ?? null;
@@ -500,7 +495,7 @@ export default function LiveView() {
                     {cameras.length === 0
                       ? "Cameras appear here once they are onboarded in the Registry and granted to a department you can see."
                       : unfilteredCount === 0
-                        ? `The current ${governmentModeOn ? "government" : "demo"} mode shows none of the ${cameras.length} cameras you can see.`
+                        ? `The current government mode shows none of the ${cameras.length} cameras you can see.`
                         : `${unfilteredCount} camera${unfilteredCount === 1 ? " is" : "s are"} hidden by the current search or filters.`}
                   </p>
                   {unfilteredCount > 0 && (

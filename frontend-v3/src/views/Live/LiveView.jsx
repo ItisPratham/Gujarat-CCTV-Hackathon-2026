@@ -132,16 +132,7 @@ export default function LiveView() {
       if (anpr === "true" && c.anpr_viable !== true) return false;
       if (anpr === "false" && c.anpr_viable !== false) return false;
       if (analyticsFilter === "true" && !c.analytics_enabled) return false;
-      // Only this view's own grid, not the shared CamerasContext -- the
-      // registry, GIS map, gap analysis, and the rail's own "N cameras
-      // live" count all read the unfiltered context and must keep
-      // showing the real full registry even while demo mode curates what
-      // the wall looks like. A catalogue/government-provided camera
-      // never gets a manual-N id (see cameras.py's _next_manual_camera_id
-      // comment), so this hides exactly the currently-unreachable real
-      // cameras without touching demo mode's own or any operator-added one.
-      if (demoModeOn && !isDemoCamera(c)) return false;
-      // Government mode is the mirror image: only real catalogue-
+      // Government mode: only real catalogue-
       // provided cameras (see government_mode.py), so a manual/demo one
       // is hidden here instead.
       if (governmentModeOn && c.camera_id.startsWith("manual-")) return false;
@@ -158,6 +149,11 @@ export default function LiveView() {
         const bLive = governmentCameraIds.has(b.camera_id) ? 0 : 1;
         return aLive - bLive;
       });
+    }
+    // Demo mode only adds its cameras to the wall; none are hidden. They sort
+    // first (stable) so they fall inside the preview stream limit.
+    if (demoModeOn) {
+      return [...result].sort((a, b) => (isDemoCamera(a) ? 0 : 1) - (isDemoCamera(b) ? 0 : 1));
     }
     return result;
   }, [cameras, wallSelection, dept, anpr, analyticsFilter, isDemoCamera, demoModeOn, governmentModeOn, governmentCameraIds]);
