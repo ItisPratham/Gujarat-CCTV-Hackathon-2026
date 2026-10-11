@@ -3,6 +3,7 @@ import { Link, useNavigate, useParams } from "react-router-dom";
 
 import { api } from "../../api.js";
 import { MetadataBadge } from "../../components/Badge.jsx";
+import ExportButtons from "../../components/ExportButtons.jsx";
 import Modal from "../../components/Modal.jsx";
 import { useCameras } from "../../context/CamerasContext.jsx";
 import { useDepartments } from "../../context/DepartmentsContext.jsx";
@@ -431,6 +432,13 @@ export default function LiveView() {
               <br />
               {focusedCamera.camera_type ?? "unknown type"} · {focusedCamera.transport_ok ?? "no transport"}
             </p>
+            <div className="toolbar">
+              <ExportButtons
+                label="Export sightings"
+                path={`/cameras/${encodeURIComponent(focusedCamera.camera_id)}/sightings/export`}
+                fallbackName={`sightings-${focusedCamera.camera_id}`}
+              />
+            </div>
             <AnalyticsToggle
               camera={focusedCamera}
               onCameraUpdated={refresh}

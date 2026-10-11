@@ -9,6 +9,7 @@ import { usePageTitle } from "../../hooks/usePageTitle.js";
 import { useGsapReveal } from "../../hooks/useGsapReveal.js";
 import { usePolling } from "../../hooks/usePolling.js";
 import { useAnalyticsStatus } from "../../lib/analyticsStatus.js";
+import ExportMenu from "../../components/ExportMenu.jsx";
 import CameraTile from "./CameraTile.jsx";
 import DetectorWorkbench from "./DetectorWorkbench.jsx";
 import FocusedPlayer from "./FocusedPlayer.jsx";
@@ -560,6 +561,10 @@ export default function LiveView() {
               {governmentModeOn && (
                 <span className="live-gov-badge">Recorded government footage</span>
               )}
+              <ExportMenu
+                label="Export sightings"
+                path={`/cameras/${encodeURIComponent(focusedCamera.camera_id)}/sightings/export`}
+              />
               <button
                 type="button"
                 className="focused-nav-btn"
