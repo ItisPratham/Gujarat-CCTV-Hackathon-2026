@@ -276,6 +276,18 @@ Known limits, left as they are:
 
 After restarting the backend, look at: the startup line naming the ANPR weights; `feed` in `/api/analytics/status` after switching ANPR on (`relay` expected); the worker log's `Model:` and `Classes:` lines; one `201` on `/api/webrtc/<id>/whep` for a camera that already has ANPR, answered quickly because its relay is up; and `webrtc-relay-<id>.log` for a "timestamps went backwards" line.
 
+## Government mode: clips re-encoded, relay and proxy changed (2026-10-11)
+
+Video loaded slowly in government mode because the clips in `/recorded-streams/` had B-frames and keyframes up to 16.7 s apart. MediaMTX closed every WebRTC reader, and HLS segments were about 10 s long. Three changes, with the numbers in [webrtc-relay-testing.md](../webrtc-relay-testing.md) under "Footage that government mode can play":
+
+- The eleven clips were re-encoded in place: no B-frames, a keyframe every 2 seconds, CRF 18. The originals are in the owner's zip, not in `/recorded-streams/`. The folder is ignored by Git, so this change exists only on the owner's Mac.
+- `government_feed_relay.py` sets `hlsAlwaysRemux: yes`, so a camera's first HLS playlist no longer waits for a viewer to start the muxer.
+- `hls_proxy.py` no longer remembers a camera's `hls_url`. It reads it from the camera row on each request, so a camera played before a mode switch follows the switch.
+
+The two code changes were committed on the branch `gov-relay-fixes` (base `853fb3b`) and not straight on `main`: the backend on port 8000 was running with `--reload` and was in use, and editing a `.py` file under `backend/` in that checkout would have restarted it. For the same reason the real relay was only checked with its old config.
+
+Not verified: `hlsAlwaysRemux` on the real relay, playback through `/api/hls` after a switch in a running backend, ten tiles at once, and ANPR on the re-encoded clips. `record_live_clips.py` still records with B-frames; the flags it needs are in the same section.
+
 ## Pre-submission checklist
 
 The sandbox portal lists eight items to verify. A read of the code on 2026-10-10 found two met and six partly met; the six were fixed the same day. Nothing below was run against the sandbox, to save the account's watch time.

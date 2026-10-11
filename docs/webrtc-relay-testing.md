@@ -87,6 +87,81 @@ The mode relays run on their own ports (government 8566 RTSP, 8900 HLS;
 demo 8567 RTSP, 8898 HLS), apart from this relay's 8554/9997. The
 per-source RTSP-down cooldown merged in PR #6 (`e0e5f76`).
 
+## Footage that government mode can play (2026-10-11)
+
+`backend/scripts/government_feed_relay.py` copies each clip in
+`/recorded-streams/` to its stream (`ffmpeg -stream_loop -1 -re -c copy`) and
+never transcodes, so the stream has whatever encoding the file has. A clip
+must be H.264 with no B-frames and a keyframe every 2 seconds.
+
+- MediaMTX 1.21.2 closes a WebRTC reader of an H.264 stream that has B-frames
+  ("WebRTC doesn't support H264 streams with B-frames"). The tile never plays
+  over the relay and falls back to HLS.
+- HLS segments are cut at keyframes. The clips as recorded had keyframes 3.6
+  to 16.7 s apart, so segments came out about 10 s long instead of the 1 s the
+  relay asks for, and a cold start took 18.8 to 31.9 s.
+
+`multi-object-tracking/record_live_clips.py` encodes with
+`-c:v libx264 -preset veryfast`, which gives both. A clip it wrote can be
+fixed with:
+
+```bash
+ffmpeg -i in.mp4 -map 0:v:0 -an -c:v libx264 -preset medium -crf 18 -bf 0 \
+  -force_key_frames "expr:if(isnan(prev_forced_t),1,gte(t,prev_forced_t+2))" \
+  -forced-idr 1 -x264-params scenecut=0 -pix_fmt <the source's> \
+  -fps_mode passthrough -movflags +faststart out.mp4
+```
+
+The keyframe rule counts seconds, not frames, so it gives 2 s at any frame
+rate. `-fps_mode passthrough` keeps every frame with its own timestamp; `cam01`
+and `cam03` have an uneven frame rate. CRF 18 is for the plates, since this
+footage feeds ANPR, and it roughly doubles the file.
+
+The eleven clips on the project owner's Mac (`cam01` to `cam10`, two for
+`cam06`) were re-encoded in place on 2026-10-11 and each was checked with
+ffprobe before it replaced the original: every frame decoded, no B pictures
+(366 to 3,206 per clip before), `has_b_frames` 0, the same resolution, pixel
+format and frame count, and a duration within 0.04 s. Keyframes are 2.0 s
+apart in nine of them and 1.96 to 2.04 s in `cam01`. The `cam03` recording has
+four stalls of 0.7 to 2.6 s with no frames; around them its keyframes are up
+to 4.24 s apart, and 2.0 s elsewhere. The folder went from 695 MB to 1,304 MB.
+In each sidecar only `bytes` changed. Ten were encoded with the keyframe rule
+`expr:gte(t,n_forced*2)`, which gives the same result on a clip without
+stalls; `cam03` needed the rule above.
+
+The relay's MediaMTX config now has `hlsAlwaysRemux: yes`. Without it MediaMTX
+starts a camera's HLS muxer on the first request and holds that request until
+a segment is complete. `hlsVariant: mpegts`, `hlsSegmentCount: 7` and
+`hlsSegmentDuration: 1s` are unchanged: 1 s is a minimum and MediaMTX cuts at
+the next keyframe, so segments are 2 s and the playlist holds 14 s. The
+cost is memory, because seven segments per camera are now held whether or not
+anyone is watching (88 MB resident with three clips; ten were not measured).
+
+Measured on 2026-10-11 with the re-encoded clips. The scratch runs used the
+relay's own config and publish command on unused ports, a second scratch
+MediaMTX with the main relay's config, and Chromium as the WHEP reader. No
+connection to the sandbox was opened.
+
+| Check | Where | Result |
+|---|---|---|
+| First HLS playlist for a camera nobody had asked for, a minute after publishing | scratch, with `hlsAlwaysRemux` | 0.03 s, seven segments of 2.0 s |
+| First HLS playlist, asked for as publishing starts | scratch, with `hlsAlwaysRemux` | 1.5 s, one segment of 2.0 s |
+| First HLS playlist, first request for a camera | port 8900 after a real enable, without `hlsAlwaysRemux` | 2.7 s, one segment of 2.0 s |
+| WebRTC reader stays attached | scratch, `cam09` and `cam01` | 3 min 27 s until the run was ended, across the clips' loop point |
+| B-frame closes in the MediaMTX log at `info` | scratch, 87 s | none for `cam09` and `cam01`; 5 for a clip that still had B-frames, published as a control |
+| WHEP offer through `POST /api/webrtc/<id>/whep` | running backend, government mode on | `201` in 1.5 s and 2.7 s; first decoded frame 3.9 s and 5.6 s after the page opened |
+| WebRTC reader stays attached | running backend, `cam09` and `cam04` | 170 s at about 25 frames a second, until government mode was switched off and on from the console |
+| Clip restarts after 180 s | scratch, RTSP reader on the relay | the stream stayed up, PTS kept rising, and no packet gap was longer than the clip's own frame gap |
+| Main relay across the restart | scratch copy with the relay's ffmpeg command; five relays of the running backend | no "Non-monotonic DTS" warning; the five relays were still running after their sources restarted |
+
+So a government-mode camera does not trip the relay's backwards-timestamp
+stop (see "Timestamps and loop restarts" below) every three minutes: ffmpeg's
+`-stream_loop` carries the timestamps on across the restart.
+
+Not verified: `hlsAlwaysRemux` on the real relay on ports 8566 and 8900,
+playback through `/api/hls`, a wall of ten tiles, and whether ANPR reads
+plates as well on the re-encoded clips as on the originals.
+
 ## Wall tiles and the relay budget
 
 The gateway's RTSP host carried three streams cleanly on 2026-10-10 and lost
