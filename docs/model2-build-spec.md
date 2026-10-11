@@ -111,14 +111,50 @@ for this pass.
 
 ## 3. Alert dedup
 
-`Alert.dedup_key = f"{normalised_plate}:{watchlist_entry_id}"`. A new sighting
-matching an active watchlist entry only creates a new alert if no **open**
+`Alert.dedup_key = f"{normalised_plate}:{watchlist_entry_id}:{camera_id}"`.
+A new sighting matching an active watchlist entry only creates a new alert if no **open**
 alert with the same dedup key exists within the last 15 minutes
 (`ALERT_DEDUP_WINDOW` in `backend/app/routers/sightings.py`) — an
 acknowledged or resolved alert never suppresses a new one, so a plate seen
 again long after review still raises fresh attention. The window is a
 reasonable default, not specified anywhere else in the project; easy to
 retune in one place.
+
+The camera has been part of the key since 2026-10-11. Alerts are listed per
+camera department, and a key on the plate alone let an open alert at one
+department's camera hide the same vehicle from another department for the
+whole window. The same plate at two cameras now raises one alert at each.
+Rows written before the change keep their two-part key, so an alert that was
+open at that moment does not suppress a new one.
+
+### Delivery from the worker
+
+- A sighting is stored at most once. The vehicle worker puts a `client_ref`
+  (a UUID) on each sighting it builds. `POST /api/sightings` answers `201`
+  the first time and `200` with the first result for any repeat of a stored
+  `client_ref`, and a repeat creates no sighting and no alert.
+  `sightings.client_ref` has a unique index, so two copies that arrive
+  together still store one row. A POST without `client_ref` behaves as before.
+- A sighting the backend did not answer is sent again, within bounds. A
+  network error, a `5xx` or a `401` keeps it in the worker's pending list; any
+  other `4xx` is a refusal and is not retried. The list holds at most 200
+  sightings, each is sent at most 20 times, and after a failure the worker
+  waits 2 seconds, doubling up to 60, before it sends anything. A track counts
+  as reported only once the backend has answered.
+- A suspicious alert is retried for as long as the track is in frame. The
+  track is marked alerted only when the backend has taken the alert, and after
+  a failure the worker waits 5 seconds before it posts any alert.
+
+Remaining gaps:
+
+- The pending list is in memory. Sightings still waiting when a worker exits
+  or is restarted are lost, and so is one that has used its 20 attempts.
+  While the list is full, a newly confirmed track is not queued until there
+  is room.
+- Person and suspicious count windows are posted once. A window whose POST
+  fails is lost. This was left as it is on purpose: sending a window again
+  safely needs an idempotency key on `POST /api/analytics/counts`, which does
+  not have one.
 
 ## 4. Analytics worker lifecycle
 

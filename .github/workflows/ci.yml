@@ -104,6 +104,7 @@ jobs:
       - run: python scripts/webrtc_relay_budget_test.py
       - run: python scripts/analytics_shared_relay_test.py
       - run: python scripts/camera_properties_test.py
+      - run: python scripts/worker_input_allowlist_test.py
       # No database or model key needed: the Copilot suite runs against fakes.
       - run: python -m pytest -q
       # investigate_smoke_test.py needs the multi-object-tracking ML venv for

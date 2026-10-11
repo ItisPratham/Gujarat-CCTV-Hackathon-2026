@@ -87,6 +87,8 @@ Transport invariants:
 
 Workers must be independently restartable. Phase 1 runs them as subprocesses under the backend's process-local supervisor; no durable job queue is implemented. Prefer one owned capture per actively processed camera with internal fan-out to analytics where practical, rather than opening duplicate gateway connections. Statewide design partitions workers by region/source and scales horizontally.
 
+As built since 2026-10-11, the vehicle worker resends a sighting the backend did not answer from a bounded in-memory list, and the backend stores a resent sighting once (`client_ref`). That list does not survive a worker restart, and a person or suspicious count window whose POST fails is not resent. The backend also refuses a worker model outside its own list and a camera URL that is not http, https, rtsp or rtsps before it starts a worker, ffmpeg or ffprobe. Details are in [model2-build-spec.md](model2-build-spec.md) and [api.md](api.md).
+
 ### 4. Analytics
 
 The mandatory path is ANPR. The output is an Observation, not an alert. This separation allows models to be replaced and reprocessed without changing watchlist logic.

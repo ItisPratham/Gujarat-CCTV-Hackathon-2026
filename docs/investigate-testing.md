@@ -75,7 +75,7 @@ endpoint; see the access table below.
 | `GET /api/investigate/recordings/{id}` | viewer | |
 | `DELETE /api/investigate/recordings/{id}` | department admin (home dept) or super admin | cascades runs/tracks, removes files |
 | `GET /api/investigate/recordings/{id}/media` | viewer | Range-capable (`206`), same-origin only |
-| `POST /api/investigate/recordings/{id}/runs` | operator | body `{"kind": "vehicle"}` |
+| `POST /api/investigate/recordings/{id}/runs` | operator | body `{"kind": "vehicle"}`; an optional `model` outside the server's own weights list gets `422` |
 | `GET /api/investigate/runs/{id}` | viewer | includes `queue_position` while queued |
 | `POST /api/investigate/runs/{id}/cancel` | operator | |
 | `GET /api/investigate/runs/{id}/tracks` | viewer | never includes `boxes`/`embedding` |

@@ -184,6 +184,21 @@ active watchlist entry can then create an alert.
 - On a new epoch the workers reset the tracker, the plate votes and their
   per-track state (reported plates, alerted tracks, danger streaks). Track ids
   keep counting up, so an id is never reused within one worker.
+- A sighting the backend did not answer is sent again. The vehicle worker
+  keeps it in a pending list after a network error, a `5xx` or a `401`, and
+  drops it after any other `4xx`. The list holds at most 200 sightings, each
+  is sent at most 20 times, and after a failure the worker waits 2 seconds,
+  doubling up to 60, before it sends anything. Each sighting carries a
+  `client_ref` (a UUID), so one the backend had stored before the answer was
+  lost comes back as `200` with the stored row and is not stored twice. A
+  track counts as reported only once the backend has answered.
+- The suspicious worker marks a track alerted only when the backend has taken
+  the alert, and waits 5 seconds after a failed POST before it posts another.
+- Two things are still lost. The pending list is in memory, so sightings
+  waiting in it go when the worker exits or is restarted. Person and
+  suspicious count windows are posted once, and a window whose POST fails is
+  not sent again; that needs an idempotency key on `POST /api/analytics/counts`
+  first.
 - libav's decoder errors, such as the missing-reference lines an HEVC stream
   produces when it is joined in the middle of a GOP, go to the worker log and
   are not fatal. OpenCV's own log is kept at warnings. While a stream is being
