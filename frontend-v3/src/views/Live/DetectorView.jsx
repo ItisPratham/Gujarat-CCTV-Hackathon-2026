@@ -19,6 +19,8 @@ import { usePolling } from "../../hooks/usePolling.js";
  * of the live video would misrepresent them as frame-accurate.
  */
 export default function DetectorView({ cameraId, mode, restartKey }) {
+  // "vehicle" and "vehicle_finetuned" are one detector to the operator.
+  const kind = mode.startsWith("vehicle") ? "vehicle" : mode;
   const [telemetry, setTelemetry] = useState(null);
   const [missing, setMissing] = useState(false);
   // One long-lived MJPEG connection, rendered natively by the <img>. The
@@ -54,7 +56,7 @@ export default function DetectorView({ cameraId, mode, restartKey }) {
   }, missing ? 3000 : 500);
 
   if (missing || !telemetry) {
-    return <p className="hint">No detector output yet — start {mode} analytics to see detections.</p>;
+    return <p className="hint">No detector output yet — start {kind} analytics to see detections.</p>;
   }
 
   const lastSeen = telemetry.last_detection_at
@@ -66,7 +68,7 @@ export default function DetectorView({ cameraId, mode, restartKey }) {
       <img
         className="detector-frame"
         src={`${API}/analytics/stream/${cameraId}?mode=${mode}&k=${k}`}
-        alt={`Live ${mode} detections on camera ${cameraId}`}
+        alt={`Live ${kind} detections on camera ${cameraId}`}
         // The stream ends itself when the worker stops publishing; retry so
         // the view comes back on its own once a worker is running again.
         onError={() => setTimeout(() => setK((n) => n + 1), 2000)}
@@ -82,7 +84,7 @@ export default function DetectorView({ cameraId, mode, restartKey }) {
         <div><dt>peak</dt><dd>{telemetry.peak_tracked}</dd></div>
         <div><dt>fps</dt><dd>{telemetry.fps ?? "—"}</dd></div>
         <div><dt>last detection</dt><dd>{lastSeen}</dd></div>
-        {mode === "vehicle" && (
+        {kind === "vehicle" && (
           <div><dt>plates reported</dt><dd>{telemetry.plates_reported ?? 0}</dd></div>
         )}
         {telemetry.queue_capacity != null && (
@@ -146,7 +148,7 @@ export default function DetectorView({ cameraId, mode, restartKey }) {
           frame now — see the Alerts view for the raised alert.
         </p>
       )}
-      {mode === "vehicle" && telemetry.plates_reported === 0 && telemetry.unique_tracks > 0 && (
+      {kind === "vehicle" && telemetry.plates_reported === 0 && telemetry.unique_tracks > 0 && (
         <p className="hint">
           Vehicles are being detected and tracked, but no plate has met the confirmation
           bar on this camera. That is the expected result where the survey marked the

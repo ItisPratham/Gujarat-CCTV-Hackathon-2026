@@ -24,8 +24,8 @@
  */
 
 // auto_rickshaw exists only in the fine-tuned checkpoint's own class list;
-// stock COCO has no such class (see build_vehicle_maps). Both vehicle modes
-// list it: "vehicle" loads the fine-tuned file too when the backend has it.
+// the baseline is COCO, which has no such class (see build_vehicle_maps).
+// "vehicle_finetuned" falls back to stock when the backend has no such file.
 const VEHICLE_CLASSES = [
   { cls: "car", label: "Car", color: "#ffc800" },                // BGR (0, 200, 255)
   { cls: "motorcycle", label: "Motorcycle", color: "#0064ff" },   // BGR (255, 100, 0)
@@ -53,7 +53,7 @@ export const MODE_META = {
     tab: "anpr",
     label: "ANPR",
     title: "Number plate recognition",
-    model: "Fine-tuned veh5 · plate OCR",
+    model: "Fine-tuned veh5 when present · plate OCR",
     legend: [...VEHICLE_CLASSES, AUTO_RICKSHAW, ...PLATE_MARKS],
   },
   vehicle: {
@@ -62,8 +62,8 @@ export const MODE_META = {
     tab: "anpr",
     label: "ANPR",
     title: "Number plate recognition",
-    model: "yolo11x, fine-tuned when present · plate OCR",
-    legend: [...VEHICLE_CLASSES, AUTO_RICKSHAW, ...PLATE_MARKS],
+    model: "Baseline yolo11x · plate OCR",
+    legend: [...VEHICLE_CLASSES, ...PLATE_MARKS],
   },
   person: {
     mode: "person",
@@ -113,7 +113,7 @@ export const ANPR_MODELS = [
   {
     mode: "vehicle",
     label: "Baseline",
-    detail: "fine-tuned file when present · else stock yolo11x",
+    detail: "stock yolo11x · COCO classes",
     column: "analytics_enabled",
     other: "vehicle_finetuned",
     otherColumn: "analytics_finetuned_enabled",

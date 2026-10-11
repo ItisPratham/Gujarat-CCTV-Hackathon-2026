@@ -9,11 +9,15 @@ import { usePolling } from "../../hooks/usePolling.js";
 /**
  * Three rows -- ANPR, Person and Suspicious activity -- each a switch.
  *
- * ANPR toggles `cameras.analytics_enabled`, a persistent intent the
+ * ANPR toggles `cameras.analytics_finetuned_enabled`, a persistent intent the
  * auto-start supervisor acts on (see backend/app/routers/analytics.py), not
  * a direct start/stop: several cameras may hold it at once, up to
- * `max_concurrent_vehicle_workers`, and the supervisor decides
- * running-vs-queued. Person and Suspicious have no such persistent column
+ * `max_concurrent_vehicle_finetuned_workers`, and the supervisor decides
+ * running-vs-queued. That is mode `vehicle_finetuned`: the fine-tuned weights
+ * when the backend has the file, stock yolo11x when it does not. The switch
+ * offers no model choice. `vehicle` (`analytics_enabled`) is always stock and
+ * is what client/'s "Baseline" option sets; a camera on it shows as on here
+ * and switching it off stops it. Person and Suspicious have no such column
  * (both are the manual bonus path), so their switches are a direct
  * start/stop against the worker. All three used to look different (ANPR a
  * switch, Person a text button); they are now one consistent switch control
@@ -48,14 +52,17 @@ export default function AnalyticsToggle({ camera, onCameraUpdated, onAnprEnabled
     }
   }, 5000);
 
-  const vehicleStatus = statuses.find((s) => s.mode === "vehicle");
+  // Either vehicle mode. The reply lists running, then queued, then exited.
+  const vehicleStatus = statuses.find((s) => s.mode.startsWith("vehicle"));
 
   async function toggleAnpr(enabled) {
     setBusy("vehicle");
     try {
       const updated = await api(`/cameras/${camera.camera_id}`, {
         method: "PUT",
-        json: { analytics_enabled: enabled },
+        json: enabled
+          ? { analytics_finetuned_enabled: true }
+          : { analytics_enabled: false, analytics_finetuned_enabled: false },
       });
 
       // Act on the click immediately instead of leaving it to the next
@@ -68,9 +75,10 @@ export default function AnalyticsToggle({ camera, onCameraUpdated, onAnprEnabled
       // A 429 (concurrency cap full) is also expected here -- the camera
       // is still enabled and will start the moment a slot frees, so it is
       // not treated as a failure.
-      const path = enabled
-        ? `/analytics/start?camera_id=${camera.camera_id}&mode=vehicle`
-        : `/analytics/stop?camera_id=${camera.camera_id}&mode=vehicle`;
+      // Off stops the mode this camera was on, which is `vehicle` only for
+      // one that held analytics_enabled.
+      const mode = !enabled && camera.analytics_enabled ? "vehicle" : "vehicle_finetuned";
+      const path = `/analytics/${enabled ? "start" : "stop"}?camera_id=${camera.camera_id}&mode=${mode}`;
       try {
         await api(path, { method: "POST" });
       } catch (startError) {
@@ -91,7 +99,7 @@ export default function AnalyticsToggle({ camera, onCameraUpdated, onAnprEnabled
           if (enabled) {
             const reverted = await api(`/cameras/${camera.camera_id}`, {
               method: "PUT",
-              json: { analytics_enabled: false },
+              json: { analytics_finetuned_enabled: false },
             });
             onCameraUpdated(reverted);
           }
@@ -157,7 +165,7 @@ export default function AnalyticsToggle({ camera, onCameraUpdated, onAnprEnabled
         <label className="switch">
           <input
             type="checkbox"
-            checked={camera.analytics_enabled}
+            checked={camera.analytics_enabled || camera.analytics_finetuned_enabled}
             disabled={!canOperate || !camera.analytics_stream_available || busy === "vehicle"}
             onChange={(e) => toggleAnpr(e.target.checked)}
           />

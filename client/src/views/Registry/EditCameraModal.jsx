@@ -39,7 +39,7 @@ export default function EditCameraModal({ camera, onClose, onSaved }) {
       longitude: camera.longitude ?? "",
       anpr_viable: camera.anpr_viable === true ? "true" : camera.anpr_viable === false ? "false" : "",
       anpr_notes: camera.anpr_notes ?? "",
-      analytics_enabled: camera.analytics_enabled,
+      analytics_enabled: camera.analytics_enabled || camera.analytics_finetuned_enabled,
     });
   }, [camera]);
 
@@ -61,6 +61,13 @@ export default function EditCameraModal({ camera, onClose, onSaved }) {
       else if (key === "anpr_viable") payload[key] = raw === "true";
       else payload[key] = raw;
     }
+    // The checkbox offers no model choice: on asks for the fine-tuned mode
+    // (stock when the backend lacks the file), a camera already on keeps its
+    // model, and off clears both flags.
+    delete payload.analytics_enabled;
+    const wasOn = camera.analytics_enabled || camera.analytics_finetuned_enabled;
+    if (form.analytics_enabled && !wasOn) payload.analytics_finetuned_enabled = true;
+    if (!form.analytics_enabled) payload.analytics_enabled = payload.analytics_finetuned_enabled = false;
     // Unlike the fields above, an emptied date is sent as null so it clears.
     payload.installed_on = form.installed_on || null;
     setSaving(true);
@@ -246,7 +253,7 @@ export default function EditCameraModal({ camera, onClose, onSaved }) {
                 Continuous ANPR monitoring
               </label>
               <div className="hint">
-                Keeps a vehicle-mode analytics worker running on this camera automatically -- the supervisor
+                Keeps an ANPR analytics worker running on this camera automatically -- the supervisor
                 starts/restarts it, up to the concurrency cap, ANPR-viable cameras first. This only sets the
                 intent; it doesn't start anything itself.
               </div>

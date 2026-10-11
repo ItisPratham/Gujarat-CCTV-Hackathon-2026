@@ -175,7 +175,7 @@ export default function LiveView() {
       }
       if (dept && c.department !== dept) return false;
       if (quickFilter === "plate" && c.anpr_viable !== true) return false;
-      if (quickFilter === "ai" && !c.analytics_enabled) return false;
+      if (quickFilter === "ai" && !(c.analytics_enabled || c.analytics_finetuned_enabled)) return false;
       // Government mode: only real catalogue-
       // provided cameras (see government_mode.py), so a manual/demo one
       // is hidden here instead.

@@ -141,7 +141,7 @@ export default function LiveView() {
       if (dept && c.department !== dept) return false;
       if (anpr === "true" && c.anpr_viable !== true) return false;
       if (anpr === "false" && c.anpr_viable !== false) return false;
-      if (analyticsFilter === "true" && !c.analytics_enabled) return false;
+      if (analyticsFilter === "true" && !(c.analytics_enabled || c.analytics_finetuned_enabled)) return false;
       // Government mode: only real catalogue-
       // provided cameras (see government_mode.py), so a manual/demo one
       // is hidden here instead.
@@ -183,7 +183,7 @@ export default function LiveView() {
   const stripCameras = filtered.filter((c) => c.camera_id !== focusedId);
 
   // Several cameras may run ANPR at once now (up to
-  // max_concurrent_vehicle_workers -- demo default 3, production-safe
+  // max_concurrent_vehicle_finetuned_workers -- demo default 3, production-safe
   // default 1; see backend/app/config.py), so changing focus is purely a
   // viewing choice (plain navigation) and must not touch
   // analytics_enabled on the camera being left. The toggle control still only lives on the focused
@@ -226,7 +226,7 @@ export default function LiveView() {
     let cancelled = false;
     api("/analytics/capacity")
       .then((c) => {
-        if (!cancelled) setVehicleCapacity(c.vehicle);
+        if (!cancelled) setVehicleCapacity(c.vehicle_finetuned);
       })
       .catch(() => {});
     return () => {
@@ -245,12 +245,15 @@ export default function LiveView() {
   const vehicleStatusByCameraId = useMemo(() => {
     const map = new Map();
     for (const entry of analyticsStatus) {
-      if (entry.mode === "vehicle") map.set(entry.camera_id, entry);
+      // Either vehicle mode; the reply lists running, then queued, then exited.
+      if (entry.mode.startsWith("vehicle") && !map.has(entry.camera_id)) map.set(entry.camera_id, entry);
     }
     return map;
   }, [analyticsStatus]);
-  const vehicleRunningCount = analyticsStatus.filter((e) => e.mode === "vehicle" && e.state === "running").length;
-  const vehicleQueuedCount = analyticsStatus.filter((e) => e.mode === "vehicle" && e.state === "queued").length;
+  // The ANPR switch starts "vehicle_finetuned", so the summary counts that
+  // mode against its own cap. A "vehicle" (Baseline) worker has a separate cap.
+  const vehicleRunningCount = analyticsStatus.filter((e) => e.mode === "vehicle_finetuned" && e.state === "running").length;
+  const vehicleQueuedCount = analyticsStatus.filter((e) => e.mode === "vehicle_finetuned" && e.state === "queued").length;
 
   // Which tiles hold a player is sticky, not recomputed from scratch each
   // time: a tile that is already playing keeps its slot for as long as it
@@ -384,7 +387,7 @@ export default function LiveView() {
           {atCap && <strong> · at {streamLimit}-stream limit</strong>}
         </span>
         {/* The actual configured cap (demo vs production; see
-            backend/app/config.py's max_concurrent_vehicle_workers), never
+            backend/app/config.py's max_concurrent_vehicle_finetuned_workers), never
             assumed -- vehicleCapacity comes from GET /analytics/capacity,
             not a hardcoded "1". */}
         {vehicleCapacity != null && (
@@ -467,7 +470,10 @@ export default function LiveView() {
             </div>
             <DetectorView
               cameraId={focusedCamera.camera_id}
-              mode={detectorMode}
+              // The vehicle tab follows the camera's vehicle mode: the ANPR
+              // switch's "vehicle_finetuned", or "vehicle" for a camera that
+              // holds analytics_enabled (Baseline). Each publishes its own files.
+              mode={detectorMode === "vehicle" && !focusedCamera.analytics_enabled ? "vehicle_finetuned" : detectorMode}
               restartKey={detectorRestartKey}
             />
 
