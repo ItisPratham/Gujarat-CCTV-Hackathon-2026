@@ -23,12 +23,20 @@ function cue(video, seconds) {
  * currentTime, so a stalled decode stalls the maps and the graph with it and
  * the three panels can never drift apart. Between clips T runs on wall time.
  *
+ * `hold` freezes the show where it is. When the summary has had its time the
+ * clock goes back to T=0 and calls `onEnd`, which is where the page decides
+ * whether to hold there or play again.
+ *
  * `subscribe` is for per-frame consumers (canvas, map layers) and never goes
  * through React. `snapshot` is React state and changes only when something
  * discrete does: the phase, the stop, or a camera's state.
  */
-export function useShowClock(schedule, network, videosRef, { hold = false } = {}) {
+export function useShowClock(schedule, network, videosRef, { hold = false, onEnd } = {}) {
   const timeRef = useRef(0);
+  const onEndRef = useRef(onEnd);
+  useEffect(() => {
+    onEndRef.current = onEnd;
+  }, [onEnd]);
   const listenersRef = useRef(new Set());
   const controlRef = useRef({ playing: true, speed: 1, activeClip: null, stall: 0 });
   const [playing, setPlaying] = useState(true);
@@ -90,11 +98,13 @@ export function useShowClock(schedule, network, videosRef, { hold = false } = {}
           control.activeClip = null;
         }
         T += dt * control.speed;
-        // The page runs unattended: when the summary has had its time, start
-        // over, with the first camera back on its opening frame.
+        // When the summary has had its time, go back to the start, with the
+        // first camera back on its opening frame. With nothing to say
+        // otherwise this simply plays again.
         if (T >= schedule.total) {
           T = 0;
           cue(videosRef.current[0], 0);
+          onEndRef.current?.();
         }
       }
       timeRef.current = T;

@@ -25,11 +25,33 @@ const SEARCH_MAX_SECONDS = 14;
 // A jump, where the next camera is nowhere near a neighbour. The neighbours
 // search and see nothing; then three things are said, one after another --
 // nobody has seen it, how far it could have gone, the search is widened --
-// and the camera that finds it comes straight on.
+// then one camera in the widened search reads a plate one character off the
+// watched one, is checked and turned down, and the camera that really has the
+// vehicle comes on.
 const FIRST_RING_SECONDS = 7;
 const LOST_STEP_SECONDS = 2.7;
 // The widened search reaches the furthest camera in it this long after it starts.
 export const SWEEP_SECONDS = 1.6;
+// The false match: the near-miss read is up for this long, then the
+// rejection is, then a short pause before the real camera.
+export const DECOY_FLAG_SECONDS = 4;
+export const DECOY_REJECT_SECONDS = 4;
+const DECOY_MARGIN_SECONDS = 0.5;
+
+/**
+ * A plate that differs from `plate` in exactly one character, the same way
+ * every time: the last digit moves up one (9 wraps to 0), or the last letter
+ * moves to the next letter (Z wraps to A).
+ */
+export function nearMissPlate(plate) {
+  const last = plate.slice(-1);
+  const code = last.charCodeAt(0);
+  let next;
+  if (last >= "0" && last <= "9") next = String((Number(last) + 1) % 10);
+  else if (last >= "A" && last <= "Z") next = String.fromCharCode(code === 90 ? 65 : code + 1);
+  else next = "0";
+  return plate.slice(0, -1) + next;
+}
 
 /**
  * Each leg of the journey: how long the show gives it and the speed that
@@ -47,7 +69,7 @@ function planLegs(show, route, paceKmh) {
     // lock, and the start of the next before its own.
     const footage = show.stops[i].duration - show.stops[i].lock.t + show.stops[i + 1].lock.t;
     if (leg.jump) {
-      const search = FIRST_RING_SECONDS + LOST_STEP_SECONDS * 3;
+      const search = FIRST_RING_SECONDS + LOST_STEP_SECONDS * 3 + DECOY_FLAG_SECONDS + DECOY_REJECT_SECONDS + DECOY_MARGIN_SECONDS;
       return { jump: true, metres: null, search, seconds: footage + search, kmh: null };
     }
     const metres = Math.max(1, leg.metres);
@@ -90,6 +112,11 @@ export function buildSchedule(show, network) {
       timing.lostAt = end + FIRST_RING_SECONDS;
       timing.reckonAt = timing.lostAt + LOST_STEP_SECONDS;
       timing.widenAt = timing.reckonAt + LOST_STEP_SECONDS;
+      // The false match: flagged once the widened step has had its turn,
+      // rejected after that. Its camera and plate (`decoyNodeId`,
+      // `decoyPlate`) are chosen below, once the widened search is known.
+      timing.decoyAt = timing.widenAt + LOST_STEP_SECONDS;
+      timing.rejectAt = timing.decoyAt + DECOY_FLAG_SECONDS;
       // How far it could have gone by the time anyone works it out.
       timing.could = timing.speed * (timing.reckonAt - timing.lock);
       // The straight-line distance to the camera that will find it.
@@ -131,6 +158,16 @@ export function buildSchedule(show, network) {
       stop.widened.push(node.id);
       stop.armAt.set(node.id, stop.widenAt + Math.min(1, away / stop.wideRadius) * SWEEP_SECONDS);
     }
+
+    // The false match is read by the widened camera nearest the last sighting,
+    // preferring a stand-in over a camera with footage. It is never the camera
+    // that goes on to find the vehicle, and never one the vehicle has passed.
+    // Its read is the watched plate with the last character moved on by one.
+    const nextNodeId = stopNodes[stop.index + 1].id;
+    const away = (id) => distanceM([origin.lng, origin.lat], [byId.get(id).lng, byId.get(id).lat]);
+    const candidates = stop.widened.filter((id) => id !== nextNodeId).sort((a, b) => away(a) - away(b));
+    stop.decoyNodeId = candidates.find((id) => !byId.get(id).stop) || candidates[0] || null;
+    stop.decoyPlate = stop.decoyNodeId ? nearMissPlate(show.plate) : null;
   }
 
   // When each camera is running ANPR. The first stop is the always-on camera
@@ -191,7 +228,8 @@ export function phaseAt(schedule, T) {
 /**
  * How far the current phase has got.
  *   search: 0 starting, 1 scanning, 2 one of them has it
- *   lost:   0 nobody has seen it, 1 how far it could have gone, 2 the search is widened
+ *   lost:   0 nobody has seen it, 1 how far it could have gone, 2 the search is widened,
+ *           3 a camera reads a near-miss plate, 4 it is checked and turned down
  */
 export function beatAt(schedule, phase, T) {
   const stop = schedule.stops[phase.stop];
@@ -201,7 +239,14 @@ export function beatAt(schedule, phase, T) {
     if (!stop.jump && T >= stop.searchEnd - MATCH_LEAD_SECONDS) return 2;
     return T - stop.end < 0.9 ? 0 : 1;
   }
-  if (phase.phase === "lost") return T >= stop.widenAt ? 2 : T >= stop.reckonAt ? 1 : 0;
+  if (phase.phase === "lost") {
+    // Without a camera to read it (a very small network) the false match is skipped.
+    if (stop.decoyNodeId) {
+      if (T >= stop.rejectAt) return 4;
+      if (T >= stop.decoyAt) return 3;
+    }
+    return T >= stop.widenAt ? 2 : T >= stop.reckonAt ? 1 : 0;
+  }
   return 0;
 }
 
