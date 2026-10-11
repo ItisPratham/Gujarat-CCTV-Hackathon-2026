@@ -60,21 +60,20 @@ at startup, so restart it after adding a file.
 There are two vehicle modes, chosen per camera, and a camera runs one or the
 other:
 
-- `vehicle` is what the console's ANPR switch turns on. Since 2026-10-11 it
-  loads the fine-tuned file when one is present. Without the file it loads
-  stock COCO `yolo11x.pt`, which has no auto-rickshaw class and which
-  Ultralytics downloads on first use, and the backend logs one warning at
-  startup saying so.
-- `vehicle_finetuned` loads the fine-tuned file and fails with a
-  missing-weights error without it. The `client/` console has its per-camera
-  switch; from the API it is `mode=vehicle_finetuned` or the camera's
-  `analytics_finetuned_enabled` flag (see `docs/api.md`).
+- `vehicle_finetuned` is what the ANPR switch in `frontend-v3`, the registry's
+  Continuous ANPR monitoring checkbox and the Copilot turn on, and it is the
+  "Fine-tuned" option in the `client/` model dropdown. It loads the fine-tuned
+  file when one is present. Without the file it loads stock COCO `yolo11x.pt`,
+  which has no auto-rickshaw class and which Ultralytics downloads on first
+  use, and the backend logs one warning at startup saying so. From the API it
+  is `mode=vehicle_finetuned` or the camera's `analytics_finetuned_enabled`
+  flag (see `docs/api.md`).
+- `vehicle` always loads stock `yolo11x.pt`. It is the "Baseline" option in
+  the `client/` model dropdown; from the API it is `mode=vehicle` or the
+  camera's `analytics_enabled` flag.
 
-On a machine that has the file, both modes load the same weights, so the two
-can no longer be compared side by side by switching modes. To run stock
-weights there, move the fine-tuned file out of this directory and restart the
-backend, or start a worker with `?model=yolo11x.pt`. Offline Investigate
-ingest was not changed and still defaults to stock `yolo11x.pt`.
+To compare the two on one camera, switch between the dropdown's options in
+`client/`. Offline Investigate ingest defaults to stock `yolo11x.pt`.
 
 Two things to know before relying on the fine-tuned weights:
 

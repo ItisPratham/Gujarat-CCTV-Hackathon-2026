@@ -51,7 +51,7 @@ Model 1 UI).
   null, which is the only thing that ever unmounts a player.
 - `FocusedPlayer` surfaces hls.js's own `.latency` estimate as `live −Ns`
   rather than hiding HLS's inherent 6-15s latency.
-- `AnalyticsToggle`: ANPR row toggles the `analytics_enabled` operational-intent
+- `AnalyticsToggle`: ANPR row toggles the `analytics_finetuned_enabled` operational-intent
   column via `PUT /api/cameras/:id`, requests immediate start/stop for responsive
   feedback, and leaves the supervisor to reconcile the state afterward;
   Person row does a direct start/stop against `/api/analytics/start|stop`

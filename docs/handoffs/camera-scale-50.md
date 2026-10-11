@@ -197,6 +197,8 @@ Two changes, committed on `main` after `d59af3d`. No connection to the sandbox w
 
 ### ANPR loads the fine-tuned weights
 
+Changed later the same day: `vehicle` is stock again and `vehicle_finetuned` is the mode that loads the fine-tuned file when present and stock otherwise. The `frontend-v3` ANPR switch now starts `vehicle_finetuned`. `docs/api.md` has the current mapping; the points below record what was built first.
+
 - Live `vehicle` mode, which the console's ANPR switch turns on, loads the newest `multi-object-tracking/yolo11x-veh5-*_best.pt` when one is present and stock `yolo11x.pt` when none is. It reuses the resolver `vehicle_finetuned` already had. The backend logs which one at startup: an info line with the file name, or a warning that it fell back to stock.
 - `vehicle_finetuned`, its column and the `client/` switch are unchanged. With the file present both modes load the same weights. Without it `vehicle_finetuned` still fails with missing weights and `vehicle` runs stock.
 - Investigate ingest keeps stock `yolo11x.pt` as its default. It shared the live default table, so it now has its own (`investigate._INGEST_MODEL`). "ANPR" in the owner's request is the live switch, and changing ingest would make new runs differ from earlier ones.
