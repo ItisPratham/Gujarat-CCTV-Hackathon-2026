@@ -10,6 +10,7 @@ import { useGsapReveal } from "../../hooks/useGsapReveal.js";
 import { usePolling } from "../../hooks/usePolling.js";
 import { useAnalyticsStatus } from "../../lib/analyticsStatus.js";
 import ExportMenu from "../../components/ExportMenu.jsx";
+import Modal from "../../components/Modal.jsx";
 import CameraTile from "./CameraTile.jsx";
 import DetectorWorkbench from "./DetectorWorkbench.jsx";
 import FocusedPlayer from "./FocusedPlayer.jsx";
@@ -31,6 +32,9 @@ const DEFAULT_STREAM_LIMIT = 3;
 // "-v2": the old key was written on every visit, so every browser that had
 // opened this page held the old default of 9 as if an operator had chosen it.
 const STREAM_LIMIT_STORAGE_KEY = "sentinel-live-stream-limit-v2";
+// The cameras an operator chose to show on the wall, as a JSON array of
+// camera ids. Absent means "show all". Same key and shape as frontend-v3.
+const WALL_SELECTION_STORAGE_KEY = "sentinel-live-wall-cameras";
 const VIEW_MODE_STORAGE_KEY = "sentinel-live-view-mode";
 const VIEW_MODES = ["grid", "list", "compact"];
 // Other cameras playing live under a focused one: enough that the strip reads
@@ -42,6 +46,15 @@ const STRIP_HEAD_START_MS = 3000;
 function initialStreamLimit() {
   const stored = Number(window.localStorage.getItem(STREAM_LIMIT_STORAGE_KEY));
   return STREAM_LIMITS.includes(stored) ? stored : DEFAULT_STREAM_LIMIT;
+}
+
+function storedWallSelection() {
+  try {
+    const stored = JSON.parse(window.localStorage.getItem(WALL_SELECTION_STORAGE_KEY));
+    return Array.isArray(stored) ? stored.filter((id) => typeof id === "string") : [];
+  } catch {
+    return [];
+  }
 }
 
 function initialViewMode() {
@@ -62,6 +75,8 @@ export default function LiveView() {
   // was state, and all three of those were broken.
   const { cameraId: focusedId = null } = useParams();
   const navigate = useNavigate();
+  const [pickedIds, setPickedIds] = useState(storedWallSelection);
+  const [pickerOpen, setPickerOpen] = useState(false);
   const [visibleIds, setVisibleIds] = useState(() => new Set());
   // The focused player's own distance from the live edge (hls.js `.latency`),
   // lifted out of the player so the detector's telemetry can be shown against
@@ -124,9 +139,33 @@ export default function LiveView() {
     [demoCameraIds],
   );
 
+  // The picked ids that still exist for this user. An id that left the
+  // registry (or the user's grants) is ignored here and dropped from storage
+  // below; if none are left the wall goes back to showing every camera.
+  const wallSelection = useMemo(() => {
+    const picked = new Set(pickedIds);
+    return new Set(cameras.filter((c) => picked.has(c.camera_id)).map((c) => c.camera_id));
+  }, [cameras, pickedIds]);
+
+  useEffect(() => {
+    // Not before the list has arrived: an empty or failed fetch would
+    // otherwise read as "every picked camera is gone" and wipe the choice.
+    if (camerasLoading || cameras.length === 0) return;
+    if (wallSelection.size > 0) {
+      window.localStorage.setItem(WALL_SELECTION_STORAGE_KEY, JSON.stringify([...wallSelection]));
+    } else {
+      window.localStorage.removeItem(WALL_SELECTION_STORAGE_KEY);
+    }
+  }, [wallSelection, camerasLoading, cameras.length]);
+
+  // The selection only decides what the wall lists; search, filters and the
+  // modes apply on top of it. Which of those tiles play is still the preview
+  // budget below, and the focused camera is looked up in `cameras`, so a
+  // camera opened by URL shows whether picked or not.
   const filtered = useMemo(() => {
     const needle = query.trim().toLowerCase();
     const result = cameras.filter((c) => {
+      if (wallSelection.size > 0 && !wallSelection.has(c.camera_id)) return false;
       if (needle) {
         const hay = [c.camera_id, c.name, c.location_text, c.department]
           .filter(Boolean)
@@ -161,22 +200,30 @@ export default function LiveView() {
       return [...result].sort((a, b) => (isDemoCamera(a) ? 0 : 1) - (isDemoCamera(b) ? 0 : 1));
     }
     return result;
-  }, [cameras, query, dept, quickFilter, isDemoCamera, demoModeOn, governmentModeOn, governmentCameraIds]);
+  }, [cameras, wallSelection, query, dept, quickFilter, isDemoCamera, demoModeOn, governmentModeOn, governmentCameraIds]);
 
-  // What the wall shows with no search or filters -- government mode's
-  // curation still applies. The empty state counts against this, not against
-  // the whole registry: a camera government mode hides is not one the
-  // operator's search hid, and "Clear filters" will not bring it back.
+  // What the wall shows with no search or filters -- the operator's camera
+  // selection and government mode's curation still apply. The empty state
+  // counts against this, not against the whole registry: a camera either of
+  // those hides is not one the operator's search hid, and "Clear filters"
+  // will not bring it back.
   const unfilteredCount = useMemo(
     () =>
       cameras.filter((c) => {
+        if (wallSelection.size > 0 && !wallSelection.has(c.camera_id)) return false;
         if (governmentModeOn && c.camera_id.startsWith("manual-")) return false;
         return true;
       }).length,
-    [cameras, governmentModeOn],
+    [cameras, wallSelection, governmentModeOn],
   );
 
   const focusedCamera = cameras.find((c) => c.camera_id === focusedId) ?? null;
+
+  // /live/<id> for a camera that does not exist, or that this user's grants
+  // hide (GET /api/cameras never returns it), is just the wall.
+  useEffect(() => {
+    if (focusedId && !focusedCamera && !camerasLoading) navigate("/live", { replace: true });
+  }, [focusedId, focusedCamera, camerasLoading, navigate]);
   const focusedHasStream = Boolean(
     focusedCamera?.webrtc_preview_available || focusedCamera?.stream_available
   );
@@ -435,6 +482,20 @@ export default function LiveView() {
                 </select>
               </label>
 
+              <button
+                type="button"
+                className={wallSelection.size > 0 ? "live-pill is-active" : "live-pill"}
+                onClick={() => setPickerOpen(true)}
+                title="Choose which cameras the wall lists"
+              >
+                {wallSelection.size > 0 ? `Cameras: ${wallSelection.size} of ${cameras.length}` : "Cameras: all"}
+              </button>
+              {wallSelection.size > 0 && (
+                <button type="button" className="link-btn" onClick={() => setPickedIds([])}>
+                  Show all
+                </button>
+              )}
+
               <div className="live-filters-spacer" />
 
               <label
@@ -505,8 +566,12 @@ export default function LiveView() {
                     {cameras.length === 0
                       ? "Cameras appear here once they are onboarded in the Registry and granted to a department you can see."
                       : unfilteredCount === 0
-                        ? `The current government mode shows none of the ${cameras.length} cameras you can see.`
-                        : `${unfilteredCount} camera${unfilteredCount === 1 ? " is" : "s are"} hidden by the current search or filters.`}
+                        ? `The current government mode shows none of the ${
+                            wallSelection.size > 0
+                              ? `${wallSelection.size} cameras selected for the wall`
+                              : `${cameras.length} cameras you can see`
+                          }.`
+                        : `${unfilteredCount} ${wallSelection.size > 0 ? "selected " : ""}camera${unfilteredCount === 1 ? " is" : "s are"} hidden by the current search or filters.`}
                   </p>
                   {unfilteredCount > 0 && (
                     <button
@@ -624,6 +689,37 @@ export default function LiveView() {
           />
         </div>
       )}
+
+      <Modal open={pickerOpen} onClose={() => setPickerOpen(false)}>
+        <h2>Cameras on the wall</h2>
+        <p className="hint">
+          Tick the cameras to show. With none ticked the wall shows every camera. This does not change the number of
+          live previews.
+        </p>
+        <div role="group" aria-label="Cameras on the wall">
+          {cameras.map((c) => (
+            <label key={c.camera_id}>
+              <input
+                type="checkbox"
+                checked={wallSelection.has(c.camera_id)}
+                onChange={(e) =>
+                  setPickedIds(
+                    e.target.checked
+                      ? [...wallSelection, c.camera_id]
+                      : [...wallSelection].filter((id) => id !== c.camera_id),
+                  )
+                }
+              />{" "}
+              {c.name}
+            </label>
+          ))}
+        </div>
+        <div className="actions">
+          <button type="button" className="primary" onClick={() => setPickerOpen(false)}>
+            Done
+          </button>
+        </div>
+      </Modal>
     </div>
   );
 }
