@@ -2889,6 +2889,17 @@ tr.row-hover td { background: var(--accent-bg); }
   font-family: var(--font-mono); font-size: 11px; padding: 3px 8px; border-radius: 10px; letter-spacing: 0.02em;
 }
 .transport-indicator.fallback { color: var(--haze-100); }
+/* The fallback badge is a button on the focused player: it retries WebRTC. */
+button.transport-indicator { border: 0; cursor: pointer; }
+/* The same fact on a wall tile: a quiet chip in the tile's top row. It gives
+   way (ellipsis) before the badges do on a narrow strip tile; the title has
+   the reason in full. */
+.tile-transport {
+  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-family: var(--font-mono); font-size: 10px; letter-spacing: 0.02em;
+  color: hsl(210 30% 88% / 0.85); background: hsl(215 30% 6% / 0.55);
+  padding: 3px 7px; border-radius: 6px; pointer-events: auto;
+}
 
 .status-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--border); flex: 0 0 auto; }
 .status-dot-running { background: var(--nominal); box-shadow: 0 0 0 2px var(--nominal-soft); }

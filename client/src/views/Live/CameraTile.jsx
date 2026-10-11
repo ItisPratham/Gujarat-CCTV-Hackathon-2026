@@ -6,6 +6,7 @@ import { AnprBadge, LiveBadge, PlaybackBadge } from "../../components/Badge.jsx"
 import StatusDot from "../../components/StatusDot.jsx";
 import { useHlsPlayer } from "../../hooks/useHlsPlayer.js";
 import { useVisibility } from "../../hooks/useVisibility.js";
+import { useWebRtcPlayer } from "../../hooks/useWebRtcPlayer.js";
 import { getPoster, usePosterCapture } from "../../lib/posters.js";
 
 function tileTone({ streamAvailable, active, focused, stalled, playbackState, isLive }) {
@@ -90,10 +91,44 @@ export default function CameraTile({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [visible, camera.camera_id]);
 
-  const { stalled, playbackState } = useHlsPlayer(
-    active ? (viewer) => hlsProxyUrl(camera, viewer) : null,
+  // Transport: a tile holding a preview slot tries the local WebRTC relay
+  // first, as the focused player does, because the gateway's RTSP host carries
+  // three or four cameras where its HLS host carries one. A tile the relay
+  // cannot play (budget full, offer refused, no frame decoded, feed stopped)
+  // moves to HLS by itself and stays there while it is mounted: no retry loop.
+  // A hover-only preview stays on HLS: a relay outlives the hover by its idle
+  // timeout (about two minutes of gateway watch time) and takes a relay slot.
+  // `fellBack` is why this tile left the relay: null (it has not), "full", or true.
+  const [fellBack, setFellBack] = useState(null);
+  const onRelay = Boolean(activeProp && camera.webrtc_preview_available && !fellBack);
+  const { failed: webrtcFailed, playing } = useWebRtcPlayer(onRelay ? camera : null, videoRef);
+
+  useEffect(() => {
+    if (onRelay && webrtcFailed) setFellBack(webrtcFailed);
+  }, [onRelay, webrtcFailed]);
+
+  const hls = useHlsPlayer(
+    active && !onRelay ? (viewer) => hlsProxyUrl(camera, viewer) : null,
     videoRef,
   );
+  const stalled = !onRelay && hls.stalled;
+  const playbackState = onRelay ? (playing ? "connected" : "connecting") : hls.playbackState;
+  const transport = !active
+    ? null
+    : onRelay
+      ? "webrtc"
+      : fellBack === "full"
+        ? "hls (relay full)"
+        : fellBack
+          ? "hls (fallback)"
+          : "hls";
+  const transportTitle = onRelay
+    ? "Playing through the local WebRTC relay"
+    : fellBack === "full"
+      ? "Every WebRTC relay is being watched, so this tile plays HLS"
+      : fellBack
+        ? "The WebRTC relay could not play this camera, so this tile plays HLS"
+        : "Playing HLS";
   usePosterCapture(videoRef, camera.camera_id, active && playbackState === "connected");
   const poster = getPoster(camera.camera_id);
 
@@ -144,6 +179,7 @@ export default function CameraTile({
       <div className={`camera-list-status is-${listStatus.toLowerCase()}`}>
         <span className="camera-list-status-dot" aria-hidden="true" />
         {listStatus}
+        {transport ? <span>· {transport}</span> : null}
       </div>
     </div>
   ) : (
@@ -154,6 +190,9 @@ export default function CameraTile({
             <Radio size={11} strokeWidth={2.25} aria-hidden="true" />
             CAM · {String(camera.camera_id).slice(0, 8)}
           </span>
+        )}
+        {transport && (
+          <span className="tile-transport" title={transportTitle}>{transport}</span>
         )}
         <div className="camera-tile-flags">
           {active
