@@ -112,6 +112,19 @@ async def run(tmp: str) -> None:
     assert started == [] and not relay._relays
     relay._mediamtx_proc = _Proc()
 
+    # A replaced source (government/demo mode, an edit) restarts the relay on
+    # the new one; the same source again starts nothing.
+    new_source = "rtsp://replacement.invalid/cam"
+    await start("x")
+    old = relay._relays["x"].proc
+    await relay.ensure_relay_running("x", new_source, "rtsp", False)
+    assert old.poll() is not None and started == ["x", "x"]
+    assert relay._relays["x"].proc is not old and new_source in relay._relays["x"].proc.argv
+    await relay.ensure_relay_running("x", new_source, "rtsp", False)
+    assert started == ["x", "x"] and set(relay._relays) == {"x"}
+    relay._relays.clear()
+    started.clear()
+
     # One relay per camera, however many viewers ask for it.
     await start("a")
     await start("a")
@@ -228,7 +241,8 @@ def main() -> int:
         asyncio.run(run(tmp))
     print(
         "PASS: one relay per camera; a watched relay is never evicted for a tile (503); "
-        "focus takes the oldest; dead and hung relays are replaced; nothing starts with MediaMTX down"
+        "a replaced source restarts it; focus takes the oldest; dead and hung relays are replaced; "
+        "nothing starts with MediaMTX down"
     )
     return 0
 
