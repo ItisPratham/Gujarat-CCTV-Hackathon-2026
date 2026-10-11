@@ -236,3 +236,7 @@ Run by the project owner with `backend/scripts/gateway_timing.py`, wall closed, 
 | RTSP | 6 | Five of six delivered, first byte 5.0 s, 9.8 Mbps in total. The script stopped here. |
 
 HLS gave less than on 2026-10-08 (0.4 to 0.8 Mbps in total against about 2), enough for one tile. RTSP carried three streams cleanly and lost one of six. For live video RTSP is the better path, with four streams as a sensible ceiling for one client.
+
+## 2026-10-11 observation: the gateway replays June 2026 footage
+
+A `cam02` frame read from the gateway at 12:36 IST on 2026-10-11 carried a burned-in clock of 14-06-2026 05:01:34, and the clock advanced in real time. Our 2026-09-01 recording of `cam02` shows 13-06-2026 20:59:57 to 21:02:56. So the sandbox gateway replays June 2026 footage, and our pipeline treats it as a live feed. No image is committed.

@@ -72,6 +72,20 @@ No audit event on either -- routine stream viewing isn't audited today
 either (`hls_proxy.py` has none), so this stays consistent with that
 existing precedent.
 
+## When a camera's source changes (2026-10-11)
+
+Government mode and demo mode repoint a camera's `rtsp_url` and `hls_url`
+while the backend is running. `_ensure_relay_running` in
+`backend/app/pipeline/webrtc_relay.py` now restarts a relay whose camera
+source changed, on the new source. Before commit `74376fd` (merged with
+PR #5) a tile or worker that was already open stayed on the old source.
+`backend/scripts/webrtc_relay_budget_test.py` covers the restart;
+`webrtc_rtsp_down_test.py` and `analytics_shared_relay_test.py` also pass.
+The project owner saw government mode play on the Live wall after the fix.
+The mode relays run on their own ports (government 8566 RTSP, 8900 HLS;
+demo 8567 RTSP, 8898 HLS), apart from this relay's 8554/9997. The
+per-source RTSP-down cooldown in open PR #6 is not merged.
+
 ## Wall tiles and the relay budget
 
 The gateway's RTSP host carried three streams cleanly on 2026-10-10 and lost
