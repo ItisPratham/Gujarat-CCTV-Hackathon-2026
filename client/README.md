@@ -21,6 +21,20 @@ A second operator console, alongside `frontend-v3/`. It provides the registry an
 | `src/components/` | Map, status marks, modals, toasts, lightbox, log panel, Copilot launcher |
 | `src/lib/` | Plate formatting (`plate.js`), Mapbox setup, analytics-status, notifications, Copilot client, posters |
 
+## Registry and catalogue sources
+
+The registry and Admin pages match `frontend-v3` on the points below and use the same API fields ([docs/api.md](../docs/api.md)).
+
+- The create and edit camera forms have an optional "Installed on" date (`installed_on`). Emptying it in the edit form clears the stored date. The map popup shows the date, and the CSV and JSON exports carry it because the backend builds them.
+- The live-status filter on the GIS map offers Unknown, for cameras whose `is_live` is not known yet.
+- When a CSV import rejects rows, a dialog lists each one with its line in the file, its camera ID and the reason. The other rows are still imported.
+- After "Sync catalogue", the notice also says how many cameras still need a probe for codec and resolution (`properties_missing`), if there are any.
+- The register form under Admin, Catalogue sources, offers the `gov_feed` adapter next to `sentinel_default`. With `gov_feed` the browser base URL is required, because the HLS URLs are built on it.
+
+Two things stay as this console already had them. A notice keeps its fixed lifetime, four seconds for the result of an action and paused while the pointer is on the card, where `frontend-v3` keeps a longer message on screen for longer. Journey and Live export through the `ExportMenu` links, where `frontend-v3` fetches the file and saves it.
+
+As of 2026-10-11 the five points above were checked by lint and build only, not in a browser.
+
 ## Prerequisites
 
 - Node.js `^20.19.0` or `>=22.12.0` (required by Vite 8)
