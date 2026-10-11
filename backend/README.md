@@ -63,8 +63,10 @@ Return to the repository root before starting the backend. A successful build cr
 
 ```bash
 cd backend
-DYLD_LIBRARY_PATH="/opt/homebrew/lib" .venv/bin/uvicorn app.main:app --reload --port 8000
+DYLD_LIBRARY_PATH="/opt/homebrew/lib" .venv/bin/uvicorn app.main:app --reload --port 8000 --timeout-graceful-shutdown 5
 ```
+
+`--timeout-graceful-shutdown 5` stops a reload hanging: without it uvicorn waits forever for open streams (the log panel, HLS segments) to close, and every new request queues behind them.
 
 - UI: http://127.0.0.1:8000/
 - API docs (after login): http://127.0.0.1:8000/docs

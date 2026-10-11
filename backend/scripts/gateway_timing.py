@@ -28,6 +28,7 @@ import re
 import statistics
 import sys
 import time
+from collections import Counter
 from pathlib import Path
 from urllib.parse import urljoin, urlparse
 
@@ -53,6 +54,17 @@ BROWSER_UA = (
     "(KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36"
 )
 settings = get_settings()
+# Phrases in ffmpeg's error output, first match wins. A 401 on 2026-10-10 was the
+# account's watch-time cooldown, not a changed password (docs/sandbox-access.md).
+REASONS = [
+    ("401 Unauthorized", "401 refused: watch-time cooldown, or a wrong sign-in pair"),
+    ("403 Forbidden", "403 refused"),
+    ("404 Not Found", "404 no such stream"),
+    ("Connection refused", "connection refused"),
+    ("timed out", "network timeout"),
+    ("Connection reset", "gateway closed the connection"),
+    ("End of file", "gateway closed the connection"),
+]
 
 
 def med(values):
@@ -67,6 +79,10 @@ async def sandbox_cameras(column, host):
     if not found:
         sys.exit("No sandbox cameras in the registry. Run a catalogue sync first.")
     return found
+
+
+def why(failed):
+    return ", ".join(f"{n} x {reason}" for reason, n in failed.most_common())
 
 
 def pick(cameras, offset, count):
@@ -191,10 +207,11 @@ async def rtsp(steps):
             "ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-rtsp_transport", "tcp",
             "-i", sandbox_rtsp_url(url), "-map", "0:v:0", "-an", "-t", str(RTSP_SECONDS),
             "-c", "copy", "-f", "mpegts", "pipe:1",
-            # stderr can name the endpoint, so it is never shown.
-            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
+            # stderr can name the endpoint, so it is only matched against REASONS, never shown.
+            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
         )
-        size, first = 0, None
+        size, first, timed_out = 0, None, False
+        errors = asyncio.create_task(proc.stderr.read())
 
         async def drain():
             nonlocal size, first
@@ -206,29 +223,38 @@ async def rtsp(steps):
             await asyncio.wait_for(drain(), timeout=RTSP_SECONDS * 4 + 20)
         except asyncio.TimeoutError:
             proc.kill()
-        await proc.wait()
-        return {"bytes": size, "first": (first - started) if first else None,
-                "media_s": (time.perf_counter() - first) if first else None}
+            timed_out = True
+        code = await proc.wait()
+        media_s = (time.perf_counter() - first) if first else None
+        text = (await errors).decode(errors="replace")
+        reason = None  # a stream that ran its length needs none, whatever ffmpeg warned
+        if not first or media_s <= RTSP_SECONDS * 0.5:
+            reason = next((label for needle, label in REASONS if needle in text), None) or (
+                "no data within the time limit" if timed_out else
+                f"ffmpeg exit {code}" if code else "stream ended early")
+        return {"bytes": size, "first": (first - started) if first else None, "media_s": media_s, "reason": reason}
 
     offset = 0
     for count in steps:
         chosen = pick(cameras, offset, count)
         offset += count
         results = await asyncio.gather(*(pull(url) for _, url in chosen))
+        failed = Counter(r["reason"] for r in results if r["reason"])
         if not any(r["first"] for r in results):
-            print(f"\n{len(chosen)} stream(s): none opened. Check the sign-in pair and that port "
-                  "8554 is reachable from this network. Not a speed result.")
+            print(f"\n{len(chosen)} stream(s): none opened ({why(failed)}). Not a speed result.")
             break
         # A stream that opened but ended early is a failure too.
         good = [r for r in results if r["first"] and r["media_s"] > RTSP_SECONDS * 0.5]
         pace = med([r["media_s"] / RTSP_SECONDS for r in good])
-        print(f"\n{len(chosen)} stream(s): {len(good)} delivered {RTSP_SECONDS}s of video")
+        print(f"\n{len(chosen)} stream(s): {len(good)} delivered {RTSP_SECONDS}s of video"
+              + (f"; failed: {why(failed)}" if failed else ""))
         print(f"  first byte median {med([r['first'] for r in good]):.1f}s, worst {max([r['first'] for r in good] or [0]):.1f}s")
         print(f"  per camera {med([r['bytes'] * 8 / RTSP_SECONDS / 1e6 for r in good]):.2f} Mbps median, "
               f"{sum(r['bytes'] for r in good) * 8 / RTSP_SECONDS / 1e6:.1f} Mbps in total")
         print(f"  {RTSP_SECONDS}s of video arrived in x{pace:.2f} of real time")
         print("  " + ("OK" if len(good) == len(chosen) and pace <= 1.2 else
-                      "DEGRADED: stop here, the gateway is not keeping up with this many streams."))
+                      "DEGRADED: stop here, the gateway is not keeping up with this many streams."
+                      if good else "FAILED: no stream ran its full length, see the reason above."))
         if len(good) < len(chosen) or pace > 1.2:
             break
         await asyncio.sleep(3)
@@ -242,7 +268,10 @@ def main():
         steps = [0]
     if mode not in ("web", "hls", "rtsp") or max(steps) > MAX_CAMERAS or min(steps) < 1:
         sys.exit(f"usage: gateway_timing.py web | hls [N ...] | rtsp [N ...]   (N from 1 to {MAX_CAMERAS})")
-    asyncio.run(web() if mode == "web" else hls(steps) if mode == "hls" else rtsp(steps))
+    try:
+        asyncio.run(web() if mode == "web" else hls(steps) if mode == "hls" else rtsp(steps))
+    except KeyboardInterrupt:
+        sys.exit("\nstopped")
 
 
 if __name__ == "__main__":

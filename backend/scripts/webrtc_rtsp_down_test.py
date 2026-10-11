@@ -8,7 +8,8 @@ No database, gateway, MediaMTX, ffmpeg, or running backend is required: the
 relay and the MediaMTX negotiation are stubbed. It pins down that one failed
 RTSP relay makes later offers fail without starting ffmpeg, that `retry=1`
 and the end of the window both try again, that a relay becoming ready clears
-the switch, and that neither an HLS-fed relay nor a rejected SDP trips it.
+the switch, that neither an HLS-fed relay nor a rejected SDP trips it, and
+that a failure from one source leaves another source's cameras alone.
 """
 
 import asyncio
@@ -25,6 +26,9 @@ from app.routers import webrtc  # noqa: E402
 
 RTSP_CAM = SimpleNamespace(rtsp_url="rtsp://example.invalid/cam", hls_url="https://example.invalid/cam.m3u8")
 HLS_CAM = SimpleNamespace(rtsp_url=None, hls_url="https://example.invalid/hls-only.m3u8")
+# A second RTSP source, as a local publisher next to the gateway would be.
+LOCAL_CAM = SimpleNamespace(rtsp_url="rtsp://127.0.0.1:8556/cam", hls_url=None)
+KEY = ("example.invalid", None)
 
 
 class _Request:
@@ -54,7 +58,7 @@ class _MediaMtx:
 
 
 async def run() -> None:
-    cameras = {"rtsp": RTSP_CAM, "hls": HLS_CAM}
+    cameras = {"rtsp": RTSP_CAM, "hls": HLS_CAM, "local": LOCAL_CAM}
     starts: list[str] = []
     relay_up = False
 
@@ -84,7 +88,7 @@ async def run() -> None:
         raise AssertionError("every offer in this check ends in a 502")
 
     def tripped() -> bool:
-        return time.monotonic() < webrtc._rtsp_down_until
+        return time.monotonic() < webrtc._rtsp_down_until.get(KEY, 0.0)
 
     # An HLS-fed relay that fails says nothing about RTSP.
     assert (await offer("hls")).startswith("WebRTC relay failed to start")
@@ -93,7 +97,7 @@ async def run() -> None:
     # The first failed RTSP relay is attempted, and trips the switch.
     assert (await offer("rtsp")).startswith("WebRTC relay failed to start")
     assert starts == ["hls", "rtsp"] and tripped()
-    remaining = webrtc._rtsp_down_until - time.monotonic()
+    remaining = webrtc._rtsp_down_until[KEY] - time.monotonic()
     assert 0 < remaining <= webrtc._RTSP_DOWN_WINDOW_SECONDS == 120.0
 
     # The next offer gets the same 502 without ffmpeg being started.
@@ -105,28 +109,36 @@ async def run() -> None:
     assert starts == ["hls", "rtsp", "hls"]
 
     # retry=1 goes through, and a second failure starts a new window.
-    webrtc._rtsp_down_until = time.monotonic() + 1.0
+    webrtc._rtsp_down_until[KEY] = time.monotonic() + 1.0
     await offer("rtsp", retry=True)
     assert starts[-1] == "rtsp" and len(starts) == 4
-    assert webrtc._rtsp_down_until - time.monotonic() > 100.0
+    assert webrtc._rtsp_down_until[KEY] - time.monotonic() > 100.0
+
+    # Another source is still tried while this one is switched off, and its
+    # own failure does not move this source's window.
+    await offer("local")
+    assert starts[-1] == "local" and len(starts) == 5
+    assert set(webrtc._rtsp_down_until) == {KEY, ("127.0.0.1", 8556)}
+    del webrtc._rtsp_down_until[("127.0.0.1", 8556)]
 
     # So does an ordinary offer once the window has passed.
-    webrtc._rtsp_down_until = time.monotonic() - 0.001
+    webrtc._rtsp_down_until[KEY] = time.monotonic() - 0.001
     await offer("rtsp")
-    assert len(starts) == 5 and tripped()
+    assert len(starts) == 6 and tripped()
 
     # A relay that becomes ready clears the switch. MediaMTX then rejecting
     # the SDP (an HEVC camera, say) is the browser's side and must not set it.
     relay_up = True
     assert (await offer("rtsp", retry=True)).startswith("Relay rejected the offer")
-    assert len(starts) == 6 and webrtc._rtsp_down_until == 0.0
+    assert len(starts) == 7 and webrtc._rtsp_down_until == {}
     assert (await offer("rtsp")).startswith("Relay rejected the offer")
-    assert len(starts) == 7 and webrtc._rtsp_down_until == 0.0
+    assert len(starts) == 8 and webrtc._rtsp_down_until == {}
 
 
 def main() -> int:
     asyncio.run(run())
-    print("PASS: a failed RTSP relay skips ffmpeg for 120 s; retry=1, the window ending and a ready relay lift it")
+    print("PASS: a failed RTSP relay skips ffmpeg for 120 s for its source only; "
+          "retry=1, the window ending and a ready relay lift it")
     return 0
 
 
