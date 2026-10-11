@@ -205,17 +205,25 @@ function SearchMosaic({ show, schedule, network, snapshot, stageRef }) {
 }
 
 /**
- * The track is lost. Three plain statements, one after another, each staying
- * up as the next arrives: nobody has seen it, how far it could have gone,
- * and what the search has been widened to.
+ * The track is lost. Plain statements, one after another, each staying up as
+ * the next arrives: nobody has seen it, how far it could have gone, what the
+ * search has been widened to, then the false match -- a camera in the wider
+ * search reads a plate one character off, and it is turned down.
  */
-function LostPanel({ schedule, network, snapshot }) {
+function LostPanel({ show, schedule, network, snapshot }) {
   const stop = schedule.stops[snapshot.stop];
   const here = cameraLabel(network.nodes.find((n) => n.id === stop.nodeId));
   const neighbours = stop.alerted.length;
   const kmh = Math.round(stop.speed * 3.6);
   const seconds = Math.round(stop.reckonAt - stop.lock);
   const could = Math.round(stop.could / 10) * 10;
+  const decoyNode = network.nodes.find((n) => n.id === stop.decoyNodeId);
+  const decoyLabel = decoyNode ? cameraLabel(decoyNode) : "";
+  // The same still the neighbour tiles would give that stand-in camera.
+  const decoyStill = useMemo(() => {
+    const seeds = network.nodes.filter((n) => !n.stop).map((n) => n.id);
+    return show.decoys.length > 0 ? show.decoys[Math.max(0, seeds.indexOf(stop.decoyNodeId)) % show.decoys.length] : null;
+  }, [show, network, stop]);
   const steps = [
     {
       title: "No nearby camera has seen the vehicle",
@@ -230,16 +238,39 @@ function LostPanel({ schedule, network, snapshot }) {
       detail: `Past the neighbours to the cameras two links out, then every camera within ${stop.wideRadius} m that the vehicle has not already passed: ${stop.widened.length} more switched on.`,
     },
   ];
+  if (decoyNode) {
+    steps.push(
+      {
+        title: `${decoyLabel} read a similar plate`,
+        detail: `It differs from ${show.plate} in one character. It is checked before anyone is alerted.`,
+        read: true,
+      },
+      {
+        title: "Not the vehicle",
+        detail: `${stop.decoyPlate} is a different registration, so the alert is not raised. ${decoyLabel} keeps searching with the rest.`,
+      },
+    );
+  }
   return (
     <div className="wow-lost">
       <p className="wow-kicker">Track lost after {here}</p>
-      <ol>
+      <ol data-steps={steps.length} data-beat={snapshot.beat}>
         {steps.map((step, i) => (
           <li key={step.title} className={i <= snapshot.beat ? (i === snapshot.beat ? "is-in is-now" : "is-in") : ""}>
             <span className="wow-lost-num">{i + 1}</span>
             <div>
               <h3>{step.title}</h3>
               <p>{step.detail}</p>
+              {step.read && (
+                <figure className="wow-lost-read" data-rejected={snapshot.beat >= 4}>
+                  {decoyStill && <img src={ASSETS + decoyStill} alt="" draggable={false} />}
+                  <figcaption>
+                    <span>{decoyLabel}</span>
+                    <PlateRead read={stop.decoyPlate} target={show.plate} size="lg" />
+                    <span>{snapshot.beat >= 4 ? "Different plate" : "Checking"}</span>
+                  </figcaption>
+                </figure>
+              )}
             </div>
           </li>
         ))}
@@ -310,7 +341,7 @@ function Outro({ show, schedule, beat }) {
         {metrics.jumps > 0 &&
           " Once, no neighbour saw the vehicle at all: the search was widened by distance, and a camera on another road found it."}
       </p>
-      <p className="wow-outro-replay">Replaying in {Math.max(1, beat)}s</p>
+      <p className="wow-outro-replay">Back to the watchlist in {Math.max(1, beat)}s</p>
     </div>
   );
 }
@@ -496,7 +527,7 @@ export default function FeedPanel({ show, schedule, network, snapshot, subscribe
       {phase === "search" && (
         <SearchMosaic show={show} schedule={schedule} network={network} snapshot={snapshot} stageRef={stageRef} />
       )}
-      {phase === "lost" && <LostPanel schedule={schedule} network={network} snapshot={snapshot} />}
+      {phase === "lost" && <LostPanel show={show} schedule={schedule} network={network} snapshot={snapshot} />}
       {phase === "intro" && <Intro show={show} schedule={schedule} beat={snapshot.beat} />}
       {phase === "outro" && <Outro show={show} schedule={schedule} beat={snapshot.beat} />}
     </div>

@@ -29,7 +29,7 @@ function activeStep(phase) {
 }
 
 /** One plain sentence for what is happening right now. */
-function narrate({ snapshot, schedule, show, network }) {
+function narrate({ snapshot, schedule, show, network, watchlisted }) {
   const { phase, stop, beat, running } = snapshot;
   const byId = new Map(network.nodes.map((n) => [n.id, n]));
   const timing = schedule.stops[stop];
@@ -39,6 +39,13 @@ function narrate({ snapshot, schedule, show, network }) {
   const next = timing.isLast ? null : cameraLabel(byId.get(schedule.stops[stop + 1].nodeId));
 
   if (phase === "intro") {
+    // The first moment after the plate is typed: say that it was taken.
+    if (watchlisted && beat === 0) {
+      return {
+        kicker: "Added to the watchlist",
+        text: `${show.plate} is now being looked for.`,
+      };
+    }
     return {
       kicker: "Before the first sighting",
       text: `${total} cameras, and only one of them is reading plates.`,
@@ -76,6 +83,19 @@ function narrate({ snapshot, schedule, show, network }) {
     };
   }
   if (phase === "lost") {
+    const decoy = byId.get(timing.decoyNodeId);
+    if (beat === 3) {
+      return {
+        kicker: "Possible match",
+        text: `${cameraLabel(decoy)} read ${timing.decoyPlate}, one character off ${show.plate}. Checking it before anyone is alerted.`,
+      };
+    }
+    if (beat === 4) {
+      return {
+        kicker: "Not the vehicle",
+        text: `${timing.decoyPlate} is a different registration. The alert is not raised; the widened search keeps going.`,
+      };
+    }
     if (beat >= 2) {
       return {
         kicker: "Wider search",
@@ -152,12 +172,84 @@ function Journey({ show, schedule, network, snapshot, onJump }) {
   );
 }
 
+/** Capitals only, no spaces or hyphens: "gj-14 s 5619" is the same plate as "GJ14S5619". */
+function normalisePlate(text) {
+  return text.toUpperCase().replace(/[\s-]/g, "");
+}
+
+/**
+ * Where the page waits: over the dimmed page, held at T=0, until it is told
+ * which plate to look for. The footage was read for one plate, so any other
+ * is turned away honestly rather than played as if it had been found.
+ */
+function WatchlistCard({ plate, onMatch }) {
+  const [value, setValue] = useState("");
+  const [message, setMessage] = useState("");
+
+  function submit(event) {
+    event.preventDefault();
+    const entered = normalisePlate(value);
+    if (entered === plate) onMatch();
+    else setMessage(entered ? `No camera in this footage has seen ${entered}.` : "Type the registration number to look for.");
+  }
+
+  return (
+    <div className="wow-gate">
+      <form className="wow-gate-card" role="dialog" aria-modal="true" aria-labelledby="wow-gate-title" onSubmit={submit}>
+        <p className="wow-kicker">Watchlist</p>
+        <h2 id="wow-gate-title">Which vehicle are we looking for?</h2>
+        <input
+          type="text"
+          value={value}
+          onChange={(event) => {
+            setValue(event.target.value.toUpperCase());
+            setMessage("");
+          }}
+          maxLength={12}
+          placeholder="Registration number"
+          aria-label="Registration number"
+          aria-invalid={Boolean(message)}
+          autoComplete="off"
+          autoCapitalize="characters"
+          spellCheck={false}
+          autoFocus
+        />
+        <p className="wow-gate-note" role="alert">
+          {message}
+        </p>
+        <button type="submit" className="wow-gate-go">
+          Start tracking
+        </button>
+      </form>
+    </div>
+  );
+}
+
+/** ?t=<seconds> is a rehearsal: it skips the watchlist card and starts there. */
+function rehearsalAt() {
+  const params = new URLSearchParams(window.location.search);
+  const at = Number(params.get("t"));
+  return params.has("t") && Number.isFinite(at) ? at : null;
+}
+
 function Show({ show, network }) {
   const videosRef = useRef([]);
   const rootRef = useRef(null);
   const schedule = useMemo(() => buildSchedule(show, network), [show, network]);
-  const clock = useShowClock(schedule, network, videosRef);
-  const { snapshot, playing, toggle, restart, jumpToStop, seek } = clock;
+  // Held at T=0 behind the watchlist card until the plate is typed. A
+  // rehearsal (?t=) goes straight in; the summary ending, or R, comes back.
+  const [started, setStarted] = useState(() => rehearsalAt() !== null);
+  const [watchlisted, setWatchlisted] = useState(false);
+  const backToCard = useCallback(() => {
+    setStarted(false);
+    setWatchlisted(false);
+  }, []);
+  const clock = useShowClock(schedule, network, videosRef, { hold: !started, onEnd: backToCard });
+  const { snapshot, playing, toggle, jumpToStop, seek, restart: rewind } = clock;
+  const restart = useCallback(() => {
+    rewind();
+    backToCard();
+  }, [rewind, backToCard]);
   // The vehicle map from above, as imagery; M swaps it for the street map.
   const [satellite, setSatellite] = useState(true);
 
@@ -168,10 +260,10 @@ function Show({ show, network }) {
     // would undo the first.
     if (startedRef.current) return;
     startedRef.current = true;
-    const params = new URLSearchParams(window.location.search);
-    const at = Number(params.get("t"));
-    if (params.has("t") && Number.isFinite(at)) seek(at);
-    if (params.has("paused")) toggle();
+    const at = rehearsalAt();
+    if (at === null) return;
+    seek(at);
+    if (new URLSearchParams(window.location.search).has("paused")) toggle();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -184,6 +276,8 @@ function Show({ show, network }) {
     function onKey(event) {
       if (event.altKey || event.ctrlKey || event.metaKey) return;
       if (event.target instanceof HTMLElement && /INPUT|TEXTAREA|SELECT/.test(event.target.tagName)) return;
+      // Nothing to control while the page is waiting for a plate.
+      if (!started) return;
       const key = event.key.toLowerCase();
       if (key === " ") toggle();
       else if (key === "r") restart();
@@ -196,9 +290,9 @@ function Show({ show, network }) {
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [toggle, restart, fullscreen, jumpToStop, snapshot.stop, snapshot.phase]);
+  }, [started, toggle, restart, fullscreen, jumpToStop, snapshot.stop, snapshot.phase]);
 
-  const line = narrate({ snapshot, schedule, show, network });
+  const line = narrate({ snapshot, schedule, show, network, watchlisted });
   const step = activeStep(snapshot.phase);
   const total = network.nodes.length;
 
@@ -280,6 +374,16 @@ function Show({ show, network }) {
           <NetworkMap schedule={schedule} network={network} snapshot={snapshot} subscribe={clock.subscribe} />
         </div>
       </div>
+
+      {!started && (
+        <WatchlistCard
+          plate={show.plate}
+          onMatch={() => {
+            setWatchlisted(true);
+            setStarted(true);
+          }}
+        />
+      )}
     </div>
   );
 }

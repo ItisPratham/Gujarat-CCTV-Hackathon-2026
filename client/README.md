@@ -78,12 +78,15 @@ The visual and interaction direction is documented in [`/DESIGN.md`](../DESIGN.m
 
 A self-running demo page, reachable only by URL: `http://localhost:5175/live/wow`. It is not in the navigation, renders outside the console shell, and calls no API, so it opens whether or not the backend is running or anyone is signed in.
 
+The page does not start by itself. It opens held at the start behind a *Watchlist* card that asks which vehicle to look for. Type the plate the footage was baked for (capitals, spaces and hyphens do not matter) and Enter or *Start tracking* begins the show. Any other plate is refused with "No camera in this footage has seen ...": the footage was read for one plate, so there is nothing else to find. When the summary at the end has had its time, or on `R`, the page comes back to the card.
+
 The idea it demonstrates: instead of reading plates on every camera all the time, a camera that confirms a watched vehicle alerts only the cameras one link away, and only those switch ANPR on. The page replays one vehicle passing seven cameras and shows, side by side, the footage, the vehicle on a map, and what every camera in the network is doing.
 
 What is real and what is staged, so nobody has to guess:
 
 - **Real:** the footage, and every box and plate read drawn on it. They come from this project's own detector and plate reader (`multi-object-tracking/plates.py`), run over the clips beforehand by `multi-object-tracking/wow_bake.py`. The plate text shown is what was read, including the reads that came up one character short.
 - **Staged:** the camera network. Only the numbered cameras have footage; the rest are stand-ins that show how a sighting's neighbours behave. Nothing is inferred live, and no worker is started or stopped.
+- **Staged, too: the false match.** On the one leg where the road is not known (camera 6 to 7), after the widened search goes out, a stand-in camera in it "reads" a plate one character off the watched one, and the page shows it being checked and turned down before camera 7 finds the vehicle. That near-miss plate (the watched plate with its last character moved on by one) and the still beside it (one of the stand-in stills in `show.json`) are produced by the page; no detector read them. It shows the behaviour (a near-miss is checked, not alerted on); it is not a measured false-match rate.
 - **The times on screen** are the system clock: each sighting is stamped with the moment it plays, so the page reads as happening now. The page itself no longer says that it is a replay; this section is where that is written down, and it is worth saying aloud when presenting.
 
 Between two cameras nobody is watching the vehicle, and the page shows that rather than hiding it: the trail on the map is solid only where a camera could see the road, dotted where the position is an estimate, and the marker changes with it. When the vehicle is overdue at every alerted camera the estimate is withdrawn altogether, and the map shows only where it was last seen and a circle for how far it could have gone since. Both maps are north-up and can be dragged and zoomed; once moved, a map stops re-framing itself.
@@ -127,7 +130,7 @@ The stand-in cameras and the links between cameras are not drawn: they are gener
 
 ### Keys
 
-`Space` pause, `R` restart, `←` `→` previous and next camera, `F` full screen, `M` satellite or street map. The on-screen transport buttons appear when the pointer is on the header. For rehearsing one moment, `?t=<seconds>` starts there and `&paused` holds it.
+`Space` pause, `R` restart, `←` `→` previous and next camera, `F` full screen, `M` satellite or street map. The on-screen transport buttons appear when the pointer is on the header. For rehearsing one moment, `?t=<seconds>` skips the watchlist card and starts there, and `&paused` (with `?t=`) holds it.
 
 ### Limits
 

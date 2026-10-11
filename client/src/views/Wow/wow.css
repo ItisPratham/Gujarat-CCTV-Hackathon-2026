@@ -852,6 +852,65 @@
   color: var(--w-text-2);
 }
 
+/* The false match inside the lost panel: the camera's still and what it read,
+   the differing character marked red by the plate. */
+
+.wow-lost ol[data-steps="5"] {
+  gap: clamp(8px, 1.6vh, 18px);
+}
+
+.wow-lost ol[data-steps="5"] h3 {
+  font-size: clamp(17px, 1.9vw, 30px);
+}
+
+/* Once the false match is up, the earlier steps keep their titles and give up
+   their detail line, so all five fit. */
+.wow-lost ol[data-beat="3"] li:not(.is-now) p,
+.wow-lost ol[data-beat="4"] li:not(.is-now) p {
+  display: none;
+}
+
+.wow-lost-read {
+  display: flex;
+  align-items: center;
+  gap: clamp(10px, 1.2vw, 18px);
+  width: fit-content;
+  margin-top: 8px;
+  padding: 6px 14px 6px 6px;
+  border: 1px solid hsl(4 86% 70% / 0.55);
+  background: hsl(222 32% 4% / 0.6);
+  transition: border-color 400ms;
+}
+
+.wow-lost-read img {
+  height: clamp(48px, 8vh, 84px);
+  aspect-ratio: 16 / 9;
+  object-fit: cover;
+  filter: saturate(0.6) brightness(0.75);
+}
+
+.wow-lost-read figcaption {
+  display: grid;
+  gap: 5px;
+  font-family: var(--w-mono);
+  font-size: clamp(9.5px, 0.8vw, 12px);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--w-text-3);
+}
+
+.wow-lost-read figcaption > span:last-child {
+  color: var(--w-amber);
+}
+
+.wow-lost-read[data-rejected="true"] {
+  border-color: var(--w-line);
+}
+
+.wow-lost-read[data-rejected="true"] figcaption > span:last-child {
+  color: hsl(4 86% 70%);
+}
+
 .wow-found {
   position: absolute;
   left: 50%;
@@ -883,6 +942,96 @@
 .wow-found-text strong {
   color: var(--w-amber);
   font-weight: 600;
+}
+
+/* ------------------------------------------------------ watchlist card */
+
+/* Over the whole page, which stays visible and dimmed behind it. */
+
+.wow-gate {
+  position: absolute;
+  inset: 0;
+  z-index: 60;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: hsl(222 32% 4% / 0.74);
+  backdrop-filter: blur(5px) saturate(0.7);
+  animation: wow-fade 260ms var(--w-ease-out);
+}
+
+.wow-gate-card {
+  display: grid;
+  gap: 14px;
+  width: min(460px, 100%);
+  padding: 28px 30px 26px;
+  border: 1px solid hsl(38 92% 60% / 0.5);
+  background: hsl(222 26% 6.5% / 0.96);
+  box-shadow: 0 0 60px -14px hsl(38 92% 60% / 0.45);
+  animation: wow-rise 380ms var(--w-ease-out);
+}
+
+.wow-gate-card .wow-kicker {
+  color: var(--w-amber);
+}
+
+.wow-gate-card h2 {
+  font-size: 26px;
+}
+
+.wow-gate-card input {
+  width: 100%;
+  padding: 12px 14px;
+  border: 1px solid var(--w-line);
+  border-radius: 2px;
+  background: var(--w-ink-800);
+  color: var(--w-text);
+  font-family: var(--w-mono);
+  font-size: 22px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+
+.wow-gate-card input::placeholder {
+  font-size: 14px;
+  letter-spacing: 0.04em;
+  text-transform: none;
+  color: var(--w-text-3);
+}
+
+.wow-gate-card input:focus {
+  outline: none;
+  border-color: var(--w-amber);
+  box-shadow: 0 0 0 3px var(--w-amber-soft);
+}
+
+.wow-gate-note {
+  min-height: 1.4em;
+  font-size: 13px;
+  color: hsl(4 86% 70%);
+}
+
+.wow-gate-go {
+  padding: 12px 16px;
+  border: 0;
+  border-radius: 2px;
+  background: var(--w-amber);
+  color: var(--w-ink-950);
+  font-family: var(--w-mono);
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+
+.wow-gate-go:hover {
+  background: hsl(38 92% 68%);
+}
+
+.wow-gate-go:focus-visible {
+  outline: 2px solid var(--w-text);
+  outline-offset: 2px;
 }
 
 /* ---------------------------------------------------------- intro, outro */
@@ -1568,6 +1717,32 @@
 
 .wow-node[data-state="spotted"] .wow-node-name {
   color: var(--w-green);
+}
+
+/* A camera that has read a plate one character off the watched one, while it
+   is being checked. Still amber underneath (it is searching); red on top. */
+
+.wow-node[data-flagged="true"] {
+  z-index: 4;
+}
+
+.wow-node[data-flagged="true"] .wow-node-core {
+  width: 19px;
+  height: 19px;
+  background: hsl(4 86% 62%);
+  box-shadow:
+    0 0 0 4px hsl(4 86% 62% / 0.25),
+    0 0 22px hsl(4 86% 62% / 0.9);
+}
+
+.wow-node[data-flagged="true"] .wow-node-ring {
+  border: 2px solid hsl(4 86% 62%);
+  animation: wow-ring 1.1s var(--w-ease-out) infinite;
+}
+
+.wow-node[data-flagged="true"] .wow-node-name {
+  opacity: 1;
+  color: hsl(4 86% 70%);
 }
 
 .wow-node[data-state="passed"] .wow-node-core {

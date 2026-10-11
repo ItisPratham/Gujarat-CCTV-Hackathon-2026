@@ -172,8 +172,14 @@ export default function NetworkMap({ schedule, network, snapshot, subscribe }) {
       map.getSource("net-edges")?.setData(edgeFeatures(network, snapshot.states, snapshot.links));
     };
     state.pushEdges();
-    for (const { id, el } of markersRef.current) el.dataset.state = snapshot.states[id] || "idle";
-  }, [network, snapshot.states, snapshot.links]);
+    // The camera that has read a near-miss plate is marked while it is being
+    // checked; it is still only "armed", never "spotted".
+    const flagged = snapshot.phase === "lost" && snapshot.beat === 3 ? schedule.stops[snapshot.stop].decoyNodeId : null;
+    for (const { id, el } of markersRef.current) {
+      el.dataset.state = snapshot.states[id] || "idle";
+      el.dataset.flagged = id === flagged ? "true" : "false";
+    }
+  }, [network, schedule, snapshot.states, snapshot.links, snapshot.phase, snapshot.beat, snapshot.stop]);
 
   // Per frame: each alert as a point of light on its link, and the widening
   // search as a circle.
