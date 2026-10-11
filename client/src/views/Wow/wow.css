@@ -353,8 +353,9 @@
   position: relative;
   justify-self: center;
   /* As wide as the column allows, but never so tall that the narration and
-     the journey strip below it are squeezed out. */
-  width: min(100%, calc((100vh - 316px) * 16 / 9));
+     the journey strip below it are squeezed out. Under 720px of height the
+     journey cards give up theirs first, and the picture holds at 404px. */
+  width: min(100%, calc(max(100vh - 316px, min(100vh - 250px, 404px)) * 16 / 9));
   aspect-ratio: 16 / 9;
   overflow: hidden;
   border: 1px solid var(--w-line);
@@ -435,7 +436,10 @@
   top: 12px;
   left: 12px;
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
+  /* Clear of "Looking for" on the right. */
+  max-width: calc(100% - 250px);
 }
 
 .wow-cam-badge,
@@ -532,9 +536,10 @@
 .wow-hud-bl {
   left: 12px;
   bottom: 12px;
-  max-width: 46%;
   padding: 6px 10px;
   font-size: 12.5px;
+  /* One line, so it stays below the "found" card. */
+  white-space: nowrap;
   color: var(--w-text-2);
   animation: wow-rise 300ms var(--w-ease-out);
 }
@@ -821,8 +826,9 @@
 .wow-lost-num {
   display: grid;
   place-items: center;
-  width: clamp(30px, 2.6vw, 44px);
-  height: clamp(30px, 2.6vw, 44px);
+  /* On a short window the picture is sized by height; so are these. */
+  width: clamp(30px, min(2.6vw, 5vh), 44px);
+  height: clamp(30px, min(2.6vw, 5vh), 44px);
   border: 1.5px solid var(--w-text-3);
   border-radius: 50%;
   font-family: var(--w-mono);
@@ -861,6 +867,13 @@
 
 .wow-lost ol[data-steps="5"] h3 {
   font-size: clamp(17px, 1.9vw, 30px);
+}
+
+/* Until the false match is up, its two steps take no room: out of the flow
+   rather than hidden, so they still fade in. */
+.wow-lost li:nth-child(4):not(.is-in),
+.wow-lost li:nth-child(4):not(.is-in) + li {
+  position: absolute;
 }
 
 /* Once the false match is up, the earlier steps keep their titles and give up
@@ -2330,6 +2343,12 @@
   .wow-meter-of small {
     display: none;
   }
+
+  /* The plate crop gives way before the read is pushed out of its box. */
+  .wow-confirm img {
+    flex-shrink: 1;
+    min-width: 0;
+  }
 }
 
 @media (max-width: 1240px) {
@@ -2341,5 +2360,21 @@
 @media (max-width: 1020px) {
   .wow-steps {
     display: none;
+  }
+}
+
+/* Too narrow for two columns: one column, and the page scrolls. */
+@media (max-width: 900px) {
+  .wow[data-phase] {
+    display: block;
+    overflow-y: auto;
+  }
+
+  .wow-main {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .wow-right {
+    grid-template-rows: 320px 420px;
   }
 }

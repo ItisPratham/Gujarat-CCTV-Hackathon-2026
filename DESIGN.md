@@ -462,9 +462,13 @@ in §3.2, which are also non-flat. Affordance gets depth; content does not.
 
 ### 6.4 Responsive floor
 
-The rail collapses to a top bar under 900px, the Live grid drops from three
-columns to two to one, and every table gets a horizontal scroll container
-rather than shrinking its type. The console is a desk product; mobile must
+The rail narrows from 248px to 200px under 1100px. The top bar, which the
+operator can pick instead of the rail, moves its links to a second row under
+1180px. The Live grid drops from three columns to two to one once a tile would
+be narrower than 280px, and every table gets a horizontal scroll container
+rather than shrinking its type. Under 1400px the Alerts table hides Reason and
+Confidence and pins its action buttons to the right edge, so they stay in view
+while the rest scrolls. The console is a desk product; mobile must
 remain usable, not optimal.
 
 ## 7. Component rules

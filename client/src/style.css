@@ -359,6 +359,10 @@ h4 { font-size: var(--fs-body); letter-spacing: 0; line-height: 1.3; }
   grid-template-areas: "rail main" "status status";
 }
 
+@media (max-width: 1100px) {
+  .app-shell.layout-vertical { --rail-w: 200px; }
+}
+
 .app-shell.layout-horizontal {
   grid-template-columns: minmax(0, 1fr);
   grid-template-rows: auto minmax(0, 1fr) auto;
@@ -598,7 +602,7 @@ h4 { font-size: var(--fs-body); letter-spacing: 0; line-height: 1.3; }
   display: none;
 }
 
-@media (min-width: 1280px) {
+@media (min-width: 1366px) {
   .app-topbar .theme-toggle-label {
     display: inline;
   }
@@ -627,6 +631,12 @@ main {
   max-width: 1400px;
 }
 
+/* Room to scroll the last row out from under Copilot and Logs. */
+.live-page:not(.is-focused),
+.alerts-shell {
+  padding-bottom: 72px;
+}
+
 .live-page-header {
   padding: 2px 0 4px;
 }
@@ -642,7 +652,7 @@ main {
   -webkit-backdrop-filter: blur(12px);
 }
 
-@media (max-width: 900px) {
+@media (max-width: 1180px) {
   .app-topbar {
     flex-wrap: wrap;
     min-height: auto;
@@ -651,7 +661,7 @@ main {
   }
   .topbar-nav {
     order: 3;
-    width: 100%;
+    flex: 1 0 100%;
     justify-content: flex-start;
     border-top: 1px solid color-mix(in srgb, var(--border) 40%, transparent);
     min-height: 44px;
@@ -1337,7 +1347,7 @@ tr:hover td { background: var(--accent-bg); }
 }
 .hint-warn { color: var(--degraded); }
 
-#map { height: 620px; border-radius: var(--radius); border: 1px solid var(--border); }
+#map { height: clamp(360px, calc(100dvh - 260px), 620px); border-radius: var(--radius); border: 1px solid var(--border); }
 .map-layout { display: flex; gap: 16px; }
 .map-layout #map { flex: 1; }
 .coverage-toggle { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: 13px; }
@@ -1941,6 +1951,7 @@ tr.row-hover td { background: var(--accent-bg); }
 }
 
 .live-view-toggles {
+  margin-left: auto;
   display: inline-flex;
   align-items: center;
   gap: 2px;
@@ -1989,6 +2000,9 @@ tr.row-hover td { background: var(--accent-bg); }
   display: flex;
   gap: 16px;
   align-items: flex-start;
+  /* A gutter for the workspace toggle, only while the wall reaches the edge
+     (the page is narrower than its 1400px cap). */
+  margin-right: clamp(0px, (1400px - 100%) * 999, 56px);
 }
 
 .live-main {
@@ -2044,7 +2058,8 @@ tr.row-hover td { background: var(--accent-bg); }
 }
 
 .live-grid {
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  /* Three columns while each can be 280px wide, then two, then one. */
+  grid-template-columns: repeat(auto-fill, minmax(max(280px, calc((100% - 26px) / 3)), 1fr));
 }
 
 .live-grid.live-grid-compact {
@@ -2639,7 +2654,6 @@ tr.row-hover td { background: var(--accent-bg); }
 
 .camera-tile-bottom {
   background: linear-gradient(0deg, hsl(215 40% 4% / 0.88), transparent);
-  flex-wrap: wrap;
 }
 
 .camera-tile-id {
@@ -2999,7 +3013,7 @@ meter { color-scheme: dark; }
 /* -------------------------------------------------------------------------
    Live logs panel (floating icon + expandable, tabbed, scrollable stream)
    ------------------------------------------------------------------------- */
-.logs-root { position: fixed; right: 18px; bottom: 18px; z-index: 3000; }
+.logs-root { position: fixed; right: 18px; bottom: 44px; z-index: 3000; }
 
 .logs-fab {
   display: inline-flex; align-items: center; gap: 8px;
@@ -4492,14 +4506,12 @@ dialog.modal::backdrop {
 }
 
 .registry-mapbox {
-  min-height: 520px;
   flex: 1;
 }
 
 #map.registry-mapbox,
 #map {
   width: 100%;
-  min-height: 520px;
 }
 
 .mapbox-missing {
@@ -5155,11 +5167,17 @@ dialog.modal::backdrop {
 .landing-cinematic .landing-access-card { border-radius:18px; }
 .landing-cinematic .landing-footer { background:rgba(2,5,11,.78); border-top-color: color-mix(in srgb, var(--entity) 12%, transparent); }
 
+/* Short windows: keep the call to action above the fold. */
+@media (min-width: 1101px) and (max-height: 700px) {
+  .landing-cinematic .landing-hero { padding-top: 24px; align-items: start; }
+  .landing-cinematic .landing-hero h1 { font-size: clamp(3.1rem, 11vh, 6rem); }
+}
 @media (max-width: 1100px) {
   .landing-cinematic .landing-hero { grid-template-columns: 1fr; padding-top:50px; }
   .landing-cinematic .landing-hero-copy { max-width:760px; }
   .landing-command-stage { min-height:570px; margin-top:-10px; }
   .surveillance-core { width:min(520px,78vw); }
+  .landing-float-layer { display: none; }
 }
 @media (max-width: 720px) {
   .landing-cinematic .landing-header-inner { padding-inline:18px; }
@@ -6241,12 +6259,33 @@ dialog.modal::backdrop {
   font-family: var(--font-mono);
 }
 
-@media (max-width: 900px) {
+@media (max-width: 1400px) {
   .alerts-table thead th:nth-child(3),
   .alerts-table td.alerts-td-reason,
   .alerts-table thead th:nth-child(5),
   .alerts-table td.alerts-td-conf {
     display: none;
+  }
+  /* If the table still scrolls sideways, the actions stay in view. `table`
+     clips its overflow, which would make it the sticky box, so that is undone
+     here (the wrap still clips the corners). The pinned cell needs an opaque
+     fill, so the table goes flat to match it and the cell repeats the row
+     tints: hover is tinted on both the row and the cell, hence twice. */
+  .alerts-table { overflow: visible; background: var(--ink-800); }
+  .alerts-table thead th:last-child,
+  .alerts-td-actions {
+    position: sticky;
+    right: 0;
+  }
+  .alerts-td-actions { background: var(--ink-800) padding-box; }
+  .alerts-table tbody tr:hover .alerts-td-actions {
+    background:
+      linear-gradient(var(--accent-bg), var(--accent-bg)),
+      linear-gradient(var(--accent-bg), var(--accent-bg)),
+      var(--ink-800);
+  }
+  .alerts-table tbody tr.is-new .alerts-td-actions {
+    background: linear-gradient(var(--degraded-soft), var(--degraded-soft)), var(--ink-800);
   }
 }
 
@@ -7243,8 +7282,14 @@ dialog.modal::backdrop {
   font-family: var(--font-display);
   font-size: var(--fs-body);
   font-weight: 500;
+  white-space: nowrap;
   cursor: pointer;
   transition: color 0.15s ease;
+}
+
+@media (max-width: 1100px) {
+  .admin-tabs { overflow-x: auto; overflow-y: hidden; }
+  .admin-tabs button { flex: 0 0 auto; }
 }
 
 .admin-tabs button:hover {
@@ -8347,7 +8392,7 @@ button.primary:not(.secondary):not(.theme-toggle),
    -------------------------------------------------------------------------- */
 
 .copilot-fab {
-  position: fixed; right: 18px; bottom: 66px; z-index: 3001;
+  position: fixed; right: 18px; bottom: 92px; z-index: 3001;
   display: inline-flex; align-items: center; gap: 8px;
   padding: 9px 14px; border-radius: 999px; cursor: pointer;
   background: var(--panel); color: var(--text);
@@ -8457,7 +8502,7 @@ button.primary:not(.secondary):not(.theme-toggle),
 .copilot-send:disabled { opacity: 0.45; cursor: default; }
 
 @media (max-width: 767px) {
-  .copilot-fab { right: 12px; bottom: 62px; }
+  .copilot-fab { right: 12px; bottom: 88px; }
 }
 
 
@@ -9062,7 +9107,7 @@ button.primary:not(.secondary):not(.theme-toggle),
   min-height: 0;
 }
 
-.rail-section {
+.rail .rail-section {
   display: flex;
   flex-direction: column;
   min-height: 0;
@@ -9072,7 +9117,7 @@ button.primary:not(.secondary):not(.theme-toggle),
   background: color-mix(in srgb, var(--ink-800) 85%, transparent);
 }
 
-[data-theme="light"] .rail-section { background: #ffffff; }
+[data-theme="light"] .rail .rail-section { background: #ffffff; }
 
 .rail-head {
   display: flex;
@@ -9580,7 +9625,7 @@ button.primary:not(.secondary):not(.theme-toggle),
   position: fixed;
   z-index: 2500;
   right: 18px;
-  bottom: 118px;
+  bottom: 144px;
   display: flex;
   flex-direction: column;
   align-items: flex-end;
