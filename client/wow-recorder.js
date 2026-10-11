@@ -29,12 +29,14 @@ function isDraft(value) {
   );
 }
 
-export default function wowRecorder() {
+// `dir` is where public/wow lives; defaults to the serving app's own public/wow.
+// frontend-v3 passes client's, so both consoles write the one network.json.
+export default function wowRecorder({ dir } = {}) {
   return {
     name: "wow-recorder",
     apply: "serve",
     configureServer(server) {
-      const target = path.resolve(server.config.root, "public", "wow", "network.json");
+      const target = path.resolve(dir ?? path.join(server.config.root, "public", "wow"), "network.json");
       server.middlewares.use(ENDPOINT, (request, response) => {
         const reply = (status, body) => {
           response.statusCode = status;

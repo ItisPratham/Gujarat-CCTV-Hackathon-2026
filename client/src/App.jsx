@@ -31,6 +31,7 @@ import LogsPanel from "./components/LogsPanel.jsx";
 import BrandMark from "./components/BrandMark.jsx";
 import StatusStrip from "./components/StatusStrip.jsx";
 import { ToastProvider, useToast } from "./components/Toast.jsx";
+import { useDemoModeShortcut } from "./hooks/useDemoModeShortcut.js";
 import { useFormValidationTheme } from "./hooks/useFormValidationTheme.js";
 import { useAnalyticsStatus } from "./lib/analyticsStatus.js";
 import { setSoundEnabled, useSoundEnabled } from "./lib/notifications.js";
@@ -241,6 +242,7 @@ function TopbarLiveStatus() {
 function AuthenticatedShell() {
   const location = useLocation();
   const { user, logout } = useAuth();
+  useDemoModeShortcut(user, useToast());
   const canAdminister = isSuperAdmin(user) || isDepartmentAdmin(user);
   const [navLayout, setNavLayout] = useState(() => {
     try {

@@ -14,7 +14,7 @@ A second operator console, alongside `frontend-v3/`. It provides the registry an
 | `src/views/Alerts/` | Alert queue with acknowledge/resolve |
 | `src/views/Watchlist/` | Watchlist CRUD and bulk import |
 | `src/views/Investigate/` | Recording upload, ingest runs, plate and person search, bbox overlay player |
-| `src/views/Admin/` | Access administration, catalogue sources, and the demo/government mode toggles when the backend has those modes (they are hidden otherwise) |
+| `src/views/Admin/` | Access administration, catalogue sources, and the demo/government mode toggles when the backend has those modes (they are hidden otherwise); super admins can also flip demo mode from any page with Alt+Shift+D |
 | `src/views/Auth/` | Sign-in and registration request |
 | `src/context/` | Auth, cameras, alerts, departments — shared state |
 | `src/hooks/` | HLS and WebRTC players, polling, visibility, GSAP reveals |
@@ -103,6 +103,8 @@ The clips and the baked detections are **not in Git**: the footage shows bystand
    This needs the workers' virtual environment (`requirements.txt` in that folder) and `ffmpeg` on `PATH`; the detector checkpoint is downloaded on first use. Budget a few minutes with a GPU and much longer without. The script names any clip that is missing before it starts. Which clips are used, and which seconds of each, is the `STOPS` table at the top of the script. A bake on different hardware can lock a frame or two earlier or later than another machine's.
 
 Either way the maps also need `VITE_MAPBOX_TOKEN` in `client/.env`.
+
+`frontend-v3` (port 5174, the console the backend serves from `frontend-v3/dist`) serves the same pages, `/live/wow` and `/live/wow/draw`, from this same source: `frontend-v3/src/App.jsx` imports `client/src/views/Wow/` directly, and `frontend-v3/vite.config.js` serves `/wow/*` from `client/public/wow/` in dev, copies it into `dist/wow` on build when present, and reads `VITE_MAPBOX_TOKEN` from `client/.env`. There is one folder of footage and one token file for both consoles. After a production build the backend serves the pages at `/live/wow` through its SPA fallback.
 
 ### Cameras and route: `/live/wow/draw`
 

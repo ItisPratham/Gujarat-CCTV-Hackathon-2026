@@ -617,6 +617,7 @@ export default function AdminView() {
                   Active since {new Date(demoMode.activated_at).toLocaleString()} — {demoMode.camera_count} camera(s), plate {demoMode.plate}.
                 </p>
               )}
+              <p className="hint">Shortcut: Alt+Shift+D, from any page.</p>
             </div>
             <label className="switch" title={demoMode?.enabled ? "Turn demo mode off" : "Turn demo mode on"}>
               <input

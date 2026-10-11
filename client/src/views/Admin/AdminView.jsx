@@ -1012,7 +1012,7 @@ export default function AdminView() {
               </div>
               <div className="admin-system-card-body">
                 <strong>Demo mode</strong>
-                <p>Rehearsal cameras with synthetic footage and a sample watchlist plate.</p>
+                <p>Rehearsal cameras with synthetic footage and a sample watchlist plate. Shortcut: Alt+Shift+D.</p>
                 {demoMode?.enabled && (
                   <small>
                     Active — {demoMode.camera_count} camera(s), plate {demoMode.plate}
