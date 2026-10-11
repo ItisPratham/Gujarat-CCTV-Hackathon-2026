@@ -247,6 +247,18 @@ export default function RecordingDetailView() {
         </table>
       )}
 
+      {/* Above the track table, not under it: with 60 tracks the player used to
+          mount some 4,000px below the "View clip" button that opened it. */}
+      {activeTrack && (
+        <TrackOverlayPlayer
+          recordingId={recording.id}
+          runId={activeTrack.run_id}
+          trackRef={activeTrack.track_ref}
+          firstMs={activeTrack.first_ms}
+          label={`Occurrence ${activeTrack.occurrence_index} — ${occurrenceLabel(recording, activeTrack)}`}
+        />
+      )}
+
       {selectedRun && tracks.length > 0 && (
         <>
           <h3>Tracks — run #{selectedRun.id}</h3>
@@ -356,16 +368,6 @@ export default function RecordingDetailView() {
           )}
           {filteredTracks.length === 0 && <p className="hint">No tracks match this filter.</p>}
         </>
-      )}
-
-      {activeTrack && (
-        <TrackOverlayPlayer
-          recordingId={recording.id}
-          runId={activeTrack.run_id}
-          trackRef={activeTrack.track_ref}
-          firstMs={activeTrack.first_ms}
-          label={`Occurrence ${activeTrack.occurrence_index} — ${occurrenceLabel(recording, activeTrack)}`}
-        />
       )}
 
       <ImageLightbox

@@ -25,8 +25,11 @@ export default function LocationPicker({ value, onChange, height = 280 }) {
   const [open, setOpen] = useState(false);
   const searchTimer = useRef(null);
 
-  const lat = value?.latitude ?? null;
-  const lng = value?.longitude ?? null;
+  // Half-typed or out-of-range coordinates count as no pin: Mapbox throws on them.
+  const valid =
+    Number.isFinite(value?.latitude) && Number.isFinite(value?.longitude) && Math.abs(value.latitude) <= 90;
+  const lat = valid ? value.latitude : null;
+  const lng = valid ? value.longitude : null;
 
   useEffect(() => {
     if (!containerRef.current || !hasToken) return undefined;

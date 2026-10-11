@@ -585,7 +585,11 @@ main {
 
 /* Room to scroll the last row out from under Copilot and Logs. */
 .live-page:not(.is-focused),
-.alerts-shell {
+.alerts-shell,
+.watchlist-shell,
+.investigate-shell,
+.registry-shell,
+.admin-shell {
   padding-bottom: 72px;
 }
 
@@ -1291,6 +1295,7 @@ tr:hover td { background: var(--accent-bg); }
 
 .link-btn { background: none; border: none; color: var(--entity-bright); cursor: pointer; font-size: 13px; padding: 0; transition: color 0.12s; }
 .link-btn:hover { color: var(--haze-100); text-decoration: underline; }
+.link-btn.danger { color: var(--critical); }
 
 /* Marks the field a failed constraint landed on. Applied by
    useFormValidationTheme, which suppresses the browser's own light-mode
@@ -1386,7 +1391,6 @@ dialog.modal::backdrop {
 .location-picker-wrap { position: relative; }
 
 .location-picker {
-  height: 220px;
   width: 100%;
   border-radius: var(--radius);
   border: 1px solid var(--border);
@@ -2584,10 +2588,14 @@ tr.row-hover td { background: var(--accent-bg); }
   background: linear-gradient(0deg, hsl(215 40% 4% / 0.88), transparent);
 }
 
+/* One line, always. On a narrow tile the ID is what gives way (down to its
+   icon), before the transport label; the badges never wrap or shrink. */
 .camera-tile-id {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
+  flex: 0 999 auto;
+  min-width: 27px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font-family: var(--font-mono);
   font-size: 10px;
   font-weight: 600;
@@ -2601,13 +2609,14 @@ tr.row-hover td { background: var(--accent-bg); }
   backdrop-filter: blur(6px);
 }
 
+.camera-tile-id svg { margin-right: 5px; vertical-align: -1px; }
+
 .camera-tile-flags {
   display: flex;
+  flex: none;
   align-items: center;
   gap: 5px;
   margin-left: auto;
-  flex-wrap: wrap;
-  justify-content: flex-end;
 }
 
 .camera-tile-flags .badge,
@@ -2932,7 +2941,9 @@ meter { color-scheme: dark; }
    ratio box: the video sizes to its own natural dimensions and the canvas
    just matches its rendered box, so there's no letterboxing to reconcile
    when scaling normalised box coordinates. */
-.track-overlay-player { margin-top: 20px; }
+/* It scrolls itself into view when a clip is opened: the margins keep it clear
+   of the top bar (when that layout is on) and the status strip. */
+.track-overlay-player { margin-top: 20px; scroll-margin: 64px 0 calc(var(--status-h) + 12px); }
 .track-overlay-frame { position: relative; display: inline-block; max-width: 100%; }
 .track-overlay-frame video { display: block; max-width: 100%; max-height: 70vh; background: var(--ink-900); border-radius: var(--radius-video); }
 .track-overlay-frame canvas { position: absolute; top: 0; left: 0; pointer-events: none; }
@@ -4388,6 +4399,9 @@ dialog.modal::backdrop {
   border: 1px solid color-mix(in srgb, var(--border) 60%, transparent);
 }
 
+/* In a form, not a page: the height is the component's own prop. */
+.location-picker-map { min-height: 0; }
+
 .registry-mapbox {
   flex: 1;
 }
@@ -5438,10 +5452,17 @@ dialog.modal::backdrop {
   grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr);
   gap: 20px;
   align-items: start;
+  /* One height for the map and the trail beside it: what is left under the
+     header, search and stats, so the page itself does not scroll at 1280x720. */
+  --journey-h: clamp(320px, calc(100dvh - 328px), 620px);
 }
 
+/* A long trail scrolls in here, so the map beside it stays put. (The map was
+   position: sticky, which never held: the document scrolls, not main.) */
 .journey-timeline {
   display: grid;
+  max-height: var(--journey-h);
+  overflow-y: auto;
   margin: 0;
   padding: 0;
   list-style: none;
@@ -5547,15 +5568,13 @@ dialog.modal::backdrop {
 }
 
 .journey-map-wrap {
-  position: sticky;
-  top: 72px;
   display: grid;
   gap: 8px;
 }
 
 .journey-map-wrap .route-map-container {
-  min-height: min(620px, calc(100dvh - 160px));
-  height: min(620px, calc(100dvh - 160px));
+  min-height: var(--journey-h);
+  height: var(--journey-h);
   border-radius: 12px;
   overflow: hidden;
   border: 1px solid color-mix(in srgb, var(--border) 55%, transparent);
@@ -5571,8 +5590,10 @@ dialog.modal::backdrop {
   .journey-layout {
     grid-template-columns: 1fr;
   }
+  .journey-timeline {
+    max-height: none;
+  }
   .journey-map-wrap {
-    position: static;
     order: -1;
   }
   .journey-map-wrap .route-map-container {
@@ -7000,7 +7021,9 @@ dialog.modal::backdrop {
 }
 
 .registry-table thead th {
-  padding: 11px 14px;
+  /* 8px a side, with the cells below: all eight columns, action icons
+     included, fit beside the expanded sidebar at 1280 without a scrollbar. */
+  padding: 11px 8px;
   text-align: left;
   font-family: var(--font-display);
   font-size: var(--fs-label);
@@ -7027,7 +7050,7 @@ dialog.modal::backdrop {
 }
 
 .registry-table td {
-  padding: 12px 14px;
+  padding: 12px 8px;
   vertical-align: middle;
   color: var(--text);
 }
@@ -7640,6 +7663,9 @@ dialog.modal::backdrop {
   white-space: nowrap;
 }
 
+/* A table cell, so a margin rather than flex + gap. */
+.row-actions > * + * { margin-left: 14px; }
+
 .switch {
   position: relative;
   display: inline-block;
@@ -7716,6 +7742,9 @@ dialog.modal::backdrop {
   right: 18px;
   transform: none;
 }
+
+/* Toasts stack above the toggle there (140 + 44 + 12), not across it. */
+:root:has(.live-page.is-focused) .note-region { bottom: 196px; }
 
 .focused-shell {
   display: flex;
@@ -8243,8 +8272,6 @@ button.primary:not(.secondary):not(.theme-toggle) {
   position: fixed !important;
   right: auto !important;
   bottom: auto !important;
-  left: auto !important;
-  top: auto !important;
   z-index: 10000 !important;
   overflow-y: auto !important;
   max-height: min(420px, 70vh);
@@ -9014,6 +9041,55 @@ button.primary:not(.secondary):not(.theme-toggle) {
   margin-bottom: var(--sp-2);
 }
 
+/* Side by side (above the 1100px stack), the other cameras wrap into whatever
+   the feed column has left and scroll inside it, instead of one row above a
+   blank area. Docked, that is down to the foot of the detector beside it.
+   Plain, it is down to the status strip: the page is at least a window tall
+   and the column runs into .live-page's 160px bottom padding, which is only
+   there for the corner buttons on the right. Stacked, the single row stands. */
+@media (min-width: 1101px) {
+  .live-page.is-focused { min-height: 100%; }
+  .focused-shell,
+  .detector-workbench:is([data-layout="plain"], [data-layout="loading"]) { flex: 1 0 auto; }
+
+  .dw-feed {
+    align-self: stretch;
+    display: flex;
+    flex-direction: column;
+    /* Stops at the window when the column beside it runs past it. ponytail:
+       120px is the header above this column plus the page padding, and 171px
+       adds the one-row top bar; both are counted by hand, so a taller header
+       (the top bar wraps under 1180px) lets the page scroll by the difference.
+       Make it a variable if those headers change. */
+    max-height: calc(100dvh - var(--status-h) - 120px);
+  }
+
+  .layout-horizontal .dw-feed { max-height: calc(100dvh - var(--status-h) - 171px); }
+
+  .detector-workbench:is([data-layout="plain"], [data-layout="loading"]) .dw-feed { margin-bottom: -160px; }
+
+  /* On a short, very wide window the video gives up height before the row does. */
+  .dw-feed-stage { min-height: 0; }
+  .dw-strip { flex: 1 1 0; display: flex; flex-direction: column; }
+
+  .focused-strip {
+    display: grid;
+    /* 128px, not the row's 140px: columns stretch to fill, so this keeps tiles
+       near 140px (130-165) and lets the 2:3 docked split hold three across. */
+    grid-template-columns: repeat(auto-fill, minmax(128px, 1fr));
+    /* Not auto: a tile clips its overflow, so its minimum is zero and auto rows
+       in a fixed height would squash to fit instead of scrolling. */
+    grid-auto-rows: max-content;
+    flex: 1 1 0;
+    /* One whole row at the widest a tile gets in a column of three or more. */
+    min-height: 120px;
+    padding-bottom: 0;
+    overflow: hidden auto;
+  }
+
+  .focused-strip .camera-tile { min-width: 0; }
+}
+
 /* Panel titles are instrument labels: small, uppercase and muted, so the data
    under them carries the contrast. */
 .rail-head h3,
@@ -9102,6 +9178,12 @@ button.primary:not(.secondary):not(.theme-toggle) {
 .dw-ai[data-sheet] .rail-confirmed .rail-body,
 .dw-ai[data-sheet] .rail-events .rail-body {
   height: auto;
+}
+
+/* On a 720/768-tall projector the three footnotes cost more than a list row
+   each, and left the plate lists a sliver. The docked layout keeps them. */
+@media (max-height: 820px) {
+  .dw-ai[data-sheet] .rail-foot { display: none; }
 }
 
 .detector-count {

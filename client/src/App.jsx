@@ -108,25 +108,20 @@ function ColorSwitch() {
 
     function place() {
       const btn = btnRef.current;
-      if (!btn) return;
+      const menu = rootRef.current?.querySelector(".color-switch-menu");
+      if (!btn || !menu) return;
       const r = btn.getBoundingClientRect();
-      const menuW = 228;
+      const w = menu.offsetWidth;
+      const h = menu.offsetHeight;
       const gap = 10;
-      const spaceRight = window.innerWidth - r.right;
-      // Prefer open to the right of the rail button; fall back below if tight
-      let left = r.right + gap;
-      let top = Math.max(12, r.bottom - 280);
-      if (spaceRight < menuW + 16) {
-        left = Math.max(12, r.left);
-        top = r.bottom + gap;
-      }
-      const maxH = Math.min(420, window.innerHeight - top - 16);
+      // Beside the rail button with the bottoms level, or under a top-bar
+      // button; then pulled back inside the viewport on both axes.
+      const beside = window.innerWidth - r.right >= w + gap + 8;
+      const left = beside ? r.right + gap : r.left;
+      const top = beside ? r.bottom - h : r.bottom + gap;
       setMenuStyle({
-        position: "fixed",
-        left: `${left}px`,
-        top: `${top}px`,
-        zIndex: 10000,
-        maxHeight: `${maxH}px`,
+        left: `${Math.max(8, Math.min(left, window.innerWidth - w - 8))}px`,
+        top: `${Math.max(8, Math.min(top, window.innerHeight - h - 8))}px`,
       });
     }
 
@@ -183,7 +178,8 @@ function ColorSwitch() {
           className="color-switch-menu color-switch-menu-fixed"
           role="listbox"
           aria-label="Theme colors"
-          style={menuStyle || { position: "fixed", zIndex: 10000 }}
+          // Measured at the corner first, where nothing squeezes it.
+          style={menuStyle || { visibility: "hidden", left: 0, top: 0 }}
           onPointerDown={(e) => e.stopPropagation()}
         >
           {accents.map((c) => (

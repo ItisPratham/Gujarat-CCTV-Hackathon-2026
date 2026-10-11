@@ -32,8 +32,11 @@ export default function TrackOverlayPlayer({ recordingId, runId, trackRef, first
   const boxesRef = useRef(null);
   const rafRef = useRef(null);
   const [error, setError] = useState(null);
+  const rootRef = useRef(null);
 
   useEffect(() => {
+    // "View clip" can be clicked from deep in the track table; show the answer.
+    rootRef.current?.scrollIntoView({ block: "nearest" });
     let cancelled = false;
     boxesRef.current = null;
     setError(null);
@@ -62,6 +65,8 @@ export default function TrackOverlayPlayer({ recordingId, runId, trackRef, first
     // behaviour, not something this view should fight.
     function onLoadedMetadata() {
       video.currentTime = Math.max(0, (firstMs - PAD_MS) / 1000);
+      // Again now the video has its real height, so the controls are on screen.
+      rootRef.current?.scrollIntoView({ block: "nearest" });
     }
     video.addEventListener("loadedmetadata", onLoadedMetadata);
     return () => {
@@ -121,7 +126,7 @@ export default function TrackOverlayPlayer({ recordingId, runId, trackRef, first
   }, [recordingId, runId, trackRef]);
 
   return (
-    <div className="track-overlay-player">
+    <div className="track-overlay-player" ref={rootRef}>
       {label && <h4>{label}</h4>}
       {error && <p className="hint">Could not load this track's timeline: {error}</p>}
       <div className="track-overlay-frame">

@@ -221,9 +221,11 @@ export default function EditCameraModal({ camera, onClose, onSaved }) {
             </div>
             <div className="field">
               <LocationPicker
-                latitude={form.latitude === "" ? null : parseFloat(form.latitude)}
-                longitude={form.longitude === "" ? null : parseFloat(form.longitude)}
-                onChange={setLatLng}
+                value={{
+                  latitude: form.latitude === "" ? null : parseFloat(form.latitude),
+                  longitude: form.longitude === "" ? null : parseFloat(form.longitude),
+                }}
+                onChange={(p) => setLatLng(p.latitude, p.longitude)}
               />
             </div>
             <div className="field">

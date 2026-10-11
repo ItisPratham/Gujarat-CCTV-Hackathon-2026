@@ -180,9 +180,11 @@ export default function CreateCameraModal({ open, onClose, onCreated }) {
         </div>
         <div className="field">
           <LocationPicker
-            latitude={form.latitude === "" ? null : parseFloat(form.latitude)}
-            longitude={form.longitude === "" ? null : parseFloat(form.longitude)}
-            onChange={setLatLng}
+            value={{
+              latitude: form.latitude === "" ? null : parseFloat(form.latitude),
+              longitude: form.longitude === "" ? null : parseFloat(form.longitude),
+            }}
+            onChange={(p) => setLatLng(p.latitude, p.longitude)}
           />
         </div>
         <div className="actions">
