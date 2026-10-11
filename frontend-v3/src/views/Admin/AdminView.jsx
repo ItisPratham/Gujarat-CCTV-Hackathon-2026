@@ -645,6 +645,7 @@ export default function AdminView() {
                   Active since {new Date(governmentMode.activated_at).toLocaleString()} — camera(s): {governmentMode.camera_ids.join(", ")}.
                 </p>
               )}
+              <p className="hint">Shortcut: Alt+Shift+G, from any page.</p>
             </div>
             <label className="switch" title={governmentMode?.enabled ? "Turn government mode off" : "Turn government mode on"}>
               <input

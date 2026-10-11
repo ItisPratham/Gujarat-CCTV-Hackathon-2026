@@ -12,7 +12,7 @@ import LogsPanel from "./components/LogsPanel.jsx";
 import SentinelMark from "./components/SentinelMark.jsx";
 import StatusStrip from "./components/StatusStrip.jsx";
 import { ToastProvider, useToast } from "./components/Toast.jsx";
-import { useDemoModeShortcut } from "./hooks/useDemoModeShortcut.js";
+import { useModeShortcuts } from "./hooks/useModeShortcuts.js";
 import { useFormValidationTheme } from "./hooks/useFormValidationTheme.js";
 import AuthView from "./views/Auth/AuthView.jsx";
 
@@ -36,7 +36,7 @@ function AuthenticatedApp() {
   // the document, so it covers the sign-in form and every modal at once.
   const showToast = useToast();
   useFormValidationTheme(showToast);
-  useDemoModeShortcut(user, showToast);
+  useModeShortcuts(user, showToast);
 
   if (loading) return <LoadingScreen />;
   if (!user) return <AuthView />;

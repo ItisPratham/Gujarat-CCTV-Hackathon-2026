@@ -14,7 +14,7 @@ A second operator console, alongside `frontend-v3/`. It provides the registry an
 | `src/views/Alerts/` | Alert queue with acknowledge/resolve |
 | `src/views/Watchlist/` | Watchlist CRUD and bulk import |
 | `src/views/Investigate/` | Recording upload, ingest runs, plate and person search, bbox overlay player |
-| `src/views/Admin/` | Access administration, catalogue sources, and the demo/government mode toggles when the backend has those modes (they are hidden otherwise); super admins can also flip demo mode from any page with Alt+Shift+D |
+| `src/views/Admin/` | Access administration, catalogue sources, and the demo/government mode toggles when the backend has those modes (they are hidden otherwise); super admins can also flip demo mode (Alt+Shift+D) or government mode (Alt+Shift+G) from any page |
 | `src/views/Auth/` | Sign-in and registration request |
 | `src/context/` | Auth, cameras, alerts, departments — shared state |
 | `src/hooks/` | HLS and WebRTC players, polling, visibility, GSAP reveals |

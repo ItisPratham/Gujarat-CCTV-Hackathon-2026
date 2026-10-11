@@ -84,7 +84,7 @@ export default function LiveView() {
     }
   }, 15000);
 
-  // Alt+Shift+D (useDemoModeShortcut) announces the toggle: apply it now and
+  // Alt+Shift+D/G (useModeShortcuts) announce the toggle: apply it now and
   // reload the camera list so the demo rows appear without waiting for the poll.
   useEffect(() => {
     function onDemoMode(event) {
@@ -92,8 +92,17 @@ export default function LiveView() {
       setDemoCameraIds(new Set(event.detail?.camera_ids ?? []));
       refresh();
     }
+    function onGovernmentMode(event) {
+      setGovernmentModeOn(!!event.detail?.enabled);
+      setGovernmentCameraIds(new Set(event.detail?.camera_ids ?? []));
+      refresh();
+    }
     window.addEventListener("sentinel:demo-mode", onDemoMode);
-    return () => window.removeEventListener("sentinel:demo-mode", onDemoMode);
+    window.addEventListener("sentinel:government-mode", onGovernmentMode);
+    return () => {
+      window.removeEventListener("sentinel:demo-mode", onDemoMode);
+      window.removeEventListener("sentinel:government-mode", onGovernmentMode);
+    };
   }, [refresh]);
 
   // Only the ids demo mode created; an older backend sends none, so fall back
