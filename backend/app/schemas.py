@@ -898,6 +898,28 @@ class TrackLinkRequest(BaseModel):
     subject_id: int
 
 
+class DemoModeStatus(BaseModel):
+    enabled: bool
+    activated_at: str | None
+    camera_count: int
+    plate: str | None
+    camera_ids: list[str] = []
+
+
+class DemoModeToggle(BaseModel):
+    enabled: bool
+
+
+class GovernmentModeStatus(BaseModel):
+    enabled: bool
+    activated_at: str | None
+    camera_ids: list[str]
+
+
+class GovernmentModeToggle(BaseModel):
+    enabled: bool
+
+
 class CameraSightingReportRow(BaseModel):
     sequence: int
     sighting_id: int

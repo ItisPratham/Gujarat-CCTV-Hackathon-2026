@@ -983,7 +983,7 @@ export default function AdminView() {
               </div>
               <div className="admin-system-card-body">
                 <strong>Government mode</strong>
-                <p>Replay recorded government footage as live camera streams.</p>
+                <p>Replay recorded government footage as live camera streams. Shortcut: Alt+Shift+G.</p>
                 {governmentMode?.enabled && (
                   <small>
                     {governmentMode.camera_ids?.length ?? 0} cameras on the relay
@@ -1012,7 +1012,7 @@ export default function AdminView() {
               </div>
               <div className="admin-system-card-body">
                 <strong>Demo mode</strong>
-                <p>Rehearsal cameras with synthetic footage and a sample watchlist plate.</p>
+                <p>Rehearsal cameras with synthetic footage and a sample watchlist plate. Shortcut: Alt+Shift+D.</p>
                 {demoMode?.enabled && (
                   <small>
                     Active — {demoMode.camera_count} camera(s), plate {demoMode.plate}

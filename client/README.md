@@ -14,7 +14,7 @@ A second operator console, alongside `frontend-v3/`. It provides the registry an
 | `src/views/Alerts/` | Alert queue with acknowledge/resolve |
 | `src/views/Watchlist/` | Watchlist CRUD and bulk import |
 | `src/views/Investigate/` | Recording upload, ingest runs, plate and person search, bbox overlay player |
-| `src/views/Admin/` | Access administration, catalogue sources, and the demo/government mode toggles when the backend has those modes (they are hidden otherwise) |
+| `src/views/Admin/` | Access administration, catalogue sources, and the demo/government mode toggles when the backend has those modes (they are hidden otherwise); super admins can also flip demo mode (Alt+Shift+D) or government mode (Alt+Shift+G) from any page |
 | `src/views/Auth/` | Sign-in and registration request |
 | `src/context/` | Auth, cameras, alerts, departments — shared state |
 | `src/hooks/` | HLS and WebRTC players, polling, visibility, GSAP reveals |
@@ -73,3 +73,63 @@ The current password/session mechanism is for a trusted demo, not production SSO
 ## Design system
 
 The visual and interaction direction is documented in [`/DESIGN.md`](../DESIGN.md). One consequence worth knowing when editing: thumbnails in the Investigate results grid use `object-fit: contain`, not `cover`. A track crop is already cut tight to its detection box, so `cover` would crop it a second time and a tall subject would lose its head and wheels.
+
+## Cooperative ANPR proof of concept (`/live/wow`)
+
+A self-running demo page, reachable only by URL: `http://localhost:5175/live/wow`. It is not in the navigation, renders outside the console shell, and calls no API, so it opens whether or not the backend is running or anyone is signed in.
+
+The idea it demonstrates: instead of reading plates on every camera all the time, a camera that confirms a watched vehicle alerts only the cameras one link away, and only those switch ANPR on. The page replays one vehicle passing seven cameras and shows, side by side, the footage, the vehicle on a map, and what every camera in the network is doing.
+
+What is real and what is staged, so nobody has to guess:
+
+- **Real:** the footage, and every box and plate read drawn on it. They come from this project's own detector and plate reader (`multi-object-tracking/plates.py`), run over the clips beforehand by `multi-object-tracking/wow_bake.py`. The plate text shown is what was read, including the reads that came up one character short.
+- **Staged:** the camera network. Only the numbered cameras have footage; the rest are stand-ins that show how a sighting's neighbours behave. Nothing is inferred live, and no worker is started or stopped.
+- **The times on screen** are the system clock: each sighting is stamped with the moment it plays, so the page reads as happening now. The page itself no longer says that it is a replay; this section is where that is written down, and it is worth saying aloud when presenting.
+
+Between two cameras nobody is watching the vehicle, and the page shows that rather than hiding it: the trail on the map is solid only where a camera could see the road, dotted where the position is an estimate, and the marker changes with it. When the vehicle is overdue at every alerted camera the estimate is withdrawn altogether, and the map shows only where it was last seen and a circle for how far it could have gone since. Both maps are north-up and can be dragged and zoomed; once moved, a map stops re-framing itself.
+
+### Footage and data
+
+The clips and the baked detections are **not in Git**: the footage shows bystanders and the data carries a real registration number. They live in `client/public/wow/` (ignored). Without that folder the page explains what is missing instead of playing. There are two ways to get it on another machine:
+
+1. **Copy the folder.** Take `client/public/wow/` from a machine where the demo runs and put it in the same place. This gives exactly the same page, and needs no Python and no source clips.
+2. **Bake it** from the source clips in `recorded-streams/newly_purpose_extra/`:
+
+   ```bash
+   cd multi-object-tracking
+   python wow_bake.py --plate <the watched plate>
+   ```
+
+   This needs the workers' virtual environment (`requirements.txt` in that folder) and `ffmpeg` on `PATH`; the detector checkpoint is downloaded on first use. Budget a few minutes with a GPU and much longer without. The script names any clip that is missing before it starts. Which clips are used, and which seconds of each, is the `STOPS` table at the top of the script. A bake on different hardware can lock a frame or two earlier or later than another machine's.
+
+Either way the maps also need `VITE_MAPBOX_TOKEN` in `client/.env`.
+
+`frontend-v3` (port 5174, the console the backend serves from `frontend-v3/dist`) serves the same pages, `/live/wow` and `/live/wow/draw`, from this same source: `frontend-v3/src/App.jsx` imports `client/src/views/Wow/` directly, and `frontend-v3/vite.config.js` serves `/wow/*` from `client/public/wow/` in dev, copies it into `dist/wow` on build when present, and reads `VITE_MAPBOX_TOKEN` from `client/.env`. There is one folder of footage and one token file for both consoles. After a production build the backend serves the pages at `/live/wow` through its SPA fallback.
+
+### Cameras and route: `/live/wow/draw`
+
+The route the demo plays is in the repository: `src/views/Wow/recorded-route.json`, the seven camera positions and the road between them. Every clone plays that route, so there is nothing to draw to run the demo.
+
+To change it, there is a second page, `http://localhost:5175/live/wow/draw`, a full-screen satellite map that opens on the recorded route:
+
+1. **Cameras.** Click the map where camera 1 stands, then 2, and so on. Any pin can be dragged afterwards.
+2. **Road.** Click along the road in the direction of travel, from before the first camera to past the last. *Undo point* (or Backspace) takes the last one back; points can be dragged.
+3. Where there is **no road to follow between two cameras**, start a *New piece*. Cameras on different pieces are never linked, on either map, and the demo treats the gap as the vehicle being lost:
+   - the estimate runs on down a guessed road (`ghosts` in `network.json`) while the neighbours of the last camera search and see nothing, then it is pulled back to that camera;
+   - the footage area says, one step at a time, that no nearby camera has seen the vehicle, how far it could have gone (drawn speed × time since the last sighting), and that the search has been widened;
+   - the widened search switches on the cameras two links out and those within a radius that are not behind the vehicle, and the camera on the next piece finds it.
+
+   The widened radius is staged too: it is sized from the straight-line distance to the camera that finds the vehicle, so that camera is always inside it.
+
+Everything is saved as it is drawn: to `client/public/wow/network.json` when the dev server is running (a small dev-only endpoint in `client/wow-recorder.js` writes that one file), and in the browser's `localStorage` so the drawing page can pick it up again. The demo page plays `network.json` when that file is there and every camera in it is placed, and the route in the repository otherwise; delete the file to go back to the repository's route. To make a new drawing the one everybody gets, copy it over `src/views/Wow/recorded-route.json`. The page also lists what the demo will make of the drawing, leg by leg, warns when a camera is not on the road, and sets the speed the vehicle is drawn at.
+
+The stand-in cameras and the links between cameras are not drawn: they are generated from the drawing, the same way on every load (`buildNetwork` in `src/views/Wow/network.js`).
+
+### Keys
+
+`Space` pause, `R` restart, `←` `→` previous and next camera, `F` full screen, `M` satellite or street map. The on-screen transport buttons appear when the pointer is on the header. For rehearsing one moment, `?t=<seconds>` starts there and `&paused` holds it.
+
+### Limits
+
+- The maps need a network connection for their imagery. Without one they fall back to a plain dark ground after a few seconds; the route, cameras and alerts still draw.
+- It is laid out for a landscape display of 1280 pixels or wider.

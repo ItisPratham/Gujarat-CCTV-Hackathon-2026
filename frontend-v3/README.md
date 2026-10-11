@@ -34,6 +34,8 @@ npm run build
 
 The production build is written to `frontend-v3/dist/`. Start the FastAPI backend afterward and open `http://127.0.0.1:8000/`; the backend serves that authenticated application at `/`.
 
+The cooperative-ANPR demo pages `/live/wow` and `/live/wow/draw` are mounted from `client/src/views/Wow/` (one source, not copied); they are not in the navigation. Footage comes from the ignored `client/public/wow/` and the map token from `client/.env`; see the "Cooperative ANPR proof of concept" section of [`client/README.md`](../client/README.md). Shared dependencies (`mapbox-gl`, `lucide-react`) are listed in both `package.json` files, and `vite.config.js` dedupes them so there is one React copy.
+
 The backend serves `index.html` for any client route, so a refreshed `/alerts` or a shared `/journey/<plate>` or `/live/<camera_id>` link loads the console; `/api/*` and asset paths keep real 404s.
 
 Lint and build only prove that the console compiles. They do not prove live-feed availability, browser compatibility, accessibility, or any complete Module 1 checkpoint. The API-level role workflow is covered by `backend/scripts/rbac_smoke_test.py`; record separate redacted browser evidence for UI claims.

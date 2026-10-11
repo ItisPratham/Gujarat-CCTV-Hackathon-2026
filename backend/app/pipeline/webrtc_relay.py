@@ -124,6 +124,9 @@ class _RelayHandle:
     camera_id: str
     proc: subprocess.Popen
     last_active: float
+    # What the relay reads, kept to notice a camera whose source was replaced.
+    # Never logged: it may carry the sandbox sign-in pair.
+    source_url: str
 
 
 _mediamtx_proc: subprocess.Popen | None = None
@@ -330,8 +333,12 @@ async def _ensure_relay_running(camera_id: str, source_url: str, source_transpor
     if _mediamtx_proc is None or _mediamtx_proc.poll() is not None:
         raise MediaMtxDown("mediamtx is not running")
     if relay_alive(camera_id):
-        _relays[camera_id].last_active = time.time()
-        return
+        if _relays[camera_id].source_url == source_url:
+            _relays[camera_id].last_active = time.time()
+            return
+        # Government/demo mode or an edit replaced the camera's source: the
+        # running relay still reads the old one. Readers reconnect to the new.
+        _evict(camera_id, "source changed")
     for dead_id in [cid for cid, h in _relays.items() if h.proc.poll() is not None]:
         _relays.pop(dead_id, None)  # a dead handle holds no slot
 
@@ -357,7 +364,9 @@ async def _ensure_relay_running(camera_id: str, source_url: str, source_transpor
         stderr=subprocess.PIPE,
     )
     threading.Thread(target=_watch_relay_log, args=(proc, log_path), daemon=True).start()
-    _relays[camera_id] = _RelayHandle(camera_id=camera_id, proc=proc, last_active=time.time())
+    _relays[camera_id] = _RelayHandle(
+        camera_id=camera_id, proc=proc, last_active=time.time(), source_url=source_url
+    )
     _save_manifest()
     logger.info(
         "Started WebRTC relay for camera %s over %s (pid=%s), log=%s",

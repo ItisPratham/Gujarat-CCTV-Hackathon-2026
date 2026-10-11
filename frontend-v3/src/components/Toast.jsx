@@ -14,7 +14,7 @@ export function ToastProvider({ children }) {
     setMessage(msg);
     setShow(true);
     if (timerRef.current) clearTimeout(timerRef.current);
-    timerRef.current = setTimeout(() => setShow(false), 2200);
+    timerRef.current = setTimeout(() => setShow(false), Math.max(2200, msg.length * 60));
   }, []);
 
   return (

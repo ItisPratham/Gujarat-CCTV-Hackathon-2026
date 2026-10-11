@@ -12,6 +12,7 @@ import LogsPanel from "./components/LogsPanel.jsx";
 import SentinelMark from "./components/SentinelMark.jsx";
 import StatusStrip from "./components/StatusStrip.jsx";
 import { ToastProvider, useToast } from "./components/Toast.jsx";
+import { useModeShortcuts } from "./hooks/useModeShortcuts.js";
 import { useFormValidationTheme } from "./hooks/useFormValidationTheme.js";
 import AuthView from "./views/Auth/AuthView.jsx";
 
@@ -24,13 +25,18 @@ const JourneyView = lazy(() => import("./views/Journey/JourneyView.jsx"));
 const LiveView = lazy(() => import("./views/Live/LiveView.jsx"));
 const RegistryView = lazy(() => import("./views/Registry/RegistryView.jsx"));
 const WatchlistView = lazy(() => import("./views/Watchlist/WatchlistView.jsx"));
+// Cooperative-ANPR demo pages: one source, shared with client/ (see client/README.md).
+const WowView = lazy(() => import("../../client/src/views/Wow/WowView.jsx"));
+const WowDrawView = lazy(() => import("../../client/src/views/Wow/DrawView.jsx"));
 
 function AuthenticatedApp() {
   const { user, loading, logout } = useAuth();
   const location = useLocation();
   // Registered here rather than per-form: it listens in the capture phase at
   // the document, so it covers the sign-in form and every modal at once.
-  useFormValidationTheme(useToast());
+  const showToast = useToast();
+  useFormValidationTheme(showToast);
+  useModeShortcuts(user, showToast);
 
   if (loading) return <LoadingScreen />;
   if (!user) return <AuthView />;
@@ -102,6 +108,14 @@ function AuthenticatedApp() {
 }
 
 export default function App() {
+  const { pathname } = useLocation();
+  // Not in the navigation, and they call no API: render outside the auth shell,
+  // ahead of the /live/:cameraId route that would read "wow" as a camera id.
+  if (pathname === "/live/wow" || pathname === "/live/wow/draw") {
+    return (
+      <Suspense fallback={<LoadingScreen />}>{pathname === "/live/wow" ? <WowView /> : <WowDrawView />}</Suspense>
+    );
+  }
   return (
     <ToastProvider>
       <AuthProvider>

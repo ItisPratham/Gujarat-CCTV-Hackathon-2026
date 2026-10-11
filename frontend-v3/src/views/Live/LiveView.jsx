@@ -3,6 +3,7 @@ import { Link, useNavigate, useParams } from "react-router-dom";
 
 import { api } from "../../api.js";
 import { MetadataBadge } from "../../components/Badge.jsx";
+import ExportButtons from "../../components/ExportButtons.jsx";
 import Modal from "../../components/Modal.jsx";
 import { useCameras } from "../../context/CamerasContext.jsx";
 import { useDepartments } from "../../context/DepartmentsContext.jsx";
@@ -17,7 +18,7 @@ import FocusedPlayer from "./FocusedPlayer.jsx";
 // GOV-ING-012: every connected player is a separate stream copy on the
 // gateway. Keep the operator choice bounded; this is a preview budget, not
 // the separate, GPU-bound analytics-worker limit.
-const STREAM_LIMITS = [1, 3, 6, 9];
+const STREAM_LIMITS = [1, 3, 6, 9, 12];
 const DEFAULT_STREAM_LIMIT = 3;
 // "-v2": the old key was written on every visit, so every browser that had
 // opened this page held the old default of 9 as if an operator had chosen it.
@@ -64,6 +65,53 @@ export default function LiveView() {
   const [detectorMode, setDetectorMode] = useState("vehicle");
   const [detectorRestartKey, setDetectorRestartKey] = useState(0);
   const [streamLimit, setStreamLimit] = useState(initialStreamLimit);
+  const [demoModeOn, setDemoModeOn] = useState(false);
+  const [demoCameraIds, setDemoCameraIds] = useState(() => new Set());
+  const [governmentModeOn, setGovernmentModeOn] = useState(false);
+  const [governmentCameraIds, setGovernmentCameraIds] = useState(() => new Set());
+
+  usePolling(async () => {
+    try {
+      const [demoStatus, governmentStatus] = await Promise.all([
+        api("/admin/demo-mode"),
+        api("/admin/government-mode"),
+      ]);
+      setDemoCameraIds(new Set(demoStatus?.camera_ids ?? []));
+      setDemoModeOn(!!demoStatus.enabled);
+      setGovernmentModeOn(!!governmentStatus.enabled);
+      setGovernmentCameraIds(new Set(governmentStatus.camera_ids ?? []));
+    } catch {
+      // mode status is a nice-to-have here; a failed poll just leaves the grid as-is
+    }
+  }, 15000);
+
+  // Alt+Shift+D/G (useModeShortcuts) announce the toggle: apply it now and
+  // reload the camera list so the demo rows appear without waiting for the poll.
+  useEffect(() => {
+    function onDemoMode(event) {
+      setDemoModeOn(!!event.detail?.enabled);
+      setDemoCameraIds(new Set(event.detail?.camera_ids ?? []));
+      refresh();
+    }
+    function onGovernmentMode(event) {
+      setGovernmentModeOn(!!event.detail?.enabled);
+      setGovernmentCameraIds(new Set(event.detail?.camera_ids ?? []));
+      refresh();
+    }
+    window.addEventListener("sentinel:demo-mode", onDemoMode);
+    window.addEventListener("sentinel:government-mode", onGovernmentMode);
+    return () => {
+      window.removeEventListener("sentinel:demo-mode", onDemoMode);
+      window.removeEventListener("sentinel:government-mode", onGovernmentMode);
+    };
+  }, [refresh]);
+
+  // Only the ids demo mode created; an older backend sends none, so fall back
+  // to the manual- prefix (which also catches operator-added cameras).
+  const isDemoCamera = useCallback(
+    (c) => (demoCameraIds.size > 0 ? demoCameraIds.has(c.camera_id) : c.camera_id.startsWith("manual-")),
+    [demoCameraIds],
+  );
 
   // The picked ids that still exist for this user. An id that left the
   // registry (or the user's grants) is ignored here and dropped from storage
@@ -87,18 +135,38 @@ export default function LiveView() {
   // Only filters what the wall lists. Which of those tiles play is still the
   // Preview limit and viewport gating below, and the focused camera is looked
   // up in `cameras`, so a camera opened by URL shows whether picked or not.
-  const filtered = useMemo(
-    () =>
-      cameras.filter((c) => {
-        if (wallSelection.size > 0 && !wallSelection.has(c.camera_id)) return false;
-        if (dept && c.department !== dept) return false;
-        if (anpr === "true" && c.anpr_viable !== true) return false;
-        if (anpr === "false" && c.anpr_viable !== false) return false;
-        if (analyticsFilter === "true" && !c.analytics_enabled) return false;
-        return true;
-      }),
-    [cameras, wallSelection, dept, anpr, analyticsFilter]
-  );
+  const filtered = useMemo(() => {
+    const result = cameras.filter((c) => {
+      if (wallSelection.size > 0 && !wallSelection.has(c.camera_id)) return false;
+      if (dept && c.department !== dept) return false;
+      if (anpr === "true" && c.anpr_viable !== true) return false;
+      if (anpr === "false" && c.anpr_viable !== false) return false;
+      if (analyticsFilter === "true" && !c.analytics_enabled) return false;
+      // Government mode: only real catalogue-
+      // provided cameras (see government_mode.py), so a manual/demo one
+      // is hidden here instead.
+      if (governmentModeOn && c.camera_id.startsWith("manual-")) return false;
+      return true;
+    });
+    // Control-room wall effect: while government mode is on, the handful of
+    // cameras it actually pointed at a working relay (see
+    // GovernmentModeStatus.camera_ids) sort first, so the grid opens on a
+    // wall of live feeds instead of interleaving them among the rest of the
+    // (currently-unreachable) catalogue in registry order.
+    if (governmentModeOn && governmentCameraIds.size > 0) {
+      return [...result].sort((a, b) => {
+        const aLive = governmentCameraIds.has(a.camera_id) ? 0 : 1;
+        const bLive = governmentCameraIds.has(b.camera_id) ? 0 : 1;
+        return aLive - bLive;
+      });
+    }
+    // Demo mode only adds its cameras to the wall; none are hidden. They sort
+    // first (stable) so they fall inside the preview stream limit.
+    if (demoModeOn) {
+      return [...result].sort((a, b) => (isDemoCamera(a) ? 0 : 1) - (isDemoCamera(b) ? 0 : 1));
+    }
+    return result;
+  }, [cameras, wallSelection, dept, anpr, analyticsFilter, isDemoCamera, demoModeOn, governmentModeOn, governmentCameraIds]);
 
   const focusedCamera = cameras.find((c) => c.camera_id === focusedId) ?? null;
 
@@ -364,6 +432,13 @@ export default function LiveView() {
               <br />
               {focusedCamera.camera_type ?? "unknown type"} · {focusedCamera.transport_ok ?? "no transport"}
             </p>
+            <div className="toolbar">
+              <ExportButtons
+                label="Export sightings"
+                path={`/cameras/${encodeURIComponent(focusedCamera.camera_id)}/sightings/export`}
+                fallbackName={`sightings-${focusedCamera.camera_id}`}
+              />
+            </div>
             <AnalyticsToggle
               camera={focusedCamera}
               onCameraUpdated={refresh}

@@ -9,6 +9,7 @@ import { usePageTitle } from "../../hooks/usePageTitle.js";
 import { useGsapReveal } from "../../hooks/useGsapReveal.js";
 import { usePolling } from "../../hooks/usePolling.js";
 import { useAnalyticsStatus } from "../../lib/analyticsStatus.js";
+import ExportMenu from "../../components/ExportMenu.jsx";
 import CameraTile from "./CameraTile.jsx";
 import DetectorWorkbench from "./DetectorWorkbench.jsx";
 import FocusedPlayer from "./FocusedPlayer.jsx";
@@ -70,6 +71,7 @@ export default function LiveView() {
   const [streamLimit, setStreamLimit] = useState(initialStreamLimit);
   const [viewMode, setViewMode] = useState(initialViewMode);
   const [demoModeOn, setDemoModeOn] = useState(false);
+  const [demoCameraIds, setDemoCameraIds] = useState(() => new Set());
   const [governmentModeOn, setGovernmentModeOn] = useState(false);
   const [governmentCameraIds, setGovernmentCameraIds] = useState(() => new Set());
   const [modesAvailable, setModesAvailable] = useState(true);
@@ -85,6 +87,7 @@ export default function LiveView() {
         setModesAvailable(false);
         return;
       }
+      setDemoCameraIds(new Set(demoStatus?.camera_ids ?? []));
       setDemoModeOn(!!demoStatus?.enabled);
       setGovernmentModeOn(!!governmentStatus?.enabled);
       setGovernmentCameraIds(new Set(governmentStatus?.camera_ids ?? []));
@@ -92,6 +95,34 @@ export default function LiveView() {
       // mode status is a nice-to-have here; a failed poll just leaves the grid as-is
     }
   }, 15000, modesAvailable);
+
+  // Alt+Shift+D/G (useModeShortcuts) announce the toggle: apply it now and
+  // reload the camera list so the demo rows appear without waiting for the poll.
+  useEffect(() => {
+    function onDemoMode(event) {
+      setDemoModeOn(!!event.detail?.enabled);
+      setDemoCameraIds(new Set(event.detail?.camera_ids ?? []));
+      refresh();
+    }
+    function onGovernmentMode(event) {
+      setGovernmentModeOn(!!event.detail?.enabled);
+      setGovernmentCameraIds(new Set(event.detail?.camera_ids ?? []));
+      refresh();
+    }
+    window.addEventListener("sentinel:demo-mode", onDemoMode);
+    window.addEventListener("sentinel:government-mode", onGovernmentMode);
+    return () => {
+      window.removeEventListener("sentinel:demo-mode", onDemoMode);
+      window.removeEventListener("sentinel:government-mode", onGovernmentMode);
+    };
+  }, [refresh]);
+
+  // Only the ids demo mode created; an older backend sends none, so fall back
+  // to the manual- prefix (which also catches operator-added cameras).
+  const isDemoCamera = useCallback(
+    (c) => (demoCameraIds.size > 0 ? demoCameraIds.has(c.camera_id) : c.camera_id.startsWith("manual-")),
+    [demoCameraIds],
+  );
 
   const filtered = useMemo(() => {
     const needle = query.trim().toLowerCase();
@@ -106,16 +137,7 @@ export default function LiveView() {
       if (dept && c.department !== dept) return false;
       if (quickFilter === "plate" && c.anpr_viable !== true) return false;
       if (quickFilter === "ai" && !c.analytics_enabled) return false;
-      // Only this view's own grid, not the shared CamerasContext -- the
-      // registry, GIS map, gap analysis, and the rail's own "N cameras
-      // live" count all read the unfiltered context and must keep
-      // showing the real full registry even while demo mode curates what
-      // the wall looks like. A catalogue/government-provided camera
-      // never gets a manual-N id (see cameras.py's _next_manual_camera_id
-      // comment), so this hides exactly the currently-unreachable real
-      // cameras without touching demo mode's own or any operator-added one.
-      if (demoModeOn && !c.camera_id.startsWith("manual-")) return false;
-      // Government mode is the mirror image: only real catalogue-
+      // Government mode: only real catalogue-
       // provided cameras (see government_mode.py), so a manual/demo one
       // is hidden here instead.
       if (governmentModeOn && c.camera_id.startsWith("manual-")) return false;
@@ -133,21 +155,25 @@ export default function LiveView() {
         return aLive - bLive;
       });
     }
+    // Demo mode only adds its cameras to the wall; none are hidden. They sort
+    // first (stable) so they fall inside the preview stream limit.
+    if (demoModeOn) {
+      return [...result].sort((a, b) => (isDemoCamera(a) ? 0 : 1) - (isDemoCamera(b) ? 0 : 1));
+    }
     return result;
-  }, [cameras, query, dept, quickFilter, demoModeOn, governmentModeOn, governmentCameraIds]);
+  }, [cameras, query, dept, quickFilter, isDemoCamera, demoModeOn, governmentModeOn, governmentCameraIds]);
 
-  // What the wall shows with no search or filters -- demo/government mode's
+  // What the wall shows with no search or filters -- government mode's
   // curation still applies. The empty state counts against this, not against
   // the whole registry: a camera government mode hides is not one the
   // operator's search hid, and "Clear filters" will not bring it back.
   const unfilteredCount = useMemo(
     () =>
       cameras.filter((c) => {
-        if (demoModeOn && !c.camera_id.startsWith("manual-")) return false;
         if (governmentModeOn && c.camera_id.startsWith("manual-")) return false;
         return true;
       }).length,
-    [cameras, demoModeOn, governmentModeOn],
+    [cameras, governmentModeOn],
   );
 
   const focusedCamera = cameras.find((c) => c.camera_id === focusedId) ?? null;
@@ -479,7 +505,7 @@ export default function LiveView() {
                     {cameras.length === 0
                       ? "Cameras appear here once they are onboarded in the Registry and granted to a department you can see."
                       : unfilteredCount === 0
-                        ? `The current ${governmentModeOn ? "government" : "demo"} mode shows none of the ${cameras.length} cameras you can see.`
+                        ? `The current government mode shows none of the ${cameras.length} cameras you can see.`
                         : `${unfilteredCount} camera${unfilteredCount === 1 ? " is" : "s are"} hidden by the current search or filters.`}
                   </p>
                   {unfilteredCount > 0 && (
@@ -535,6 +561,10 @@ export default function LiveView() {
               {governmentModeOn && (
                 <span className="live-gov-badge">Recorded government footage</span>
               )}
+              <ExportMenu
+                label="Export sightings"
+                path={`/cameras/${encodeURIComponent(focusedCamera.camera_id)}/sightings/export`}
+              />
               <button
                 type="button"
                 className="focused-nav-btn"
